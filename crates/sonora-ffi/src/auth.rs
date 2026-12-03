@@ -57,11 +57,25 @@ pub struct AuthActionResult {
     pub error: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct YoutubeAccountOption {
+    pub authuser: u32,
+    pub page_id: Option<String>,
+    pub name: String,
+    pub detail: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub(crate) enum StoredSession {
     Youtube {
         cookies: String,
+        #[serde(default)]
+        authuser: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account_name: Option<String>,
     },
     Apple {
         user_token: String,
@@ -111,6 +125,7 @@ struct StoredRecord {
 impl StoredSession {
     fn account_label(&self) -> Option<String> {
         match self {
+            Self::Youtube { account_name, .. } => account_name.clone().filter(|s| !s.is_empty()),
             Self::Plex { username, .. } => username.clone().filter(|s| !s.is_empty()),
             Self::Jellyfin { username, .. } => (!username.is_empty()).then(|| username.clone()),
             Self::Subsonic { username, .. } => (!username.is_empty()).then(|| username.clone()),
@@ -294,7 +309,7 @@ pub(crate) fn delete_provider_session_impl(data_dir: &str, provider: &str) -> bo
 
 /// Mirrors `crates/youtube/src/auth.rs`: normalizes a `Cookie` header to `name=value` pairs
 /// joined by `; ` and rejects headers without non-empty `SAPISID` or `__Secure-3PAPISID`.
-fn extract_youtube_cookies(input: &str) -> Result<String, String> {
+pub(crate) fn extract_youtube_cookies(input: &str) -> Result<String, String> {
     let pairs: Vec<&str> = input
         .split(';')
         .map(str::trim)
@@ -365,7 +380,12 @@ pub(crate) fn save_cookie_provider_session_impl(
 ) -> AuthActionResult {
     let session = match provider {
         "youtube" => match extract_youtube_cookies(raw_cookies) {
-            Ok(cookies) => StoredSession::Youtube { cookies },
+            Ok(cookies) => StoredSession::Youtube {
+                cookies,
+                authuser: 0,
+                page_id: None,
+                account_name: None,
+            },
             Err(e) => return err_result(e),
         },
         "apple" => match extract_apple_user_token(raw_cookies) {
@@ -380,6 +400,43 @@ pub(crate) fn save_cookie_provider_session_impl(
     };
     let label = session.account_label();
     match save_session(data_dir, provider, session) {
+        Ok(()) => ok_result(label),
+        Err(e) => err_result(e),
+    }
+}
+
+pub(crate) fn save_youtube_session_impl(
+    data_dir: &str,
+    raw_cookies: &str,
+    authuser: u32,
+    page_id: Option<String>,
+    account_name: Option<String>,
+) -> AuthActionResult {
+    let cookies = match extract_youtube_cookies(raw_cookies) {
+        Ok(c) => c,
+        Err(e) => return err_result(e),
+    };
+    let clean_page_id = page_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let mut clean_name = account_name
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if clean_name.is_none() {
+        clean_name = crate::provider::fetch_youtube_account_label(
+            &cookies,
+            authuser as usize,
+            clean_page_id.as_deref(),
+        );
+    }
+    let session = StoredSession::Youtube {
+        cookies,
+        authuser: authuser as usize,
+        page_id: clean_page_id,
+        account_name: clean_name,
+    };
+    let label = session.account_label();
+    match save_session(data_dir, "youtube", session) {
         Ok(()) => ok_result(label),
         Err(e) => err_result(e),
     }

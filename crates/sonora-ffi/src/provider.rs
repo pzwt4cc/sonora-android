@@ -9,15 +9,21 @@ use sha1::{Digest as _, Sha1};
 use crate::auth::{
     PLEX_API, PLEX_PRODUCT, SPOTIFY_CLIENT_ID, SPOTIFY_TOKEN_URL, StoredSession,
     TIDAL_APP_CLIENT_ID, TIDAL_APP_CLIENT_SECRET, TIDAL_DEVICE_CLIENT_ID,
-    TIDAL_DEVICE_CLIENT_SECRET, TIDAL_SCOPE, TIDAL_TOKEN_URL, http_client, jellyfin_auth_header,
-    load_session, now_secs, plex_client_id, save_session,
+    TIDAL_DEVICE_CLIENT_SECRET, TIDAL_SCOPE, TIDAL_TOKEN_URL, YoutubeAccountOption,
+    extract_youtube_cookies, http_client, jellyfin_auth_header, load_session, now_secs,
+    plex_client_id, save_session,
 };
 
 const YT_ORIGIN: &str = "https://music.youtube.com";
-const YT_BROWSE_URL: &str = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false";
-const YT_SEARCH_URL: &str = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false";
-const YT_CLIENT_VERSION: &str = "1.20250501.01.00";
+const YT_WEB_ORIGIN: &str = "https://www.youtube.com";
+const YT_BROWSE_URL: &str = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false&alt=json";
+const YT_SEARCH_URL: &str = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false&alt=json";
+const YT_ACCOUNT_MENU_URL: &str = "https://music.youtube.com/youtubei/v1/account/account_menu?prettyPrint=false&alt=json";
+const YT_ACCOUNTS_LIST_URL: &str = "https://www.youtube.com/youtubei/v1/account/accounts_list?prettyPrint=false&alt=json";
+const YT_CLIENT_VERSION: &str = "1.20260707.12.00";
+const YT_WEB_VERSION: &str = "2.20260707.00.00";
 const YT_SONGS_SEARCH_PARAMS: &str = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D";
+const YT_CHROME_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36";
 const BROWSER_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15";
 
 const SPOTIFY_API: &str = "https://api.spotify.com/v1";
@@ -80,7 +86,7 @@ pub(crate) fn fetch_provider_library_impl(
     };
     let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
     match (provider, session) {
-        ("youtube", StoredSession::Youtube { cookies }) => youtube_library(client, &cookies),
+        ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => youtube_library(client, &cookies, authuser, page_id.as_deref()),
         (
             "spotify",
             StoredSession::Spotify {
@@ -160,8 +166,8 @@ pub(crate) fn search_provider_tracks_impl(
     };
     let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
     match (provider, session) {
-        ("youtube", StoredSession::Youtube { cookies }) => {
-            youtube_search(client, &cookies, trimmed)
+        ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
+            youtube_search(client, &cookies, authuser, page_id.as_deref(), trimmed)
         }
         (
             "spotify",
@@ -248,7 +254,7 @@ pub(crate) fn resolve_track_stream_impl(
     };
     let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
     match (provider, session) {
-        ("youtube", StoredSession::Youtube { cookies }) => youtube_stream(client, &cookies, tid),
+        ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => youtube_stream(client, &cookies, authuser, page_id.as_deref(), tid),
         (
             "tidal",
             StoredSession::Tidal {
@@ -302,7 +308,7 @@ pub(crate) fn resolve_track_stream_impl(
 
 // ---------- YouTube Music ----------
 
-fn youtube_sapisid_hash(cookies: &str, stamp: i64) -> Option<String> {
+fn youtube_sapisid_hash_for_origin(cookies: &str, stamp: i64, origin: &str) -> Option<String> {
     let sapisid = cookies
         .split(';')
         .filter_map(|p| p.trim().split_once('='))
@@ -311,97 +317,499 @@ fn youtube_sapisid_hash(cookies: &str, stamp: i64) -> Option<String> {
             let v = v.trim();
             ((k == "SAPISID" || k == "__Secure-3PAPISID") && !v.is_empty()).then_some(v)
         })?;
-    let digest = Sha1::digest(format!("{stamp} {sapisid} {YT_ORIGIN}").as_bytes());
+    let digest = Sha1::digest(format!("{stamp} {sapisid} {origin}").as_bytes());
     let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
     Some(format!("SAPISIDHASH {stamp}_{hex}"))
 }
 
-fn youtube_post(
+#[cfg_attr(not(test), allow(dead_code))]
+fn youtube_sapisid_hash(cookies: &str, stamp: i64) -> Option<String> {
+    youtube_sapisid_hash_for_origin(cookies, stamp, YT_ORIGIN)
+}
+
+fn yt_client_context(
+    client_name: &str,
+    client_version: &str,
+    original_url: &str,
+) -> Value {
+    json!({
+        "client": {
+            "hl": "en",
+            "gl": "US",
+            "clientName": client_name,
+            "clientVersion": client_version,
+            "userAgent": YT_CHROME_UA,
+            "utcOffsetMinutes": 0,
+            "osName": "Windows",
+            "osVersion": "10.0",
+            "platform": "DESKTOP",
+            "clientFormFactor": "UNKNOWN_FORM_FACTOR",
+            "browserName": "Chrome",
+            "browserVersion": "125.0.0.0",
+            "originalUrl": original_url
+        },
+        "user": { "enableSafetyMode": false, "lockedSafetyMode": false },
+        "request": { "useSsl": true, "internalExperimentFlags": [] }
+    })
+}
+
+fn check_youtube_response_error(
+    status_code: u16,
+    value: &Value,
+) -> Result<(), SonoraError> {
+    if let Some(error) = value.get("error") {
+        let code = error.get("code").and_then(Value::as_u64).unwrap_or(status_code as u64);
+        let err_status = error.get("status").and_then(Value::as_str).unwrap_or("");
+        let msg = error
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown YouTube Music error");
+        if status_code == 401
+            || status_code == 403
+            || code == 401
+            || code == 403
+            || err_status == "UNAUTHENTICATED"
+            || err_status == "PERMISSION_DENIED"
+        {
+            return Err(SonoraError::AuthExpired {
+                reason: format!("YouTube Music returned {code}: {msg}"),
+            });
+        }
+        return Err(SonoraError::Network {
+            reason: format!("YouTube Music returned {code}: {msg}"),
+        });
+    }
+    if status_code == 401 || status_code == 403 {
+        return Err(SonoraError::AuthExpired {
+            reason: format!("YouTube Music returned HTTP {status_code}"),
+        });
+    }
+    if !(200..300).contains(&status_code) {
+        return Err(SonoraError::Network {
+            reason: format!("YouTube Music returned HTTP {status_code}"),
+        });
+    }
+    Ok(())
+}
+
+fn youtube_post_with(
     client: &reqwest::blocking::Client,
     url: &str,
+    origin: &str,
+    client_id: &str,
+    client_name: &str,
+    client_version: &str,
     cookies: &str,
-    payload: Value,
+    authuser: usize,
+    page_id: Option<&str>,
+    mut payload: Value,
 ) -> Result<Value, SonoraError> {
-    let auth =
-        youtube_sapisid_hash(cookies, now_secs()).ok_or_else(|| SonoraError::AuthExpired {
+    let auth = youtube_sapisid_hash_for_origin(cookies, now_secs(), origin).ok_or_else(|| {
+        SonoraError::AuthExpired {
             reason: "missing YouTube SAPISID cookie".to_string(),
-        })?;
-    let resp = client
+        }
+    })?;
+    if let Some(obj) = payload.as_object_mut() {
+        obj.entry("context".to_string())
+            .or_insert_with(|| yt_client_context(client_name, client_version, origin));
+        if origin == YT_ORIGIN {
+            obj.entry("isAudioOnly".to_string()).or_insert(json!(true));
+        }
+    }
+    let mut req = client
         .post(url)
+        .header("Accept", "*/*")
+        .header("Accept-Language", "*")
+        .header("Content-Type", "application/json")
         .header("Authorization", auth)
         .header("Cookie", cookies)
-        .header("Origin", YT_ORIGIN)
-        .header("Referer", format!("{YT_ORIGIN}/"))
-        .header("X-Origin", YT_ORIGIN)
-        .header("X-Youtube-Client-Name", "67")
-        .header("X-Youtube-Client-Version", YT_CLIENT_VERSION)
-        .header("User-Agent", BROWSER_UA)
+        .header("Origin", origin)
+        .header("Referer", format!("{origin}/"))
+        .header("X-Origin", origin)
+        .header("X-Goog-AuthUser", authuser.to_string())
+        .header("X-Youtube-Client-Name", client_id)
+        .header("X-Youtube-Client-Version", client_version)
+        .header("User-Agent", YT_CHROME_UA);
+    if let Some(page) = page_id.map(str::trim).filter(|s| !s.is_empty()) {
+        req = req.header("X-Goog-PageId", page);
+    }
+    let resp = req
         .json(&payload)
         .send()
         .map_err(|e| SonoraError::Network {
             reason: format!("YouTube Music request failed: {e}"),
         })?;
     let status = resp.status();
-    if status.as_u16() == 401 || status.as_u16() == 403 {
-        return Err(SonoraError::AuthExpired {
-            reason: format!("YouTube Music returned {status}"),
-        });
-    }
-    if !status.is_success() {
+    let bytes = resp.bytes().map_err(|e| SonoraError::Network {
+        reason: format!("YouTube Music response read failed: {e}"),
+    })?;
+    let text_preview = String::from_utf8_lossy(&bytes[..bytes.len().min(512)]);
+    if text_preview.contains("<title>Sorry...</title>") || text_preview.contains("/sorry/") {
         return Err(SonoraError::Network {
-            reason: format!("YouTube Music returned {status}"),
+            reason: "YouTube blocked requests from this network".to_string(),
         });
     }
-    resp.json::<Value>().map_err(|e| SonoraError::Parse {
-        reason: format!("YouTube Music JSON error: {e}"),
+    let value: Value = match serde_json::from_slice(&bytes) {
+        Ok(v) => v,
+        Err(e) => {
+            if status.as_u16() == 401 || status.as_u16() == 403 {
+                return Err(SonoraError::AuthExpired {
+                    reason: format!("YouTube Music returned {status}"),
+                });
+            }
+            if !status.is_success() {
+                return Err(SonoraError::Network {
+                    reason: format!("YouTube Music returned {status}"),
+                });
+            }
+            return Err(SonoraError::Parse {
+                reason: format!("YouTube Music JSON error: {e}"),
+            });
+        }
+    };
+    check_youtube_response_error(status.as_u16(), &value)?;
+    Ok(value)
+}
+
+fn youtube_post(
+    client: &reqwest::blocking::Client,
+    url: &str,
+    cookies: &str,
+    authuser: usize,
+    page_id: Option<&str>,
+    payload: Value,
+) -> Result<Value, SonoraError> {
+    youtube_post_with(
+        client,
+        url,
+        YT_ORIGIN,
+        "67",
+        "WEB_REMIX",
+        YT_CLIENT_VERSION,
+        cookies,
+        authuser,
+        page_id,
+        payload,
+    )
+}
+
+fn find_first_object<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
+    match value {
+        Value::Object(map) => {
+            if let Some(found) = map.get(key) {
+                return Some(found);
+            }
+            for child in map.values() {
+                if let Some(found) = find_first_object(child, key) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        Value::Array(items) => items.iter().find_map(|item| find_first_object(item, key)),
+        _ => None,
+    }
+}
+
+fn collect_objects_by_key<'a>(value: &'a Value, key: &str, out: &mut Vec<&'a Value>) {
+    match value {
+        Value::Object(map) => {
+            if let Some(found) = map.get(key) {
+                out.push(found);
+            }
+            for child in map.values() {
+                collect_objects_by_key(child, key, out);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_objects_by_key(item, key, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn parse_youtube_account_item(authuser: u32, item: &Value) -> Option<YoutubeAccountOption> {
+    if item.get("isDisabled").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    let detail = [
+        item.pointer("/channelHandle/runs"),
+        item.pointer("/email/runs"),
+        item.pointer("/accountByline/runs"),
+    ]
+    .into_iter()
+    .map(|runs| extract_runs_text(runs))
+    .find(|s| !s.is_empty());
+    let name_raw = extract_runs_text(item.pointer("/accountName/runs"));
+    let name = if !name_raw.is_empty() {
+        name_raw
+    } else if let Some(d) = &detail {
+        d.clone()
+    } else {
+        "YouTube Music".to_string()
+    };
+    let mut page_tokens = Vec::new();
+    collect_objects_by_key(item, "pageIdToken", &mut page_tokens);
+    let page_id = page_tokens
+        .into_iter()
+        .find_map(|tok| tok.get("pageId").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    Some(YoutubeAccountOption {
+        authuser,
+        page_id,
+        name,
+        detail,
     })
 }
 
-fn yt_context() -> Value {
-    json!({
-        "client": {
-            "clientName": "WEB_REMIX",
-            "clientVersion": YT_CLIENT_VERSION,
-            "hl": "en",
-            "gl": "US"
+fn parse_youtube_accounts_list(authuser: u32, response: &Value) -> Vec<YoutubeAccountOption> {
+    let mut items = Vec::new();
+    collect_objects_by_key(response, "accountItem", &mut items);
+    items
+        .into_iter()
+        .filter_map(|item| parse_youtube_account_item(authuser, item))
+        .collect()
+}
+
+fn youtube_account_menu(
+    client: &reqwest::blocking::Client,
+    cookies: &str,
+    authuser: usize,
+    page_id: Option<&str>,
+) -> Result<Option<(String, Option<String>)>, SonoraError> {
+    let body = youtube_post(
+        client,
+        YT_ACCOUNT_MENU_URL,
+        cookies,
+        authuser,
+        page_id,
+        json!({}),
+    )?;
+    let Some(header) = find_first_object(&body, "activeAccountHeaderRenderer") else {
+        return Ok(None);
+    };
+    let detail = [
+        header.pointer("/channelHandle/runs"),
+        header.pointer("/email/runs"),
+        header.pointer("/accountByline/runs"),
+    ]
+    .into_iter()
+    .map(|runs| extract_runs_text(runs))
+    .find(|s| !s.is_empty());
+    let name = extract_runs_text(header.pointer("/accountName/runs"));
+    let resolved = if !name.is_empty() {
+        name
+    } else if let Some(d) = &detail {
+        d.clone()
+    } else {
+        "YouTube Music".to_string()
+    };
+    Ok(Some((resolved, detail)))
+}
+
+pub(crate) fn fetch_youtube_account_label(
+    cookies: &str,
+    authuser: usize,
+    page_id: Option<&str>,
+) -> Option<String> {
+    let client = http_client().ok()?;
+    youtube_account_menu(client, cookies, authuser, page_id)
+        .ok()
+        .flatten()
+        .map(|(name, _)| name)
+}
+
+pub(crate) fn list_youtube_accounts_impl(
+    raw_cookies: &str,
+) -> Result<Vec<YoutubeAccountOption>, SonoraError> {
+    let cookies = extract_youtube_cookies(raw_cookies)
+        .map_err(|reason| SonoraError::AuthExpired { reason })?;
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    let mut found = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut first_error: Option<SonoraError> = None;
+
+    for index in 0..8usize {
+        let resp = youtube_post_with(
+            client,
+            YT_ACCOUNTS_LIST_URL,
+            YT_WEB_ORIGIN,
+            "1",
+            "WEB",
+            YT_WEB_VERSION,
+            &cookies,
+            index,
+            None,
+            json!({ "requestType": "ACCOUNTS_LIST_REQUEST_TYPE_ACCOUNT_SWITCHER" }),
+        );
+        let parsed = match resp {
+            Ok(body) => parse_youtube_accounts_list(index as u32, &body),
+            Err(err) => {
+                if index == 0 {
+                    first_error = Some(err);
+                }
+                break;
+            }
+        };
+        let before = found.len();
+        for opt in parsed {
+            let dedup_key = (
+                opt.page_id.clone(),
+                opt.name.clone(),
+                opt.detail.clone(),
+            );
+            if seen.insert(dedup_key) {
+                found.push(opt);
+            }
         }
-    })
+        if found.len() == before {
+            break;
+        }
+    }
+
+    if found.is_empty() {
+        match youtube_account_menu(client, &cookies, 0, None) {
+            Ok(Some((name, detail))) => {
+                found.push(YoutubeAccountOption {
+                    authuser: 0,
+                    page_id: None,
+                    name,
+                    detail,
+                });
+            }
+            Ok(None) => {
+                if let Some(err) = first_error {
+                    return Err(err);
+                }
+                return Err(SonoraError::AuthExpired {
+                    reason: "YouTube Music cookies are not signed in".to_string(),
+                });
+            }
+            Err(err) => return Err(first_error.unwrap_or(err)),
+        }
+    }
+
+    Ok(found)
+}
+
+fn find_youtube_continuation(root: &Value) -> Option<String> {
+    for key in [
+        "musicPlaylistShelfRenderer",
+        "musicShelfRenderer",
+        "musicPlaylistShelfContinuation",
+        "musicShelfContinuation",
+        "gridRenderer",
+        "gridContinuation",
+    ] {
+        let mut nodes = Vec::new();
+        collect_objects_by_key(root, key, &mut nodes);
+        for node in nodes {
+            if let Some(token) = node
+                .pointer("/continuations/0/nextContinuationData/continuation")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                return Some(token.to_string());
+            }
+            if let Some(contents) = node.get("contents").and_then(Value::as_array) {
+                for item in contents {
+                    if let Some(token) = item
+                        .pointer("/continuationItemRenderer/continuationEndpoint/continuationCommand/token")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                    {
+                        return Some(token.to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn youtube_browse_tracks(
+    client: &reqwest::blocking::Client,
+    cookies: &str,
+    authuser: usize,
+    page_id: Option<&str>,
+    browse_id: &str,
+    max_pages: usize,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let mut body = youtube_post(
+        client,
+        YT_BROWSE_URL,
+        cookies,
+        authuser,
+        page_id,
+        json!({ "browseId": browse_id }),
+    )?;
+    let mut tracks = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut pages = 0usize;
+    loop {
+        collect_youtube_renderers(&body, &mut tracks, &mut seen);
+        pages += 1;
+        if pages >= max_pages {
+            break;
+        }
+        let Some(token) = find_youtube_continuation(&body) else {
+            break;
+        };
+        body = youtube_post(
+            client,
+            YT_BROWSE_URL,
+            cookies,
+            authuser,
+            page_id,
+            json!({ "continuation": token }),
+        )?;
+    }
+    Ok(tracks)
 }
 
 fn youtube_library(
     client: &reqwest::blocking::Client,
     cookies: &str,
+    authuser: usize,
+    page_id: Option<&str>,
 ) -> Result<Vec<RemoteTrack>, SonoraError> {
-    let body = youtube_post(
-        client,
-        YT_BROWSE_URL,
-        cookies,
-        json!({ "context": yt_context(), "browseId": "FEmusic_liked_videos" }),
-    )?;
-    let tracks = parse_youtube_tracks(&body);
-    if !tracks.is_empty() {
-        return Ok(tracks);
+    for (browse_id, max_pages) in [
+        ("VLLM", 5usize),
+        ("FEmusic_liked_videos", 5usize),
+        ("FEmusic_library_landing", 2usize),
+    ] {
+        let tracks = youtube_browse_tracks(client, cookies, authuser, page_id, browse_id, max_pages)?;
+        if !tracks.is_empty() {
+            return Ok(tracks);
+        }
     }
-    let fallback = youtube_post(
-        client,
-        YT_BROWSE_URL,
-        cookies,
-        json!({ "context": yt_context(), "browseId": "VLLM" }),
-    )?;
-    Ok(parse_youtube_tracks(&fallback))
+    // Verify the session is truly signed in before reporting an empty library.
+    if youtube_account_menu(client, cookies, authuser, page_id)?.is_none() {
+        return Err(SonoraError::AuthExpired {
+            reason: "YouTube Music session is not signed in".to_string(),
+        });
+    }
+    Ok(Vec::new())
 }
 
 fn youtube_search(
     client: &reqwest::blocking::Client,
     cookies: &str,
+    authuser: usize,
+    page_id: Option<&str>,
     query: &str,
 ) -> Result<Vec<RemoteTrack>, SonoraError> {
     let body = youtube_post(
         client,
         YT_SEARCH_URL,
         cookies,
+        authuser,
+        page_id,
         json!({
-            "context": yt_context(),
             "query": query,
             "params": YT_SONGS_SEARCH_PARAMS
         }),
@@ -428,6 +836,11 @@ fn collect_youtube_renderers(
                 && seen.insert(track.id.clone())
             {
                 out.push(track);
+            } else if let Some(renderer) = map.get("musicTwoRowItemRenderer")
+                && let Some(track) = parse_yt_two_row_track(renderer)
+                && seen.insert(track.id.clone())
+            {
+                out.push(track);
             }
             for child in map.values() {
                 collect_youtube_renderers(child, out, seen);
@@ -442,6 +855,53 @@ fn collect_youtube_renderers(
     }
 }
 
+fn parse_yt_two_row_track(r: &Value) -> Option<RemoteTrack> {
+    let video_id = r
+        .pointer("/navigationEndpoint/watchEndpoint/videoId")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            r.pointer("/thumbnailOverlay/musicItemThumbnailOverlayRenderer/content/musicPlayButtonRenderer/playNavigationEndpoint/watchEndpoint/videoId")
+                .and_then(Value::as_str)
+        })?
+        .to_string();
+    if video_id.is_empty() {
+        return None;
+    }
+    let title = extract_runs_text(r.pointer("/title/runs"));
+    if title.is_empty() {
+        return None;
+    }
+    let subtitle = extract_runs_text(r.pointer("/subtitle/runs"));
+    let mut parts = subtitle
+        .split(['•', '·'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>();
+    if parts.len() >= 2
+        && matches!(parts[0].to_lowercase().as_str(), "song" | "video" | "трек" | "видео")
+    {
+        parts.remove(0);
+    }
+    let artist = parts.first().copied().unwrap_or("YouTube Music").to_string();
+    let album = parts.get(1).copied().unwrap_or("").to_string();
+    let artwork_url = r
+        .pointer("/thumbnailRenderer/musicThumbnailRenderer/thumbnail/thumbnails")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.last())
+        .and_then(|t| t.get("url"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    Some(RemoteTrack {
+        id: video_id,
+        title,
+        artist,
+        album,
+        duration_ms: 0,
+        artwork_url,
+        provider: "youtube".to_string(),
+    })
+}
+
 fn parse_yt_renderer(r: &Value) -> Option<RemoteTrack> {
     let video_id = r
         .pointer("/playlistItemData/videoId")
@@ -452,6 +912,10 @@ fn parse_yt_renderer(r: &Value) -> Option<RemoteTrack> {
         })
         .or_else(|| {
             r.pointer("/flexColumns/0/musicResponsiveListItemFlexColumnRenderer/text/runs/0/navigationEndpoint/watchEndpoint/videoId")
+                .and_then(Value::as_str)
+        })
+        .or_else(|| {
+            r.pointer("/navigationEndpoint/watchEndpoint/videoId")
                 .and_then(Value::as_str)
         })?
         .to_string();
@@ -1794,6 +2258,8 @@ fn youtube_player_request(
     video_id: &str,
     visitor_data: Option<&str>,
     cookies: Option<&str>,
+    authuser: usize,
+    page_id: Option<&str>,
 ) -> Result<Value, SonoraError> {
     const YT_WEB_ORIGIN: &str = "https://www.youtube.com";
     let mut client_obj = json!({
@@ -1852,7 +2318,10 @@ fn youtube_player_request(
                 .header("Cookie", ck)
                 .header("Authorization", format!("SAPISIDHASH {stamp}_{hex}"))
                 .header("X-Origin", YT_WEB_ORIGIN)
-                .header("X-Goog-AuthUser", "0");
+                .header("X-Goog-AuthUser", authuser.to_string());
+            if let Some(page) = page_id.map(str::trim).filter(|s| !s.is_empty()) {
+                req = req.header("X-Goog-PageId", page);
+            }
         }
     }
     let resp = req.send().map_err(|e| SonoraError::Network {
@@ -1934,6 +2403,8 @@ fn select_youtube_direct_audio(player: &Value, user_agent: &str) -> Result<Strea
 fn youtube_stream(
     client: &reqwest::blocking::Client,
     cookies: &str,
+    authuser: usize,
+    page_id: Option<&str>,
     video_id: &str,
 ) -> Result<StreamInfo, SonoraError> {
     // 1. Desktop Sonora uses VISIONOS guest client first because it yields direct un-ciphered URLs.
@@ -1954,6 +2425,8 @@ fn youtube_stream(
         video_id,
         None,
         None,
+        authuser,
+        page_id,
     ) {
         if body.pointer("/playabilityStatus/status").and_then(Value::as_str) == Some("LOGIN_REQUIRED")
             && let Some(visitor) = body
@@ -1970,6 +2443,8 @@ fn youtube_stream(
                 video_id,
                 Some(&visitor),
                 None,
+                authuser,
+                page_id,
             )
         {
             body = retried;
@@ -1997,6 +2472,8 @@ fn youtube_stream(
         video_id,
         None,
         Some(cookies),
+        authuser,
+        page_id,
     )?;
     select_youtube_direct_audio(&ios_body, IOS_UA)
 }
@@ -2364,5 +2841,87 @@ mod tests {
         let jf = jellyfin_stream("https://jf.example.com/", "jftok", "dev1", "item42").unwrap();
         assert_eq!(jf.url, "https://jf.example.com/Audio/item42/stream?static=true");
         assert!(jf.headers["Authorization"].contains("Token=\"jftok\""));
+    }
+
+    #[test]
+    fn parses_youtube_account_items_and_errors() {
+        let switcher = json!({
+            "actions": [{
+                "accountItemSectionRenderer": {
+                    "contents": [
+                        {
+                            "accountItem": {
+                                "accountName": { "runs": [{ "text": "Personal" }] },
+                                "email": { "runs": [{ "text": "user@example.com" }] },
+                                "isDisabled": false
+                            }
+                        },
+                        {
+                            "accountItem": {
+                                "accountName": { "runs": [{ "text": "Brand Music" }] },
+                                "channelHandle": { "runs": [{ "text": "@brandmusic" }] },
+                                "serviceEndpoint": {
+                                    "selectActiveIdentityEndpoint": {
+                                        "supportedTokens": [
+                                            { "pageIdToken": { "pageId": "104799887766" } }
+                                        ]
+                                    }
+                                }
+                            }
+                        },
+                        {
+                            "accountItem": {
+                                "accountName": { "runs": [{ "text": "Disabled" }] },
+                                "isDisabled": true
+                            }
+                        }
+                    ]
+                }
+            }]
+        });
+        let accounts = parse_youtube_accounts_list(0, &switcher);
+        assert_eq!(accounts.len(), 2);
+        assert_eq!(accounts[0].name, "Personal");
+        assert_eq!(accounts[0].page_id, None);
+        assert_eq!(accounts[1].name, "Brand Music");
+        assert_eq!(accounts[1].detail.as_deref(), Some("@brandmusic"));
+        assert_eq!(accounts[1].page_id.as_deref(), Some("104799887766"));
+
+        let err = check_youtube_response_error(
+            200,
+            &json!({ "error": { "code": 401, "status": "UNAUTHENTICATED", "message": "Request is missing required authentication credential." } }),
+        )
+        .unwrap_err();
+        assert!(matches!(err, SonoraError::AuthExpired { .. }));
+    }
+
+    #[test]
+    fn parses_youtube_two_row_track_only_when_watchable() {
+        let landing = json!({
+            "contents": [
+                {
+                    "musicTwoRowItemRenderer": {
+                        "title": { "runs": [{ "text": "Saved Song" }] },
+                        "subtitle": { "runs": [{ "text": "Song" }, { "text": " • " }, { "text": "Artist Z" }] },
+                        "navigationEndpoint": { "watchEndpoint": { "videoId": "vid123" } },
+                        "thumbnailRenderer": {
+                            "musicThumbnailRenderer": {
+                                "thumbnail": { "thumbnails": [{ "url": "https://img/yt" }] }
+                            }
+                        }
+                    }
+                },
+                {
+                    "musicTwoRowItemRenderer": {
+                        "title": { "runs": [{ "text": "Some Album" }] },
+                        "navigationEndpoint": { "browseEndpoint": { "browseId": "MPREb_abc" } }
+                    }
+                }
+            ]
+        });
+        let tracks = parse_youtube_tracks(&landing);
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].id, "vid123");
+        assert_eq!(tracks[0].artist, "Artist Z");
     }
 }

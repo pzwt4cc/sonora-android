@@ -6,7 +6,9 @@ mod provider;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
-pub use auth::{AuthActionResult, AuthStartChallenge, ProviderSessionSummary};
+pub use auth::{
+    AuthActionResult, AuthStartChallenge, ProviderSessionSummary, YoutubeAccountOption,
+};
 pub use lyrics::{LyricsData, LyricsLine};
 pub use playlists::PlaylistRecord;
 pub use provider::{RemoteTrack, SonoraError, StreamInfo};
@@ -118,6 +120,24 @@ pub fn save_cookie_provider_session(
     raw_cookies: String,
 ) -> AuthActionResult {
     auth::save_cookie_provider_session_impl(&data_dir, &provider, &raw_cookies)
+}
+
+#[uniffi::export]
+pub fn list_youtube_accounts(
+    raw_cookies: String,
+) -> Result<Vec<YoutubeAccountOption>, SonoraError> {
+    provider::list_youtube_accounts_impl(&raw_cookies)
+}
+
+#[uniffi::export]
+pub fn save_youtube_session(
+    data_dir: String,
+    raw_cookies: String,
+    authuser: u32,
+    page_id: Option<String>,
+    account_name: Option<String>,
+) -> AuthActionResult {
+    auth::save_youtube_session_impl(&data_dir, &raw_cookies, authuser, page_id, account_name)
 }
 
 #[uniffi::export]
