@@ -9,9 +9,14 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -22,8 +27,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
@@ -52,6 +62,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -76,13 +88,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -101,6 +120,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.sonora_ffi.PlaylistRecord
@@ -144,11 +164,6 @@ private val SonoraDarkScheme = darkColorScheme(
     outline = SonoraBorder,
 )
 
-private enum class OnlineMainTab {
-    Library,
-    Local,
-}
-
 private data class RecentlyPlayedCardItem(
     val key: String,
     val id: String,
@@ -156,6 +171,56 @@ private data class RecentlyPlayedCardItem(
     val artist: String,
     val artworkUri: Uri?,
 )
+
+private fun hasValidatedInternet(cm: ConnectivityManager?): Boolean {
+    cm ?: return false
+    val network = cm.activeNetwork ?: return false
+    val caps = cm.getNetworkCapabilities(network) ?: return false
+    return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+}
+
+@Composable
+private fun rememberIsNetworkOnline(context: Context): Boolean {
+    val cm = remember(context) {
+        context.getSystemService(ConnectivityManager::class.java)
+    }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    var online by remember(cm) { mutableStateOf(hasValidatedInternet(cm)) }
+    DisposableEffect(cm) {
+        if (cm == null) return@DisposableEffect onDispose {}
+        val syncState = { mainHandler.post { online = hasValidatedInternet(cm) } }
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                syncState()
+            }
+
+            override fun onLost(network: Network) {
+                syncState()
+            }
+
+            override fun onCapabilitiesChanged(
+                network: Network,
+                networkCapabilities: NetworkCapabilities,
+            ) {
+                syncState()
+            }
+
+            override fun onUnavailable() {
+                mainHandler.post { online = false }
+            }
+        }
+        val registered = runCatching {
+            cm.registerDefaultNetworkCallback(callback)
+        }.isSuccess
+        onDispose {
+            if (registered) {
+                runCatching { cm.unregisterNetworkCallback(callback) }
+            }
+        }
+    }
+    return online
+}
 
 private fun formatSonoraError(err: Throwable, strings: AppStrings): String = when (err) {
     is SonoraException.AuthExpired -> strings.remoteAuthExpired
@@ -242,7 +307,7 @@ private fun SonoraLibraryScreen() {
     var showSettings by remember { mutableStateOf(false) }
     var showNowPlaying by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    var onlineMainTab by remember { mutableStateOf(OnlineMainTab.Library) }
+    var searchExpanded by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableStateOf(LibraryTab.Tracks) }
     var activeDetail by remember { mutableStateOf<LibraryDetail?>(null) }
     var playlists by remember { mutableStateOf<List<PlaylistRecord>>(emptyList()) }
@@ -257,6 +322,8 @@ private fun SonoraLibraryScreen() {
     var remoteError by remember { mutableStateOf<String?>(null) }
     var remoteRefreshNonce by remember { mutableIntStateOf(0) }
     var remoteSearchNonce by remember { mutableIntStateOf(0) }
+    var localRefreshNonce by remember { mutableIntStateOf(0) }
+    var isLocalRefreshing by remember { mutableStateOf(false) }
     var resolvingRemoteTrackId by remember { mutableStateOf<String?>(null) }
     var remotePlayJob by remember { mutableStateOf<Job?>(null) }
     var activeRemoteQueue by remember { mutableStateOf<List<RemoteTrack>>(emptyList()) }
@@ -283,12 +350,13 @@ private fun SonoraLibraryScreen() {
         stringsForLanguage(settings.appLanguage)
     }
 
+    val isNetworkOnline = rememberIsNetworkOnline(context)
     val activeProvider = remember(settings.musicProvider) {
         MusicProviderOption.fromSlug(settings.musicProvider)
     }
     val isOnlineAuthorized = activeProvider != MusicProviderOption.Offline &&
         activeProvider.slug in signedInProviders
-    val showingOnlineLibrary = isOnlineAuthorized && onlineMainTab == OnlineMainTab.Library
+    val showingOnlineLibrary = isOnlineAuthorized && isNetworkOnline
 
     val visibleTracks = remember(tracks, settings.hideShortTracks) {
         if (settings.hideShortTracks) {
@@ -396,9 +464,16 @@ private fun SonoraLibraryScreen() {
         remoteLibraryTracks = emptyList()
         remoteSearchResults = emptyList()
         remoteError = null
-        if (isOnlineAuthorized) {
-            onlineMainTab = OnlineMainTab.Library
-            searchQuery = ""
+        if (!isOnlineAuthorized) {
+            remoteLoading = false
+            remoteSearching = false
+        }
+    }
+
+    LaunchedEffect(showingOnlineLibrary) {
+        searchQuery = ""
+        searchExpanded = false
+        if (showingOnlineLibrary) {
             activeDetail = null
         } else {
             remoteLoading = false
@@ -406,8 +481,8 @@ private fun SonoraLibraryScreen() {
         }
     }
 
-    LaunchedEffect(dataDir, activeProvider.slug, isOnlineAuthorized, remoteRefreshNonce) {
-        if (!isOnlineAuthorized) return@LaunchedEffect
+    LaunchedEffect(dataDir, activeProvider.slug, showingOnlineLibrary, remoteRefreshNonce) {
+        if (!showingOnlineLibrary) return@LaunchedEffect
         remoteLoading = true
         remoteError = null
         val result = withContext(Dispatchers.IO) {
@@ -428,12 +503,11 @@ private fun SonoraLibraryScreen() {
     LaunchedEffect(
         dataDir,
         activeProvider.slug,
-        isOnlineAuthorized,
-        onlineMainTab,
+        showingOnlineLibrary,
         searchQuery,
         remoteSearchNonce,
     ) {
-        if (!isOnlineAuthorized || onlineMainTab != OnlineMainTab.Library) {
+        if (!showingOnlineLibrary) {
             remoteSearching = false
             return@LaunchedEffect
         }
@@ -461,11 +535,13 @@ private fun SonoraLibraryScreen() {
         remoteSearching = false
     }
 
-    LaunchedEffect(hasAudioPermission) {
+    LaunchedEffect(hasAudioPermission, localRefreshNonce) {
         if (hasAudioPermission) {
+            isLocalRefreshing = true
             tracks = withContext(Dispatchers.IO) {
                 LocalMusicScanner.scan(context.contentResolver)
             }
+            isLocalRefreshing = false
         }
     }
 
@@ -729,6 +805,11 @@ private fun SonoraLibraryScreen() {
         }
     }
 
+    BackHandler(enabled = searchExpanded && activeDetail == null && !showSettings && !showNowPlaying) {
+        searchQuery = ""
+        searchExpanded = false
+    }
+
     BackHandler(enabled = activeDetail != null && !showSettings && !showNowPlaying) {
         activeDetail = null
     }
@@ -736,6 +817,7 @@ private fun SonoraLibraryScreen() {
     val isRemoteSearchActive = showingOnlineLibrary && searchQuery.trim().isNotEmpty()
     val displayedRemoteTracks = if (isRemoteSearchActive) remoteSearchResults else remoteLibraryTracks
     val isRemoteBusy = if (isRemoteSearchActive) remoteSearching else remoteLoading
+    val isRefreshing = if (showingOnlineLibrary) isRemoteBusy else isLocalRefreshing
 
     CompositionLocalProvider(LocalAppStrings provides strings) {
     Box(
@@ -821,44 +903,41 @@ private fun SonoraLibraryScreen() {
                 Column(modifier = Modifier.fillMaxSize()) {
                     LibraryTopBar(
                         searchQuery = searchQuery,
+                        searchExpanded = searchExpanded,
+                        onExpandSearch = { searchExpanded = true },
+                        onCollapseSearch = {
+                            searchQuery = ""
+                            searchExpanded = false
+                        },
                         onSearchQueryChange = { searchQuery = it },
                         searchPlaceholder = if (showingOnlineLibrary) {
                             strings.searchProviderPlaceholder(activeProvider.displayName)
                         } else {
                             strings.searchPlaceholder
                         },
-                        isOnlineAuthorized = isOnlineAuthorized,
-                        onlineProviderName = activeProvider.displayName,
-                        onlineMainTab = onlineMainTab,
-                        onSelectOnlineMainTab = { tab ->
-                            if (tab != onlineMainTab) {
-                                onlineMainTab = tab
-                                searchQuery = ""
-                                activeDetail = null
-                            }
-                        },
+                        showLibraryTabs = !showingOnlineLibrary,
                         selectedTab = selectedTab,
                         onSelectTab = { tab ->
                             selectedTab = tab
                             activeDetail = null
                         },
-                        headerCount = if (showingOnlineLibrary) {
-                            displayedRemoteTracks.size
-                        } else if (hasAudioPermission) {
-                            visibleTracks.size
-                        } else {
-                            null
-                        },
-                        onRefreshOnline = if (showingOnlineLibrary && !isRemoteBusy) {
-                            {
-                                if (isRemoteSearchActive) {
-                                    remoteSearchNonce++
+                        isRefreshing = isRefreshing,
+                        onRefreshClick = {
+                            if (showingOnlineLibrary) {
+                                if (!isRemoteBusy) {
+                                    if (isRemoteSearchActive) {
+                                        remoteSearchNonce++
+                                    } else {
+                                        remoteRefreshNonce++
+                                    }
+                                }
+                            } else if (!isLocalRefreshing) {
+                                if (hasAudioPermission) {
+                                    localRefreshNonce++
                                 } else {
-                                    remoteRefreshNonce++
+                                    permissionLauncher.launch(permission)
                                 }
                             }
-                        } else {
-                            null
                         },
                         onSettingsClick = { showSettings = true },
                     )
@@ -1070,11 +1149,7 @@ private fun SonoraLibraryScreen() {
                 storageStatus = storageStatus,
                 onRescanLibrary = {
                     if (hasAudioPermission) {
-                        scope.launch {
-                            tracks = withContext(Dispatchers.IO) {
-                                LocalMusicScanner.scan(context.contentResolver)
-                            }
-                        }
+                        localRefreshNonce++
                     } else {
                         permissionLauncher.launch(permission)
                     }
@@ -1273,19 +1348,34 @@ private fun RecentlyPlayedSection(
 @Composable
 private fun LibraryTopBar(
     searchQuery: String,
+    searchExpanded: Boolean,
+    onExpandSearch: () -> Unit,
+    onCollapseSearch: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     searchPlaceholder: String,
-    isOnlineAuthorized: Boolean,
-    onlineProviderName: String,
-    onlineMainTab: OnlineMainTab,
-    onSelectOnlineMainTab: (OnlineMainTab) -> Unit,
+    showLibraryTabs: Boolean,
     selectedTab: LibraryTab,
     onSelectTab: (LibraryTab) -> Unit,
-    headerCount: Int?,
-    onRefreshOnline: (() -> Unit)?,
+    isRefreshing: Boolean,
+    onRefreshClick: () -> Unit,
     onSettingsClick: () -> Unit,
 ) {
     val strings = LocalAppStrings.current
+    val refreshRotation = remember { Animatable(0f) }
+
+    LaunchedEffect(isRefreshing) {
+        if (isRefreshing) {
+            while (isActive) {
+                refreshRotation.animateTo(
+                    targetValue = refreshRotation.value + 360f,
+                    animationSpec = tween(durationMillis = 850, easing = LinearEasing),
+                )
+            }
+        } else {
+            refreshRotation.snapTo(0f)
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1297,65 +1387,47 @@ private fun LibraryTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Row(
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = "Sonora",
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.5).sp,
-                    color = SonoraTextPrimary,
-                )
-                if (isOnlineAuthorized && onlineMainTab == OnlineMainTab.Library) {
-                    Text(
-                        text = onlineProviderName,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = SonoraTextSecondary,
-                        modifier = Modifier
-                            .padding(bottom = 3.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(SonoraSurface)
-                            .border(1.dp, SonoraBorder, RoundedCornerShape(4.dp))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                }
-                if (headerCount != null) {
-                    Text(
-                        text = "$headerCount",
-                        style = TextStyle(
-                            fontSize = 12.sp,
-                            fontFeatureSettings = "tnum",
-                        ),
-                        color = SonoraTextMuted,
-                        modifier = Modifier.padding(bottom = 3.dp),
-                    )
-                }
-            }
+            Text(
+                text = "Sonora",
+                fontSize = 24.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.5).sp,
+                color = SonoraTextPrimary,
+            )
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                if (onRefreshOnline != null) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = SonoraPopover,
-                        border = BorderStroke(1.dp, SonoraBorder),
+                IconButton(
+                    onClick = {
+                        if (!searchExpanded) {
+                            onExpandSearch()
+                        } else if (searchQuery.isEmpty()) {
+                            onCollapseSearch()
+                        }
+                    },
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_sonora_search),
+                        contentDescription = strings.searchAction,
+                        tint = if (searchExpanded) SonoraTextPrimary else SonoraTextSecondary,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onRefreshClick,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_sonora_refresh),
+                        contentDescription = strings.refreshAction,
+                        tint = if (isRefreshing) SonoraTextPrimary else SonoraTextSecondary,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable(onClick = onRefreshOnline),
-                    ) {
-                        Text(
-                            text = strings.refreshAction,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = SonoraTextSecondary,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                        )
-                    }
+                            .size(19.dp)
+                            .rotate(refreshRotation.value),
+                    )
                 }
                 IconButton(
                     onClick = onSettingsClick,
@@ -1371,62 +1443,90 @@ private fun LibraryTopBar(
             }
         }
 
-        if (isOnlineAuthorized) {
-            OnlineMainTabStrip(
-                selectedTab = onlineMainTab,
-                onSelectTab = onSelectOnlineMainTab,
-            )
-        }
-
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(38.dp),
-            shape = RoundedCornerShape(6.dp),
-            color = SonoraPopover,
-            border = BorderStroke(1.dp, SonoraBorder),
+        AnimatedVisibility(
+            visible = searchExpanded,
+            enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+            exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
         ) {
-            Row(
+            val focusRequester = remember { FocusRequester() }
+            val keyboardController = LocalSoftwareKeyboardController.current
+            val focusManager = LocalFocusManager.current
+            var searchHadFocus by remember { mutableStateOf(false) }
+
+            LaunchedEffect(Unit) {
+                focusRequester.requestFocus()
+                keyboardController?.show()
+            }
+
+            Surface(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .fillMaxWidth()
+                    .height(38.dp),
+                shape = RoundedCornerShape(6.dp),
+                color = SonoraPopover,
+                border = BorderStroke(1.dp, SonoraBorder),
             ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_sonora_search),
-                    contentDescription = null,
-                    tint = SonoraTextMuted,
-                    modifier = Modifier.size(16.dp),
-                )
-                Box(
-                    modifier = Modifier.weight(1f),
-                    contentAlignment = Alignment.CenterStart,
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (searchQuery.isEmpty()) {
-                        Text(
-                            text = searchPlaceholder,
-                            fontSize = 13.sp,
-                            color = SonoraTextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                    Icon(
+                        painter = painterResource(R.drawable.ic_sonora_search),
+                        contentDescription = null,
+                        tint = SonoraTextMuted,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (searchQuery.isEmpty()) {
+                            Text(
+                                text = searchPlaceholder,
+                                fontSize = 13.sp,
+                                color = SonoraTextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = onSearchQueryChange,
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                color = SonoraTextPrimary,
+                                fontSize = 13.sp,
+                            ),
+                            cursorBrush = SolidColor(SonoraTextPrimary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = {
+                                    keyboardController?.hide()
+                                    focusManager.clearFocus()
+                                },
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focusRequester)
+                                .onFocusChanged { state ->
+                                    if (state.isFocused) {
+                                        searchHadFocus = true
+                                    } else if (searchHadFocus && searchQuery.isEmpty()) {
+                                        keyboardController?.hide()
+                                        onCollapseSearch()
+                                    }
+                                },
                         )
                     }
-                    BasicTextField(
-                        value = searchQuery,
-                        onValueChange = onSearchQueryChange,
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            color = SonoraTextPrimary,
-                            fontSize = 13.sp,
-                        ),
-                        cursorBrush = SolidColor(SonoraTextPrimary),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                if (searchQuery.isNotEmpty()) {
                     IconButton(
-                        onClick = { onSearchQueryChange("") },
+                        onClick = {
+                            keyboardController?.hide()
+                            focusManager.clearFocus(force = true)
+                            onCollapseSearch()
+                        },
                         modifier = Modifier.size(24.dp),
                     ) {
                         Icon(
@@ -1440,63 +1540,11 @@ private fun LibraryTopBar(
             }
         }
 
-        if (!isOnlineAuthorized || onlineMainTab == OnlineMainTab.Local) {
+        if (showLibraryTabs) {
             LibraryTabStrip(
                 selectedTab = selectedTab,
                 onSelectTab = onSelectTab,
             )
-        }
-    }
-}
-
-@Composable
-private fun OnlineMainTabStrip(
-    selectedTab: OnlineMainTab,
-    onSelectTab: (OnlineMainTab) -> Unit,
-) {
-    val strings = LocalAppStrings.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(SonoraPopover)
-            .border(1.dp, SonoraBorder, RoundedCornerShape(8.dp))
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        val tabs = listOf(
-            OnlineMainTab.Library to strings.onlineTabLibrary,
-            OnlineMainTab.Local to strings.onlineTabLocal,
-        )
-        tabs.forEach { (tab, label) ->
-            val selected = tab == selectedTab
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(if (selected) SonoraMuted else Color.Transparent)
-                    .then(
-                        if (selected) {
-                            Modifier.border(
-                                1.dp,
-                                Color.White.copy(alpha = 0.08f),
-                                RoundedCornerShape(6.dp),
-                            )
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .clickable { onSelectTab(tab) }
-                    .padding(vertical = 7.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = label,
-                    fontSize = 13.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (selected) SonoraTextPrimary else SonoraTextSecondary,
-                )
-            }
         }
     }
 }
