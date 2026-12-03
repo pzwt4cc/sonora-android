@@ -1,0 +1,849 @@
+package io.github.pzwt4cc.sonora_android
+
+import android.net.Uri
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import uniffi.sonora_ffi.PlaylistRecord
+import uniffi.sonora_ffi.RemotePlaylist
+import uniffi.sonora_ffi.RemoteTrack
+import kotlin.random.Random
+
+internal enum class MainSection {
+    Home,
+    Library,
+}
+
+private data class HomePickItem(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val artworkUri: Uri?,
+)
+
+private data class RemoteAlbumShelfItem(
+    val key: String,
+    val title: String,
+    val artist: String,
+    val artworkUri: Uri?,
+    val tracks: List<RemoteTrack>,
+)
+
+@Composable
+internal fun MainSectionSwitcher(
+    selectedSection: MainSection,
+    onSelectSection: (MainSection) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val strings = LocalAppStrings.current
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        listOf(
+            MainSection.Home to strings.navHome,
+            MainSection.Library to strings.navLibrary,
+        ).forEach { (section, label) ->
+            val selected = section == selectedSection
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = if (selected) SonoraTextPrimary else SonoraPopover,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (selected) SonoraTextPrimary else SonoraBorder,
+                ),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onSelectSection(section) },
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 13.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (selected) SonoraBg else SonoraTextSecondary,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun HomeScreenContent(
+    showingOnlineLibrary: Boolean,
+    hasAudioPermission: Boolean,
+    onGrantPermission: () -> Unit,
+    // Offline library data
+    recentLocalTracks: List<LocalTrack>,
+    visibleLocalTracks: List<LocalTrack>,
+    localAlbums: List<LibraryAlbum>,
+    localPlaylists: List<PlaylistRecord>,
+    trackByUri: Map<String, LocalTrack>,
+    trackById: Map<String, LocalTrack>,
+    // Online library data
+    recentRemoteTracks: List<RemoteTrack>,
+    remoteLibraryTracks: List<RemoteTrack>,
+    remotePlaylists: List<RemotePlaylist>,
+    remoteLoading: Boolean,
+    remotePlaylistsLoading: Boolean,
+    remoteError: String?,
+    resolvingTrackId: String?,
+    // Player state
+    nowPlayingId: String?,
+    isPlaying: Boolean,
+    bottomPadding: Dp,
+    // Actions
+    onRetryRemote: () -> Unit,
+    onPlayLocalQueue: (List<LocalTrack>, Int) -> Unit,
+    onPlayRemoteQueue: (List<RemoteTrack>, Int) -> Unit,
+    onOpenAlbum: (LibraryAlbum) -> Unit,
+    onOpenLocalPlaylist: (PlaylistRecord) -> Unit,
+    onOpenRemotePlaylist: (RemotePlaylist) -> Unit,
+    onCreatePlaylist: () -> Unit,
+    onOpenLibraryTab: (LibraryTab) -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    var pickSeed by remember { mutableIntStateOf(0) }
+
+    if (showingOnlineLibrary) {
+        val nothingLoaded = remoteLibraryTracks.isEmpty() && remotePlaylists.isEmpty() && recentRemoteTracks.isEmpty()
+        if ((remoteLoading || remotePlaylistsLoading) && nothingLoaded) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = bottomPadding),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        strokeWidth = 2.dp,
+                        color = SonoraTextPrimary,
+                    )
+                    Text(
+                        text = strings.remoteLoading,
+                        fontSize = 14.sp,
+                        color = SonoraTextSecondary,
+                    )
+                }
+            }
+            return
+        }
+
+        if (remoteError != null && nothingLoaded) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 24.dp, vertical = 16.dp)
+                    .padding(bottom = bottomPadding),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = remoteError,
+                        fontSize = 14.sp,
+                        color = SonoraTextSecondary,
+                        textAlign = TextAlign.Center,
+                    )
+                    OutlinedButton(
+                        onClick = onRetryRemote,
+                        border = BorderStroke(1.dp, SonoraBorder),
+                    ) {
+                        Text(strings.retryAction, color = SonoraTextPrimary)
+                    }
+                }
+            }
+            return
+        }
+
+        val recentCards = remember(recentRemoteTracks) {
+            recentRemoteTracks.map { track ->
+                RecentlyPlayedCardItem(
+                    key = "remote:${track.provider}:${track.id}",
+                    id = track.id,
+                    title = track.title,
+                    artist = track.artist,
+                    artworkUri = track.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse),
+                )
+            }
+        }
+        val quickPicks = remember(recentRemoteTracks, remoteLibraryTracks, pickSeed) {
+            val head = recentRemoteTracks.take(4)
+            val usedIds = head.mapTo(HashSet()) { it.id }
+            val tail = remoteLibraryTracks.filter { it.id !in usedIds }
+            val shuffled = if (pickSeed == 0) tail else tail.shuffled(Random(pickSeed))
+            (head + shuffled).take(16)
+        }
+        val remoteAlbums = remember(remoteLibraryTracks) {
+            remoteLibraryTracks
+                .filter { it.album.isNotBlank() }
+                .groupBy { it.album.trim().lowercase() }
+                .values
+                .map { group ->
+                    val first = group.first()
+                    val artist = group.groupingBy { it.artist }.eachCount().maxByOrNull { it.value }?.key
+                        ?: first.artist
+                    RemoteAlbumShelfItem(
+                        key = "${first.provider}:${first.album.lowercase()}",
+                        title = first.album,
+                        artist = artist,
+                        artworkUri = group.firstNotNullOfOrNull { tr ->
+                            tr.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+                        },
+                        tracks = group,
+                    )
+                }
+                .sortedByDescending { it.tracks.size }
+                .take(15)
+        }
+
+        if (recentCards.isEmpty() && remotePlaylists.isEmpty() && !remotePlaylistsLoading && quickPicks.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = bottomPadding),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = strings.homeEmptyHint,
+                    fontSize = 14.sp,
+                    color = SonoraTextSecondary,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            return
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 4.dp, bottom = bottomPadding),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            if (recentCards.isNotEmpty()) {
+                item(key = "home_remote_recent") {
+                    RecentlyPlayedSection(
+                        items = recentCards,
+                        nowPlayingId = nowPlayingId,
+                        onItemClick = { idx -> onPlayRemoteQueue(recentRemoteTracks, idx) },
+                        showBottomDivider = false,
+                    )
+                }
+            }
+
+            if (remotePlaylists.isNotEmpty() || remotePlaylistsLoading) {
+                item(key = "home_remote_playlists") {
+                    RemotePlaylistsShelf(
+                        playlists = remotePlaylists,
+                        isLoading = remotePlaylistsLoading,
+                        onPlaylistClick = onOpenRemotePlaylist,
+                    )
+                }
+            }
+
+            if (quickPicks.isNotEmpty()) {
+                item(key = "home_remote_picks") {
+                    QuickPicksSection(
+                        items = quickPicks.map { tr ->
+                            HomePickItem(
+                                id = tr.id,
+                                title = tr.title,
+                                subtitle = if (tr.album.isNotBlank()) "${tr.artist} · ${tr.album}" else tr.artist,
+                                artworkUri = tr.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse),
+                            )
+                        },
+                        nowPlayingId = nowPlayingId,
+                        isPlaying = isPlaying,
+                        resolvingTrackId = resolvingTrackId,
+                        onShuffleClick = { pickSeed++ },
+                        onSeeAllClick = { onOpenLibraryTab(LibraryTab.Tracks) },
+                        onItemClick = { idx -> onPlayRemoteQueue(quickPicks, idx) },
+                    )
+                }
+            }
+
+            if (remoteAlbums.isNotEmpty()) {
+                item(key = "home_remote_albums") {
+                    RemoteAlbumsShelf(
+                        albums = remoteAlbums,
+                        onAlbumClick = { album -> onPlayRemoteQueue(album.tracks, 0) },
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    // Offline / Local Home feed
+    val recentCards = remember(recentLocalTracks) {
+        recentLocalTracks.map { track ->
+            RecentlyPlayedCardItem(
+                key = track.id.toString(),
+                id = track.id.toString(),
+                title = track.title,
+                artist = track.artist,
+                artworkUri = track.albumArtUri,
+            )
+        }
+    }
+    val quickPicks = remember(recentLocalTracks, visibleLocalTracks, pickSeed) {
+        val head = recentLocalTracks.take(4)
+        val usedIds = head.mapTo(HashSet()) { it.id }
+        val tail = visibleLocalTracks.filter { it.id !in usedIds }
+        val shuffled = if (pickSeed == 0) tail else tail.shuffled(Random(pickSeed))
+        (head + shuffled).take(16)
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 4.dp, bottom = bottomPadding),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        if (!hasAudioPermission) {
+            item(key = "home_permission") {
+                PermissionCard(
+                    onGrantClick = onGrantPermission,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                )
+            }
+        }
+
+        if (recentCards.isNotEmpty()) {
+            item(key = "home_local_recent") {
+                RecentlyPlayedSection(
+                    items = recentCards,
+                    nowPlayingId = nowPlayingId,
+                    onItemClick = { idx -> onPlayLocalQueue(recentLocalTracks, idx) },
+                    showBottomDivider = false,
+                )
+            }
+        }
+
+        item(key = "home_local_playlists") {
+            LocalPlaylistsShelf(
+                playlists = localPlaylists,
+                trackByUri = trackByUri,
+                trackById = trackById,
+                onPlaylistClick = onOpenLocalPlaylist,
+                onCreateClick = onCreatePlaylist,
+                onSeeAllClick = { onOpenLibraryTab(LibraryTab.Playlists) },
+            )
+        }
+
+        if (quickPicks.isNotEmpty()) {
+            item(key = "home_local_picks") {
+                QuickPicksSection(
+                    items = quickPicks.map { tr ->
+                        HomePickItem(
+                            id = tr.id.toString(),
+                            title = tr.title,
+                            subtitle = tr.artist,
+                            artworkUri = tr.albumArtUri,
+                        )
+                    },
+                    nowPlayingId = nowPlayingId,
+                    isPlaying = isPlaying,
+                    resolvingTrackId = null,
+                    onShuffleClick = { pickSeed++ },
+                    onSeeAllClick = { onOpenLibraryTab(LibraryTab.Tracks) },
+                    onItemClick = { idx -> onPlayLocalQueue(quickPicks, idx) },
+                )
+            }
+        }
+
+        if (localAlbums.isNotEmpty()) {
+            item(key = "home_local_albums") {
+                LocalAlbumsShelf(
+                    albums = localAlbums.take(15),
+                    onAlbumClick = onOpenAlbum,
+                    onSeeAllClick = { onOpenLibraryTab(LibraryTab.Albums) },
+                )
+            }
+        }
+
+        if (hasAudioPermission && recentCards.isEmpty() && localPlaylists.isEmpty() && quickPicks.isEmpty()) {
+            item(key = "home_empty") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 32.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = strings.homeEmptyHint,
+                        fontSize = 14.sp,
+                        color = SonoraTextSecondary,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeSectionHeader(
+    title: String,
+    actionLabel: String? = null,
+    onActionClick: (() -> Unit)? = null,
+    trailingControl: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = title,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = SonoraTextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            trailingControl?.invoke()
+            if (actionLabel != null && onActionClick != null) {
+                Text(
+                    text = actionLabel,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = SonoraTextSecondary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onActionClick)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemotePlaylistsShelf(
+    playlists: List<RemotePlaylist>,
+    isLoading: Boolean,
+    onPlaylistClick: (RemotePlaylist) -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        HomeSectionHeader(
+            title = strings.playlistsSectionTitle,
+            trailingControl = if (isLoading) {
+                {
+                    CircularProgressIndicator(
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .size(14.dp),
+                        strokeWidth = 1.5.dp,
+                        color = SonoraTextSecondary,
+                    )
+                }
+            } else {
+                null
+            },
+        )
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(playlists, key = { "${it.provider}:${it.id}" }) { playlist ->
+                val artworkUri = remember(playlist.artworkUrl) {
+                    playlist.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+                }
+                val subtitle = when {
+                    playlist.trackCount > 0u -> strings.formatTracksCount(playlist.trackCount.toInt())
+                    playlist.subtitle.isNotBlank() -> playlist.subtitle
+                    else -> strings.fromLibraryLabel
+                }
+                ShelfSquareCard(
+                    title = playlist.title,
+                    subtitle = subtitle,
+                    artworkUri = artworkUri,
+                    onClick = { onPlaylistClick(playlist) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalPlaylistsShelf(
+    playlists: List<PlaylistRecord>,
+    trackByUri: Map<String, LocalTrack>,
+    trackById: Map<String, LocalTrack>,
+    onPlaylistClick: (PlaylistRecord) -> Unit,
+    onCreateClick: () -> Unit,
+    onSeeAllClick: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        HomeSectionHeader(
+            title = strings.playlistsSectionTitle,
+            actionLabel = if (playlists.isNotEmpty()) strings.seeAllAction else null,
+            onActionClick = if (playlists.isNotEmpty()) onSeeAllClick else null,
+        )
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(playlists, key = { it.id }) { playlist ->
+                val resolved = resolvePlaylistTracks(playlist, trackByUri, trackById)
+                ShelfSquareCard(
+                    title = playlist.name,
+                    subtitle = strings.formatTracksCount(resolved.size),
+                    artworkUri = resolved.firstOrNull()?.albumArtUri,
+                    onClick = { onPlaylistClick(playlist) },
+                )
+            }
+            item(key = "home_create_playlist") {
+                CreatePlaylistShelfCard(onClick = onCreateClick)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShelfSquareCard(
+    title: String,
+    subtitle: String,
+    artworkUri: Uri?,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = SonoraPopover,
+        border = BorderStroke(1.dp, SonoraBorder),
+        modifier = Modifier
+            .width(136.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Column(
+            modifier = Modifier.padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            AlbumArt(
+                uri = artworkUri,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f),
+                cornerRadius = 8.dp,
+                iconSize = 28.dp,
+                isActive = false,
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = SonoraTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    fontSize = 11.sp,
+                    color = SonoraTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CreatePlaylistShelfCard(onClick: () -> Unit) {
+    val strings = LocalAppStrings.current
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = SonoraPopover,
+        border = BorderStroke(1.dp, SonoraBorder),
+        modifier = Modifier
+            .width(136.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Column(
+            modifier = Modifier.padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(SonoraSurface),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_sonora_plus),
+                    contentDescription = null,
+                    tint = SonoraTextSecondary,
+                    modifier = Modifier.size(28.dp),
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = strings.newPlaylist,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = SonoraTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = strings.createAction,
+                    fontSize = 11.sp,
+                    color = SonoraTextMuted,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickPicksSection(
+    items: List<HomePickItem>,
+    nowPlayingId: String?,
+    isPlaying: Boolean,
+    resolvingTrackId: String?,
+    onShuffleClick: () -> Unit,
+    onSeeAllClick: () -> Unit,
+    onItemClick: (Int) -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    val columns = remember(items) { items.chunked(4) }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        HomeSectionHeader(
+            title = strings.quickPicksTitle,
+            actionLabel = strings.seeAllAction,
+            onActionClick = onSeeAllClick,
+            trailingControl = {
+                IconButton(
+                    onClick = onShuffleClick,
+                    modifier = Modifier.size(28.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_sonora_refresh),
+                        contentDescription = strings.shuffleMixDesc,
+                        tint = SonoraTextSecondary,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            },
+        )
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            itemsIndexed(columns) { colIndex, columnItems ->
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = SonoraPopover,
+                    border = BorderStroke(1.dp, SonoraBorder),
+                    modifier = if (columns.size == 1) {
+                        Modifier.fillParentMaxWidth()
+                    } else {
+                        Modifier.width(296.dp)
+                    },
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        columnItems.forEachIndexed { rowIndex, item ->
+                            val flatIndex = colIndex * 4 + rowIndex
+                            val isCurrent = nowPlayingId == item.id
+                            val isResolving = resolvingTrackId == item.id
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(if (isCurrent) SonoraSurface else Color.Transparent)
+                                    .clickable { onItemClick(flatIndex) }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                AlbumArt(
+                                    uri = item.artworkUri,
+                                    modifier = Modifier.size(40.dp),
+                                    cornerRadius = 6.dp,
+                                    iconSize = 18.dp,
+                                    isActive = isCurrent,
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                                ) {
+                                    Text(
+                                        text = item.title,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = SonoraTextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = item.subtitle,
+                                        fontSize = 11.sp,
+                                        color = SonoraTextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (isResolving) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 1.5.dp,
+                                        color = SonoraTextPrimary,
+                                    )
+                                } else if (isCurrent && isPlaying) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(SonoraTextPrimary),
+                                    )
+                                }
+                            }
+                            if (rowIndex < columnItems.lastIndex) {
+                                HorizontalDivider(
+                                    color = SonoraRowDivider,
+                                    thickness = 0.5.dp,
+                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalAlbumsShelf(
+    albums: List<LibraryAlbum>,
+    onAlbumClick: (LibraryAlbum) -> Unit,
+    onSeeAllClick: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        HomeSectionHeader(
+            title = strings.albumsTitle,
+            actionLabel = strings.seeAllAction,
+            onActionClick = onSeeAllClick,
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(albums, key = { it.key }) { album ->
+                ShelfSquareCard(
+                    title = album.title,
+                    subtitle = album.artist,
+                    artworkUri = album.artworkUri,
+                    onClick = { onAlbumClick(album) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoteAlbumsShelf(
+    albums: List<RemoteAlbumShelfItem>,
+    onAlbumClick: (RemoteAlbumShelfItem) -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        HomeSectionHeader(title = strings.albumsTitle)
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(albums, key = { it.key }) { album ->
+                ShelfSquareCard(
+                    title = album.title,
+                    subtitle = album.artist,
+                    artworkUri = album.artworkUri,
+                    onClick = { onAlbumClick(album) },
+                )
+            }
+        }
+    }
+}

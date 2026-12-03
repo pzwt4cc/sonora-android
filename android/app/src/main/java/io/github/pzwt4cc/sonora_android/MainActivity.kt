@@ -119,11 +119,13 @@ import coil.request.ImageRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.sonora_ffi.PlaylistRecord
+import uniffi.sonora_ffi.RemotePlaylist
 import uniffi.sonora_ffi.RemoteTrack
 import uniffi.sonora_ffi.SonoraException
 import uniffi.sonora_ffi.StreamInfo
@@ -133,6 +135,7 @@ import uniffi.sonora_ffi.coreVersion
 import uniffi.sonora_ffi.createPlaylist
 import uniffi.sonora_ffi.deletePlaylist
 import uniffi.sonora_ffi.fetchProviderLibrary
+import uniffi.sonora_ffi.fetchProviderPlaylists
 import uniffi.sonora_ffi.getPlaylists
 import uniffi.sonora_ffi.getSignedInProviders
 import uniffi.sonora_ffi.removeTrackFromPlaylist
@@ -164,7 +167,7 @@ private val SonoraDarkScheme = darkColorScheme(
     outline = SonoraBorder,
 )
 
-private data class RecentlyPlayedCardItem(
+internal data class RecentlyPlayedCardItem(
     val key: String,
     val id: String,
     val title: String,
@@ -222,7 +225,7 @@ private fun rememberIsNetworkOnline(context: Context): Boolean {
     return online
 }
 
-private fun formatSonoraError(err: Throwable, strings: AppStrings): String = when (err) {
+internal fun formatSonoraError(err: Throwable, strings: AppStrings): String = when (err) {
     is SonoraException.AuthExpired -> strings.remoteAuthExpired
     is SonoraException.Network -> err.reason
     is SonoraException.Parse -> err.reason
@@ -308,6 +311,7 @@ private fun SonoraLibraryScreen() {
     var showNowPlaying by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var searchExpanded by remember { mutableStateOf(false) }
+    var mainSection by remember { mutableStateOf(MainSection.Home) }
     var selectedTab by remember { mutableStateOf(LibraryTab.Tracks) }
     var activeDetail by remember { mutableStateOf<LibraryDetail?>(null) }
     var playlists by remember { mutableStateOf<List<PlaylistRecord>>(emptyList()) }
@@ -316,8 +320,11 @@ private fun SonoraLibraryScreen() {
     var pendingTrackForNewPlaylist by remember { mutableStateOf<LocalTrack?>(null) }
 
     var remoteLibraryTracks by remember { mutableStateOf<List<RemoteTrack>>(emptyList()) }
+    var remotePlaylists by remember { mutableStateOf<List<RemotePlaylist>>(emptyList()) }
+    var playedRemoteCache by remember { mutableStateOf<Map<String, RemoteTrack>>(emptyMap()) }
     var remoteSearchResults by remember { mutableStateOf<List<RemoteTrack>>(emptyList()) }
     var remoteLoading by remember { mutableStateOf(false) }
+    var remotePlaylistsLoading by remember { mutableStateOf(false) }
     var remoteSearching by remember { mutableStateOf(false) }
     var remoteError by remember { mutableStateOf<String?>(null) }
     var remoteRefreshNonce by remember { mutableIntStateOf(0) }
@@ -381,8 +388,11 @@ private fun SonoraLibraryScreen() {
             }
         }
     }
-    val remoteTrackByKey = remember(remoteLibraryTracks) {
-        remoteLibraryTracks.associateBy { "remote:${it.provider}:${it.id}" }
+    val remoteTrackByKey = remember(remoteLibraryTracks, playedRemoteCache) {
+        buildMap {
+            putAll(playedRemoteCache)
+            remoteLibraryTracks.forEach { put("remote:${it.provider}:${it.id}", it) }
+        }
     }
     val recentRemoteTracks = remember(playHistory, remoteTrackByKey) {
         playHistory.mapNotNull { remoteTrackByKey[it.uri] }
@@ -462,10 +472,12 @@ private fun SonoraLibraryScreen() {
 
     LaunchedEffect(activeProvider.slug, isOnlineAuthorized) {
         remoteLibraryTracks = emptyList()
+        remotePlaylists = emptyList()
         remoteSearchResults = emptyList()
         remoteError = null
         if (!isOnlineAuthorized) {
             remoteLoading = false
+            remotePlaylistsLoading = false
             remoteSearching = false
         }
     }
@@ -477,6 +489,7 @@ private fun SonoraLibraryScreen() {
             activeDetail = null
         } else {
             remoteLoading = false
+            remotePlaylistsLoading = false
             remoteSearching = false
         }
     }
@@ -484,11 +497,18 @@ private fun SonoraLibraryScreen() {
     LaunchedEffect(dataDir, activeProvider.slug, showingOnlineLibrary, remoteRefreshNonce) {
         if (!showingOnlineLibrary) return@LaunchedEffect
         remoteLoading = true
+        remotePlaylistsLoading = true
         remoteError = null
-        val result = withContext(Dispatchers.IO) {
-            runCatching { fetchProviderLibrary(dataDir, activeProvider.slug) }
+        val (libResult, playlistsResult) = withContext(Dispatchers.IO) {
+            val libDeferred = async {
+                runCatching { fetchProviderLibrary(dataDir, activeProvider.slug) }
+            }
+            val playlistsDeferred = async {
+                runCatching { fetchProviderPlaylists(dataDir, activeProvider.slug) }
+            }
+            libDeferred.await() to playlistsDeferred.await()
         }
-        result.onSuccess { fetched ->
+        libResult.onSuccess { fetched ->
             remoteLibraryTracks = fetched
         }.onFailure { err ->
             val msg = formatSonoraError(err, strings)
@@ -497,7 +517,11 @@ private fun SonoraLibraryScreen() {
                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             }
         }
+        playlistsResult.onSuccess { fetchedPlaylists ->
+            remotePlaylists = fetchedPlaylists
+        }
         remoteLoading = false
+        remotePlaylistsLoading = false
     }
 
     LaunchedEffect(
@@ -730,10 +754,12 @@ private fun SonoraLibraryScreen() {
                 mediaController.setMediaItem(item)
                 mediaController.prepare()
                 mediaController.play()
+                val cacheKey = "remote:${track.provider}:${track.id}"
+                playedRemoteCache = playedRemoteCache + (cacheKey to track)
                 playHistory = PlayHistoryStore.record(
                     context = context,
                     id = track.id,
-                    uri = "remote:${track.provider}:${track.id}",
+                    uri = cacheKey,
                 )
             } catch (ce: CancellationException) {
                 throw ce
@@ -814,10 +840,25 @@ private fun SonoraLibraryScreen() {
         activeDetail = null
     }
 
-    val isRemoteSearchActive = showingOnlineLibrary && searchQuery.trim().isNotEmpty()
+    BackHandler(
+        enabled = mainSection == MainSection.Library &&
+            activeDetail == null &&
+            !searchExpanded &&
+            !showSettings &&
+            !showNowPlaying,
+    ) {
+        mainSection = MainSection.Home
+    }
+
+    val isSearchFiltering = searchQuery.trim().isNotEmpty()
+    val isRemoteSearchActive = showingOnlineLibrary && isSearchFiltering
     val displayedRemoteTracks = if (isRemoteSearchActive) remoteSearchResults else remoteLibraryTracks
     val isRemoteBusy = if (isRemoteSearchActive) remoteSearching else remoteLoading
-    val isRefreshing = if (showingOnlineLibrary) isRemoteBusy else isLocalRefreshing
+    val isRefreshing = if (showingOnlineLibrary) {
+        isRemoteBusy || (mainSection == MainSection.Home && remotePlaylistsLoading)
+    } else {
+        isLocalRefreshing
+    }
 
     CompositionLocalProvider(LocalAppStrings provides strings) {
     Box(
@@ -835,6 +876,7 @@ private fun SonoraLibraryScreen() {
             val detailAlbum = (detail as? LibraryDetail.Album)?.let { d -> albums.find { it.key == d.key } }
             val detailArtist = (detail as? LibraryDetail.Artist)?.let { d -> artists.find { it.key == d.key } }
             val detailPlaylist = (detail as? LibraryDetail.Playlist)?.let { d -> playlists.find { it.id == d.id } }
+            val detailRemotePlaylist = (detail as? LibraryDetail.RemotePlaylist)?.playlist
 
             if (detailAlbum != null) {
                 AlbumDetailView(
@@ -899,6 +941,20 @@ private fun SonoraLibraryScreen() {
                         }
                     },
                 )
+            } else if (detailRemotePlaylist != null) {
+                RemotePlaylistDetailView(
+                    dataDir = dataDir,
+                    playlist = detailRemotePlaylist,
+                    nowPlayingId = nowPlaying?.mediaId,
+                    isPlaying = isPlaying,
+                    resolvingTrackId = resolvingRemoteTrackId,
+                    showTrackNumbers = settings.showTrackNumbers,
+                    compactRows = settings.compactTrackList,
+                    showCovers = settings.showListCovers,
+                    bottomPadding = listBottomPadding,
+                    onBack = { activeDetail = null },
+                    onPlayTrack = { queue, idx -> playRemoteTrack(queue, idx) },
+                )
             } else {
                 Column(modifier = Modifier.fillMaxSize()) {
                     LibraryTopBar(
@@ -915,7 +971,13 @@ private fun SonoraLibraryScreen() {
                         } else {
                             strings.searchPlaceholder
                         },
-                        showLibraryTabs = !showingOnlineLibrary,
+                        showMainSwitcher = !isSearchFiltering,
+                        mainSection = mainSection,
+                        onSelectMainSection = { section ->
+                            mainSection = section
+                            activeDetail = null
+                        },
+                        showLibraryTabs = !showingOnlineLibrary && mainSection == MainSection.Library && !isSearchFiltering,
                         selectedTab = selectedTab,
                         onSelectTab = { tab ->
                             selectedTab = tab
@@ -924,7 +986,7 @@ private fun SonoraLibraryScreen() {
                         isRefreshing = isRefreshing,
                         onRefreshClick = {
                             if (showingOnlineLibrary) {
-                                if (!isRemoteBusy) {
+                                if (!isRemoteBusy && !remotePlaylistsLoading) {
                                     if (isRemoteSearchActive) {
                                         remoteSearchNonce++
                                     } else {
@@ -944,7 +1006,44 @@ private fun SonoraLibraryScreen() {
 
                     HorizontalDivider(color = SonoraRowDivider, thickness = 1.dp)
 
-                    if (showingOnlineLibrary) {
+                    if (!isSearchFiltering && mainSection == MainSection.Home) {
+                        HomeScreenContent(
+                            showingOnlineLibrary = showingOnlineLibrary,
+                            hasAudioPermission = hasAudioPermission,
+                            onGrantPermission = { permissionLauncher.launch(permission) },
+                            recentLocalTracks = recentTracks,
+                            visibleLocalTracks = visibleTracks,
+                            localAlbums = albums,
+                            localPlaylists = playlists,
+                            trackByUri = trackByUri,
+                            trackById = trackById,
+                            recentRemoteTracks = recentRemoteTracks,
+                            remoteLibraryTracks = remoteLibraryTracks,
+                            remotePlaylists = remotePlaylists,
+                            remoteLoading = remoteLoading,
+                            remotePlaylistsLoading = remotePlaylistsLoading,
+                            remoteError = remoteError,
+                            resolvingTrackId = resolvingRemoteTrackId,
+                            nowPlayingId = nowPlaying?.mediaId,
+                            isPlaying = isPlaying,
+                            bottomPadding = listBottomPadding,
+                            onRetryRemote = { remoteRefreshNonce++ },
+                            onPlayLocalQueue = { queue, idx -> playQueue(queue, idx) },
+                            onPlayRemoteQueue = { queue, idx -> playRemoteTrack(queue, idx) },
+                            onOpenAlbum = { album -> activeDetail = LibraryDetail.Album(album.key) },
+                            onOpenLocalPlaylist = { pl -> activeDetail = LibraryDetail.Playlist(pl.id) },
+                            onOpenRemotePlaylist = { pl -> activeDetail = LibraryDetail.RemotePlaylist(pl) },
+                            onCreatePlaylist = {
+                                pendingTrackForNewPlaylist = null
+                                showCreatePlaylistDialog = true
+                            },
+                            onOpenLibraryTab = { tab ->
+                                selectedTab = tab
+                                activeDetail = null
+                                mainSection = MainSection.Library
+                            },
+                        )
+                    } else if (showingOnlineLibrary) {
                         val remoteRecentCards = remember(isRemoteSearchActive, recentRemoteTracks) {
                             if (isRemoteSearchActive) {
                                 emptyList()
@@ -993,7 +1092,7 @@ private fun SonoraLibraryScreen() {
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         )
                     } else {
-                        when (selectedTab) {
+                        when (if (isSearchFiltering && mainSection == MainSection.Home) LibraryTab.Tracks else selectedTab) {
                             LibraryTab.Tracks -> {
                                 if (filteredTracks.isEmpty()) {
                                     Box(
@@ -1266,10 +1365,11 @@ private fun SonoraLibraryScreen() {
 }
 
 @Composable
-private fun RecentlyPlayedSection(
+internal fun RecentlyPlayedSection(
     items: List<RecentlyPlayedCardItem>,
     nowPlayingId: String?,
     onItemClick: (Int) -> Unit,
+    showBottomDivider: Boolean = true,
 ) {
     val strings = LocalAppStrings.current
     Column(
@@ -1337,11 +1437,13 @@ private fun RecentlyPlayedSection(
                 }
             }
         }
-        HorizontalDivider(
-            color = SonoraRowDivider,
-            thickness = 0.5.dp,
-            modifier = Modifier.padding(top = 14.dp),
-        )
+        if (showBottomDivider) {
+            HorizontalDivider(
+                color = SonoraRowDivider,
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(top = 14.dp),
+            )
+        }
     }
 }
 
@@ -1353,6 +1455,9 @@ private fun LibraryTopBar(
     onCollapseSearch: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     searchPlaceholder: String,
+    showMainSwitcher: Boolean,
+    mainSection: MainSection,
+    onSelectMainSection: (MainSection) -> Unit,
     showLibraryTabs: Boolean,
     selectedTab: LibraryTab,
     onSelectTab: (LibraryTab) -> Unit,
@@ -1540,6 +1645,13 @@ private fun LibraryTopBar(
             }
         }
 
+        if (showMainSwitcher) {
+            MainSectionSwitcher(
+                selectedSection = mainSection,
+                onSelectSection = onSelectMainSection,
+            )
+        }
+
         if (showLibraryTabs) {
             LibraryTabStrip(
                 selectedTab = selectedTab,
@@ -1693,7 +1805,7 @@ private fun RemoteLibraryContent(
 }
 
 @Composable
-private fun RemoteTrackRow(
+internal fun RemoteTrackRow(
     index: Int,
     track: RemoteTrack,
     showIndex: Boolean,
@@ -2074,7 +2186,7 @@ internal fun AlbumArt(
 }
 
 @Composable
-private fun PermissionCard(
+internal fun PermissionCard(
     onGrantClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {

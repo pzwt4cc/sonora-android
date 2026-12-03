@@ -69,6 +69,16 @@ pub struct RemoteTrack {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct RemotePlaylist {
+    pub id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub track_count: u32,
+    pub artwork_url: Option<String>,
+    pub provider: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct StreamInfo {
     pub url: String,
     pub headers: HashMap<String, String>,
@@ -144,6 +154,46 @@ pub(crate) fn fetch_provider_library_impl(
             },
         ) => jellyfin_library(client, &server, &user_id, &token, &device_id),
         ("plex", StoredSession::Plex { token, .. }) => plex_library(client, data_dir, &token),
+        _ => Err(SonoraError::UnsupportedProvider {
+            provider: provider.to_string(),
+        }),
+    }
+}
+
+pub(crate) fn fetch_provider_playlists_impl(
+    data_dir: &str,
+    provider: &str,
+) -> Result<Vec<RemotePlaylist>, SonoraError> {
+    let Some(session) = load_session(data_dir, provider) else {
+        return Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        });
+    };
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    match (provider, session) {
+        ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
+            youtube_playlists(client, &cookies, authuser, page_id.as_deref())
+        }
+        // shortcut: YouTube Music playlists only; add other providers when needed.
+        _ => Ok(Vec::new()),
+    }
+}
+
+pub(crate) fn fetch_provider_playlist_tracks_impl(
+    data_dir: &str,
+    provider: &str,
+    playlist_id: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let Some(session) = load_session(data_dir, provider) else {
+        return Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        });
+    };
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    match (provider, session) {
+        ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
+            youtube_playlist_tracks(client, &cookies, authuser, page_id.as_deref(), playlist_id)
+        }
         _ => Err(SonoraError::UnsupportedProvider {
             provider: provider.to_string(),
         }),
@@ -794,6 +844,203 @@ fn youtube_library(
         });
     }
     Ok(Vec::new())
+}
+
+fn youtube_playlists(
+    client: &reqwest::blocking::Client,
+    cookies: &str,
+    authuser: usize,
+    page_id: Option<&str>,
+) -> Result<Vec<RemotePlaylist>, SonoraError> {
+    let mut body = youtube_post(
+        client,
+        YT_BROWSE_URL,
+        cookies,
+        authuser,
+        page_id,
+        json!({ "browseId": "FEmusic_liked_playlists" }),
+    )?;
+    let mut playlists = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut pages = 0usize;
+    loop {
+        collect_youtube_playlists(&body, &mut playlists, &mut seen);
+        pages += 1;
+        if pages >= 3 {
+            break;
+        }
+        let Some(token) = find_youtube_continuation(&body) else {
+            break;
+        };
+        body = youtube_post(
+            client,
+            YT_BROWSE_URL,
+            cookies,
+            authuser,
+            page_id,
+            json!({ "continuation": token }),
+        )?;
+    }
+    Ok(playlists)
+}
+
+fn youtube_playlist_tracks(
+    client: &reqwest::blocking::Client,
+    cookies: &str,
+    authuser: usize,
+    page_id: Option<&str>,
+    playlist_id: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let trimmed = playlist_id.trim();
+    if trimmed.is_empty() {
+        return Err(SonoraError::Parse {
+            reason: "empty playlist id".to_string(),
+        });
+    }
+    let browse_id = if trimmed.starts_with("VL")
+        || trimmed.starts_with("FE")
+        || trimmed.starts_with("MP")
+    {
+        trimmed.to_string()
+    } else {
+        format!("VL{trimmed}")
+    };
+    youtube_browse_tracks(client, cookies, authuser, page_id, &browse_id, 5)
+}
+
+fn collect_youtube_playlists(
+    value: &Value,
+    out: &mut Vec<RemotePlaylist>,
+    seen: &mut std::collections::HashSet<String>,
+) {
+    match value {
+        Value::Object(map) => {
+            if let Some(renderer) = map.get("musicTwoRowItemRenderer")
+                && let Some(playlist) = parse_yt_two_row_playlist(renderer)
+                && seen.insert(playlist.id.clone())
+            {
+                out.push(playlist);
+            } else if let Some(renderer) = map.get("musicResponsiveListItemRenderer")
+                && let Some(playlist) = parse_yt_responsive_playlist(renderer)
+                && seen.insert(playlist.id.clone())
+            {
+                out.push(playlist);
+            }
+            for child in map.values() {
+                collect_youtube_playlists(child, out, seen);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_youtube_playlists(item, out, seen);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn is_youtube_playlist_browse_id(browse_id: &str) -> bool {
+    !browse_id.is_empty() && browse_id != "SE" && browse_id != "VLSE"
+}
+
+fn parse_playlist_track_count(subtitle: &str) -> u32 {
+    for part in subtitle.split(['•', '·']) {
+        let lower = part.to_lowercase();
+        let has_track_word = lower.contains("song")
+            || lower.contains("track")
+            || lower.contains("трек")
+            || lower.contains("пес")
+            || lower.contains("video")
+            || lower.contains("видео");
+        if has_track_word
+            && let Some(num) = part
+                .split_whitespace()
+                .find_map(|tok| tok.replace([',', '.'], "").parse::<u32>().ok())
+        {
+            return num;
+        }
+    }
+    0
+}
+
+fn parse_yt_two_row_playlist(r: &Value) -> Option<RemotePlaylist> {
+    let browse_id = r
+        .pointer("/navigationEndpoint/browseEndpoint/browseId")
+        .and_then(Value::as_str)
+        .map(str::trim)?;
+    if !is_youtube_playlist_browse_id(browse_id) {
+        return None;
+    }
+    let page_type = r
+        .pointer("/navigationEndpoint/browseEndpoint/browseEndpointContextSupportedConfigs/browseEndpointContextMusicConfig/pageType")
+        .and_then(Value::as_str);
+    if let Some(pt) = page_type
+        && pt != "MUSIC_PAGE_TYPE_PLAYLIST"
+    {
+        return None;
+    }
+    if page_type.is_none() && !browse_id.starts_with("VL") && browse_id != "FEmusic_liked_videos" {
+        return None;
+    }
+    let title = extract_runs_text(r.pointer("/title/runs"));
+    if title.is_empty() {
+        return None;
+    }
+    let subtitle = extract_runs_text(r.pointer("/subtitle/runs"));
+    let track_count = parse_playlist_track_count(&subtitle);
+    let artwork_url = r
+        .pointer("/thumbnailRenderer/musicThumbnailRenderer/thumbnail/thumbnails")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.last())
+        .and_then(|t| t.get("url"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    Some(RemotePlaylist {
+        id: browse_id.to_string(),
+        title,
+        subtitle,
+        track_count,
+        artwork_url,
+        provider: "youtube".to_string(),
+    })
+}
+
+fn parse_yt_responsive_playlist(r: &Value) -> Option<RemotePlaylist> {
+    let browse_id = r
+        .pointer("/navigationEndpoint/browseEndpoint/browseId")
+        .and_then(Value::as_str)
+        .map(str::trim)?;
+    if !is_youtube_playlist_browse_id(browse_id) || !browse_id.starts_with("VL") {
+        return None;
+    }
+    let flex = r.get("flexColumns").and_then(Value::as_array)?;
+    let title = extract_runs_text(
+        flex.first()?
+            .pointer("/musicResponsiveListItemFlexColumnRenderer/text/runs"),
+    );
+    if title.is_empty() {
+        return None;
+    }
+    let subtitle = extract_runs_text(
+        flex.get(1)
+            .and_then(|c| c.pointer("/musicResponsiveListItemFlexColumnRenderer/text/runs")),
+    );
+    let track_count = parse_playlist_track_count(&subtitle);
+    let artwork_url = r
+        .pointer("/thumbnail/musicThumbnailRenderer/thumbnail/thumbnails")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.last())
+        .and_then(|t| t.get("url"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    Some(RemotePlaylist {
+        id: browse_id.to_string(),
+        title,
+        subtitle,
+        track_count,
+        artwork_url,
+        provider: "youtube".to_string(),
+    })
 }
 
 fn youtube_search(
@@ -2923,5 +3170,76 @@ mod tests {
         assert_eq!(tracks.len(), 1);
         assert_eq!(tracks[0].id, "vid123");
         assert_eq!(tracks[0].artist, "Artist Z");
+    }
+
+    #[test]
+    fn parses_youtube_liked_playlists_and_skips_episodes() {
+        let sample = json!({
+            "contents": [
+                {
+                    "musicTwoRowItemRenderer": {
+                        "title": { "runs": [{ "text": "Your Likes" }] },
+                        "subtitle": { "runs": [{ "text": "Auto playlist" }] },
+                        "navigationEndpoint": {
+                            "browseEndpoint": {
+                                "browseId": "VLLM",
+                                "browseEndpointContextSupportedConfigs": {
+                                    "browseEndpointContextMusicConfig": {
+                                        "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "musicTwoRowItemRenderer": {
+                        "title": { "runs": [{ "text": "Night Drive" }] },
+                        "subtitle": { "runs": [{ "text": "Alice" }, { "text": " • " }, { "text": "24 songs" }] },
+                        "navigationEndpoint": {
+                            "browseEndpoint": {
+                                "browseId": "VLPL12345",
+                                "browseEndpointContextSupportedConfigs": {
+                                    "browseEndpointContextMusicConfig": {
+                                        "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
+                                    }
+                                }
+                            }
+                        },
+                        "thumbnailRenderer": {
+                            "musicThumbnailRenderer": {
+                                "thumbnail": { "thumbnails": [{ "url": "https://img/pl" }] }
+                            }
+                        }
+                    }
+                },
+                {
+                    "musicTwoRowItemRenderer": {
+                        "title": { "runs": [{ "text": "Saved Episodes" }] },
+                        "subtitle": { "runs": [{ "text": "Auto playlist" }] },
+                        "navigationEndpoint": {
+                            "browseEndpoint": {
+                                "browseId": "VLSE",
+                                "browseEndpointContextSupportedConfigs": {
+                                    "browseEndpointContextMusicConfig": {
+                                        "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            ]
+        });
+        let mut playlists = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        collect_youtube_playlists(&sample, &mut playlists, &mut seen);
+        assert_eq!(playlists.len(), 2);
+        assert_eq!(playlists[0].id, "VLLM");
+        assert_eq!(playlists[0].track_count, 0);
+        assert_eq!(playlists[1].id, "VLPL12345");
+        assert_eq!(playlists[1].title, "Night Drive");
+        assert_eq!(playlists[1].track_count, 24);
+        assert_eq!(playlists[1].artwork_url.as_deref(), Some("https://img/pl"));
     }
 }

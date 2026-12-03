@@ -29,14 +29,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -50,9 +54,15 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import uniffi.sonora_ffi.PlaylistRecord
+import uniffi.sonora_ffi.RemotePlaylist
+import uniffi.sonora_ffi.RemoteTrack
+import uniffi.sonora_ffi.fetchProviderPlaylistTracks
 
 internal enum class LibraryTab {
     Tracks,
@@ -72,6 +82,7 @@ internal sealed interface LibraryDetail {
     data class Album(val key: String) : LibraryDetail
     data class Artist(val key: String) : LibraryDetail
     data class Playlist(val id: String) : LibraryDetail
+    data class RemotePlaylist(val playlist: uniffi.sonora_ffi.RemotePlaylist) : LibraryDetail
 }
 
 internal data class LibraryAlbum(
@@ -745,6 +756,198 @@ internal fun PlaylistDetailView(
                             thickness = 0.5.dp,
                             modifier = Modifier.padding(horizontal = 14.dp),
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RemotePlaylistDetailView(
+    dataDir: String,
+    playlist: RemotePlaylist,
+    nowPlayingId: String?,
+    isPlaying: Boolean,
+    resolvingTrackId: String?,
+    showTrackNumbers: Boolean,
+    compactRows: Boolean,
+    showCovers: Boolean,
+    bottomPadding: Dp,
+    onBack: () -> Unit,
+    onPlayTrack: (List<RemoteTrack>, Int) -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    var tracks by remember(playlist.id) { mutableStateOf<List<RemoteTrack>>(emptyList()) }
+    var loading by remember(playlist.id) { mutableStateOf(true) }
+    var errorMessage by remember(playlist.id) { mutableStateOf<String?>(null) }
+    var reloadNonce by remember(playlist.id) { mutableIntStateOf(0) }
+
+    LaunchedEffect(dataDir, playlist.provider, playlist.id, reloadNonce) {
+        loading = true
+        errorMessage = null
+        val res = withContext(Dispatchers.IO) {
+            runCatching { fetchProviderPlaylistTracks(dataDir, playlist.provider, playlist.id) }
+        }
+        res.onSuccess { fetched ->
+            tracks = fetched
+        }.onFailure { err ->
+            errorMessage = formatSonoraError(err, strings)
+        }
+        loading = false
+    }
+
+    val coverUri = remember(playlist.artworkUrl, tracks) {
+        playlist.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+            ?: tracks.firstOrNull()?.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        DetailTopBar(title = strings.playlistDetailTitle, onBack = onBack)
+        HorizontalDivider(color = SonoraRowDivider, thickness = 1.dp)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = bottomPadding),
+        ) {
+            item(key = "remote_playlist_header") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(92.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .border(1.dp, SonoraBorder, RoundedCornerShape(8.dp)),
+                    ) {
+                        AlbumArt(
+                            uri = coverUri,
+                            modifier = Modifier.fillMaxSize(),
+                            cornerRadius = 8.dp,
+                            iconSize = 30.dp,
+                            isActive = false,
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = playlist.title,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SonoraTextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val count = if (tracks.isNotEmpty()) tracks.size else playlist.trackCount.toInt()
+                        val meta = when {
+                            count > 0 -> strings.formatTracksCount(count)
+                            playlist.subtitle.isNotBlank() -> playlist.subtitle
+                            else -> ""
+                        }
+                        if (meta.isNotEmpty()) {
+                            Text(
+                                text = meta,
+                                fontSize = 13.sp,
+                                color = SonoraTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (tracks.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            PlayAllButton(onClick = { onPlayTrack(tracks, 0) })
+                        }
+                    }
+                }
+                HorizontalDivider(color = SonoraRowDivider, thickness = 0.5.dp)
+            }
+
+            when {
+                loading && tracks.isEmpty() -> {
+                    item(key = "remote_playlist_loading") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 48.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.dp,
+                                color = SonoraTextPrimary,
+                            )
+                        }
+                    }
+                }
+
+                errorMessage != null && tracks.isEmpty() -> {
+                    item(key = "remote_playlist_error") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 48.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = errorMessage.orEmpty(),
+                                fontSize = 13.sp,
+                                color = SonoraTextSecondary,
+                                textAlign = TextAlign.Center,
+                            )
+                            OutlinedButton(
+                                onClick = { reloadNonce++ },
+                                border = BorderStroke(1.dp, SonoraBorder),
+                            ) {
+                                Text(strings.retryAction, color = SonoraTextPrimary)
+                            }
+                        }
+                    }
+                }
+
+                tracks.isEmpty() -> {
+                    item(key = "remote_playlist_empty") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 48.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = strings.providerEmptyPlaylist,
+                                fontSize = 13.sp,
+                                color = SonoraTextSecondary,
+                            )
+                        }
+                    }
+                }
+
+                else -> {
+                    itemsIndexed(tracks, key = { idx, tr -> "${tr.id}_$idx" }) { index, track ->
+                        val isCurrent = nowPlayingId == track.id
+                        RemoteTrackRow(
+                            index = index + 1,
+                            track = track,
+                            showIndex = showTrackNumbers,
+                            compact = compactRows,
+                            showCover = showCovers,
+                            isCurrent = isCurrent,
+                            isPlaying = isCurrent && isPlaying,
+                            isResolving = resolvingTrackId == track.id,
+                            onClick = { onPlayTrack(tracks, index) },
+                        )
+                        if (index < tracks.lastIndex) {
+                            HorizontalDivider(
+                                color = SonoraRowDivider,
+                                thickness = 0.5.dp,
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                            )
+                        }
                     }
                 }
             }
