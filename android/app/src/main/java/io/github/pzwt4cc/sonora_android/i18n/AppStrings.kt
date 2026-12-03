@@ -1,4 +1,4 @@
-package io.github.pzwt4cc.sonora_android
+package io.github.pzwt4cc.sonora_android.i18n
 
 import android.icu.text.PluralRules
 import android.icu.util.ULocale

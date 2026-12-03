@@ -1,4 +1,9 @@
-package io.github.pzwt4cc.sonora_android
+package io.github.pzwt4cc.sonora_android.ui
+
+import io.github.pzwt4cc.sonora_android.R
+import io.github.pzwt4cc.sonora_android.data.LocalTrack
+import io.github.pzwt4cc.sonora_android.i18n.AppStrings
+import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
 
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke

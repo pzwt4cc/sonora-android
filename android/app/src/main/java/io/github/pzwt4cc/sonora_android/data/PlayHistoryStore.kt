@@ -1,4 +1,4 @@
-package io.github.pzwt4cc.sonora_android
+package io.github.pzwt4cc.sonora_android.data
 
 import android.content.Context
 import org.json.JSONArray

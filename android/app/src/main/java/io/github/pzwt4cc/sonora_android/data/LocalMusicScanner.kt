@@ -1,4 +1,4 @@
-package io.github.pzwt4cc.sonora_android
+package io.github.pzwt4cc.sonora_android.data
 
 import android.content.ContentResolver
 import android.content.ContentUris

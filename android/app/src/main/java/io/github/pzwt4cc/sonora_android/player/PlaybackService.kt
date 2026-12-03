@@ -1,4 +1,6 @@
-package io.github.pzwt4cc.sonora_android
+package io.github.pzwt4cc.sonora_android.player
+
+import io.github.pzwt4cc.sonora_android.MainActivity
 
 import android.app.PendingIntent
 import android.content.Intent

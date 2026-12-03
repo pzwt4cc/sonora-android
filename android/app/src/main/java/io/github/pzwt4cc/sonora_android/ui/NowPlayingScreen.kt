@@ -1,4 +1,7 @@
-package io.github.pzwt4cc.sonora_android
+package io.github.pzwt4cc.sonora_android.ui
+
+import io.github.pzwt4cc.sonora_android.R
+import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
 
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
