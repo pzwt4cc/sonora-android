@@ -97,5 +97,6 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.media3:media3-exoplayer:$media3Version")
     implementation("androidx.media3:media3-session:$media3Version")
+    implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("net.java.dev.jna:jna:5.14.0@aar")
 }
