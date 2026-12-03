@@ -1,9 +1,18 @@
 package io.github.pzwt4cc.sonora_android
 
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -45,16 +55,28 @@ import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
+import coil.Coil
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.request.SuccessResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 internal data class NowPlayingState(
     val mediaId: String,
@@ -184,6 +206,87 @@ private val RepeatOneIcon: ImageVector by lazy {
     }
 }
 
+// Mirrors crates/ui/src/palette.rs + Theme::primary_of for dark surfaces.
+private fun extractCoverAccent(bitmap: Bitmap): Color? {
+    val width = bitmap.width
+    val height = bitmap.height
+    if (width <= 0 || height <= 0) return null
+
+    val bins = 24
+    val binWeight = FloatArray(bins)
+    val binX = FloatArray(bins)
+    val binY = FloatArray(bins)
+    val binSat = FloatArray(bins)
+
+    val pixels = IntArray(width * height)
+    bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+    val stride = (pixels.size / 2000).coerceAtLeast(1)
+    var sampled = 0f
+
+    var i = 0
+    while (i < pixels.size) {
+        val px = pixels[i]
+        i += stride
+        val alpha = (px ushr 24) and 0xFF
+        if (alpha < 128) continue
+        sampled += 1f
+
+        val r = ((px ushr 16) and 0xFF) / 255f
+        val g = ((px ushr 8) and 0xFF) / 255f
+        val b = (px and 0xFF) / 255f
+
+        val max = maxOf(r, g, b)
+        val min = minOf(r, g, b)
+        val l = (max + min) * 0.5f
+        val delta = max - min
+        if (delta == 0f) continue
+
+        val s = delta / (1f - kotlin.math.abs(2f * l - 1f))
+        if (s < 0.14f || l < 0.10f || l > 0.94f) continue
+
+        val hNorm = when (max) {
+            r -> ((g - b) / delta + (if (g < b) 6f else 0f)) / 6f
+            g -> ((b - r) / delta + 2f) / 6f
+            else -> ((r - g) / delta + 4f) / 6f
+        }
+        val idx = (hNorm * bins).toInt().coerceIn(0, bins - 1)
+        val weight = s * (0.3f + 0.7f * l)
+        val angle = hNorm * (2.0 * PI).toFloat()
+        binWeight[idx] += weight
+        binX[idx] += cos(angle) * weight
+        binY[idx] += sin(angle) * weight
+        binSat[idx] += s * weight
+    }
+
+    if (sampled <= 0f) return null
+
+    fun binScore(idx: Int): Float =
+        binWeight[idx] + (binWeight[(idx + bins - 1) % bins] + binWeight[(idx + 1) % bins]) * 0.5f
+
+    var peak = 0
+    var peakScore = -1f
+    for (idx in 0 until bins) {
+        val sc = binScore(idx)
+        if (sc > peakScore) {
+            peakScore = sc
+            peak = idx
+        }
+    }
+    if (peakScore < (sampled * 0.01f).coerceAtLeast(10f)) return null
+
+    val prev = (peak + bins - 1) % bins
+    val next = (peak + 1) % bins
+    val w = binWeight[peak] + binWeight[prev] + binWeight[next]
+    if (w <= 0f) return null
+
+    val x = binX[peak] + binX[prev] + binX[next]
+    val y = binY[peak] + binY[prev] + binY[next]
+    val sat = ((binSat[peak] + binSat[prev] + binSat[next]) / w).coerceIn(0.60f, 0.85f)
+    val hueDeg = ((atan2(y, x) / (2.0 * PI).toFloat()).let { if (it < 0f) it + 1f else it }) * 360f
+
+    return Color.hsl(hue = hueDeg, saturation = sat, lightness = 0.72f)
+}
+
 @Composable
 internal fun NowPlayingScreen(
     state: NowPlayingState,
@@ -203,6 +306,39 @@ internal fun NowPlayingScreen(
     val context = LocalContext.current
     var isSeeking by remember { mutableStateOf(false) }
     var sliderFraction by remember { mutableFloatStateOf(0f) }
+    var targetAccent by remember { mutableStateOf(SonoraProgressBar) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    val animatedOffsetY by animateFloatAsState(
+        targetValue = dragOffsetY,
+        label = "nowPlayingDragOffset",
+    )
+
+    LaunchedEffect(state.artworkUri) {
+        val uri = state.artworkUri
+        if (uri == null) {
+            targetAccent = SonoraProgressBar
+            return@LaunchedEffect
+        }
+        val extracted = withContext(Dispatchers.IO) {
+            runCatching {
+                val request = ImageRequest.Builder(context)
+                    .data(uri)
+                    .size(64)
+                    .allowHardware(false)
+                    .build()
+                val result = Coil.imageLoader(context).execute(request) as? SuccessResult
+                val bitmap = (result?.drawable as? BitmapDrawable)?.bitmap ?: return@runCatching null
+                extractCoverAccent(bitmap)
+            }.getOrNull()
+        }
+        targetAccent = extracted ?: SonoraProgressBar
+    }
+
+    val accentColor by animateColorAsState(
+        targetValue = targetAccent,
+        animationSpec = tween(durationMillis = 320),
+        label = "coverAccent",
+    )
 
     val safeDuration = durationMs.coerceAtLeast(0L)
     val clampedPosition = positionMs.coerceIn(0L, safeDuration)
@@ -226,11 +362,33 @@ internal fun NowPlayingScreen(
 
     BackHandler(onBack = onDismiss)
 
+    // Root container intentionally has NO clickable() so empty space never triggers a ripple.
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .offset { IntOffset(0, animatedOffsetY.roundToInt()) }
             .background(SonoraBg)
-            .clickable(enabled = true, onClick = {}),
+            .pointerInput(onDismiss) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = true)
+                    down.consume()
+                    var totalDrag = 0f
+                    val completed = verticalDrag(down.id) { change ->
+                        val delta = change.positionChange().y
+                        if (delta > 0f || totalDrag > 0f) {
+                            totalDrag = (totalDrag + delta).coerceAtLeast(0f)
+                            dragOffsetY = totalDrag
+                            change.consume()
+                        }
+                    }
+                    if (completed && totalDrag > 180f) {
+                        dragOffsetY = 0f
+                        onDismiss()
+                    } else {
+                        dragOffsetY = 0f
+                    }
+                }
+            },
     ) {
         if (state.artworkUri != null) {
             AsyncImage(
@@ -242,21 +400,22 @@ internal fun NowPlayingScreen(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
-                    .blur(56.dp)
-                    .alpha(0.42f),
+                    .blur(68.dp)
+                    .alpha(0.38f),
             )
         }
 
+        // Deep vignette overlay keeps white typography crisp over any album art.
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            SonoraBg.copy(alpha = 0.55f),
-                            SonoraBg.copy(alpha = 0.78f),
-                            SonoraBg.copy(alpha = 0.96f),
-                            SonoraBg,
+                            SonoraBg.copy(alpha = 0.62f),
+                            SonoraBg.copy(alpha = 0.72f),
+                            SonoraBg.copy(alpha = 0.90f),
+                            SonoraBg.copy(alpha = 0.98f),
                         ),
                     ),
                 ),
@@ -280,7 +439,7 @@ internal fun NowPlayingScreen(
                         imageVector = ChevronDownIcon,
                         contentDescription = "Collapse player",
                         tint = SonoraTextPrimary,
-                        modifier = Modifier.size(28.dp),
+                        modifier = Modifier.size(26.dp),
                     )
                 }
 
@@ -315,15 +474,16 @@ internal fun NowPlayingScreen(
                     .widthIn(max = 360.dp)
                     .fillMaxWidth()
                     .aspectRatio(1f),
-                shape = RoundedCornerShape(16.dp),
-                color = SonoraSurfaceElevated,
+                shape = RoundedCornerShape(14.dp),
+                color = SonoraSurface,
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
                 shadowElevation = 24.dp,
             ) {
                 AlbumArt(
                     uri = state.artworkUri,
                     modifier = Modifier.fillMaxSize(),
-                    cornerRadius = 16.dp,
-                    iconSize = 96.dp,
+                    cornerRadius = 14.dp,
+                    iconSize = 88.dp,
                     isActive = true,
                 )
             }
@@ -351,7 +511,7 @@ internal fun NowPlayingScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             Column(modifier = Modifier.fillMaxWidth()) {
                 Slider(
@@ -368,9 +528,9 @@ internal fun NowPlayingScreen(
                     },
                     enabled = safeDuration > 0L,
                     colors = SliderDefaults.colors(
-                        thumbColor = SonoraTextPrimary,
-                        activeTrackColor = SonoraAccent,
-                        inactiveTrackColor = SonoraTextPrimary.copy(alpha = 0.2f),
+                        thumbColor = accentColor,
+                        activeTrackColor = accentColor,
+                        inactiveTrackColor = Color.White.copy(alpha = 0.14f),
                     ),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -380,14 +540,18 @@ internal fun NowPlayingScreen(
                 ) {
                     Text(
                         text = formatDuration(displayedPositionMs),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontFamily = FontFamily.Monospace,
+                        style = TextStyle(
+                            fontSize = 12.sp,
+                            fontFeatureSettings = "tnum",
+                        ),
                         color = SonoraTextSecondary,
                     )
                     Text(
                         text = formatDuration(safeDuration),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontFamily = FontFamily.Monospace,
+                        style = TextStyle(
+                            fontSize = 12.sp,
+                            fontFeatureSettings = "tnum",
+                        ),
                         color = SonoraTextSecondary,
                     )
                 }
@@ -410,16 +574,16 @@ internal fun NowPlayingScreen(
                         Icon(
                             imageVector = ShuffleIcon,
                             contentDescription = "Shuffle",
-                            tint = if (shuffleEnabled) SonoraAccent else SonoraTextSecondary,
+                            tint = if (shuffleEnabled) accentColor else SonoraTextSecondary,
                             modifier = Modifier.size(22.dp),
                         )
                         if (shuffleEnabled) {
-                            Spacer(modifier = Modifier.height(2.dp))
+                            Spacer(modifier = Modifier.height(3.dp))
                             Box(
                                 modifier = Modifier
                                     .size(4.dp)
                                     .clip(CircleShape)
-                                    .background(SonoraAccent),
+                                    .background(accentColor),
                             )
                         }
                     }
@@ -433,13 +597,13 @@ internal fun NowPlayingScreen(
                         imageVector = SkipPreviousIcon,
                         contentDescription = "Previous track",
                         tint = SonoraTextPrimary,
-                        modifier = Modifier.size(34.dp),
+                        modifier = Modifier.size(32.dp),
                     )
                 }
 
                 Box(
                     modifier = Modifier
-                        .size(72.dp)
+                        .size(68.dp)
                         .clip(CircleShape)
                         .background(SonoraTextPrimary)
                         .clickable(onClick = onTogglePlayPause),
@@ -448,8 +612,8 @@ internal fun NowPlayingScreen(
                     Icon(
                         imageVector = if (isPlaying) PauseIcon else PlayIcon,
                         contentDescription = if (isPlaying) "Pause" else "Play",
-                        tint = SonoraBg,
-                        modifier = Modifier.size(34.dp),
+                        tint = SonoraOnPrimary,
+                        modifier = Modifier.size(32.dp),
                     )
                 }
 
@@ -461,7 +625,7 @@ internal fun NowPlayingScreen(
                         imageVector = SkipNextIcon,
                         contentDescription = "Next track",
                         tint = SonoraTextPrimary,
-                        modifier = Modifier.size(34.dp),
+                        modifier = Modifier.size(32.dp),
                     )
                 }
 
@@ -478,16 +642,16 @@ internal fun NowPlayingScreen(
                                 RepeatIcon
                             },
                             contentDescription = "Repeat",
-                            tint = if (repeatActive) SonoraAccent else SonoraTextSecondary,
+                            tint = if (repeatActive) accentColor else SonoraTextSecondary,
                             modifier = Modifier.size(22.dp),
                         )
                         if (repeatActive) {
-                            Spacer(modifier = Modifier.height(2.dp))
+                            Spacer(modifier = Modifier.height(3.dp))
                             Box(
                                 modifier = Modifier
                                     .size(4.dp)
                                     .clip(CircleShape)
-                                    .background(SonoraAccent),
+                                    .background(accentColor),
                             )
                         }
                     }
