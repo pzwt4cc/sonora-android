@@ -510,7 +510,7 @@ internal fun SettingsScreen(
                             Box(
                                 modifier = Modifier
                                     .size(44.dp)
-                                    .clip(RoundedCornerShape(11.dp))
+                                    .clip(CircleShape)
                                     .background(Color(0xFFFAFAFA)),
                                 contentAlignment = Alignment.Center,
                             ) {
