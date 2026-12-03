@@ -10,3 +10,7 @@ __pycache__/
 /packaging/flatpak/*.flatpak
 /packaging/flatpak/flatpak
 /.flatpak-builder
+
+.sdk/
+android/
+skills/
