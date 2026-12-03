@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -354,17 +356,17 @@ internal fun SettingsScreen(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(54.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(SonoraSurface)
-                                    .border(1.dp, SonoraBorder, RoundedCornerShape(12.dp)),
+                                    .size(60.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color(0xFFFAFAFA))
+                                    .border(1.dp, Color(0xFFE4E4E4), RoundedCornerShape(16.dp)),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_sonora_music_note),
+                                // Strip adaptive icon outer padding (108dp canvas -> 72dp visible area = 1.5x).
+                                Image(
+                                    painter = painterResource(R.drawable.ic_launcher_foreground),
                                     contentDescription = "Sonora",
-                                    tint = SonoraTextPrimary,
-                                    modifier = Modifier.size(28.dp),
+                                    modifier = Modifier.requiredSize(92.dp),
                                 )
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
