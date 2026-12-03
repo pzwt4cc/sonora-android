@@ -1,0 +1,15 @@
+[package]
+name = "sonora-ffi"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+storage.workspace = true
+uniffi.workspace = true
+
+[lints]
+workspace = true
