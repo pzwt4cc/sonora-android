@@ -54,11 +54,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uniffi.sonora_ffi.PlaylistRecord
 
-internal enum class LibraryTab(val title: String) {
-    Tracks("Треки"),
-    Albums("Альбомы"),
-    Artists("Исполнители"),
-    Playlists("Плейлисты"),
+internal enum class LibraryTab {
+    Tracks,
+    Albums,
+    Artists,
+    Playlists,
+}
+
+internal fun LibraryTab.title(strings: AppStrings): String = when (this) {
+    LibraryTab.Tracks -> strings.libraryTabTracks
+    LibraryTab.Albums -> strings.libraryTabAlbums
+    LibraryTab.Artists -> strings.libraryTabArtists
+    LibraryTab.Playlists -> strings.libraryTabPlaylists
 }
 
 internal sealed interface LibraryDetail {
@@ -124,16 +131,7 @@ internal fun resolvePlaylistTracks(
     trackByUri[tid] ?: trackById[tid]
 }
 
-private fun pluralRu(count: Int, one: String, few: String, many: String): String {
-    val mod100 = count % 100
-    val mod10 = count % 10
-    return when {
-        mod100 in 11..14 -> "$count $many"
-        mod10 == 1 -> "$count $one"
-        mod10 in 2..4 -> "$count $few"
-        else -> "$count $many"
-    }
-}
+
 
 @Composable
 internal fun LibraryTabStrip(
@@ -141,6 +139,7 @@ internal fun LibraryTabStrip(
     onSelectTab: (LibraryTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalAppStrings.current
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -161,7 +160,7 @@ internal fun LibraryTabStrip(
                     .clickable { onSelectTab(tab) },
             ) {
                 Text(
-                    text = tab.title,
+                    text = tab.title(strings),
                     fontSize = 13.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     color = if (selected) SonoraBg else SonoraTextSecondary,
@@ -178,8 +177,9 @@ internal fun AlbumsGrid(
     bottomPadding: Dp,
     onAlbumClick: (LibraryAlbum) -> Unit,
 ) {
+    val strings = LocalAppStrings.current
     if (albums.isEmpty()) {
-        EmptyLibraryMessage("Альбомы не найдены", bottomPadding)
+        EmptyLibraryMessage(strings.noAlbumsFound, bottomPadding)
         return
     }
 
@@ -246,8 +246,9 @@ internal fun ArtistsList(
     bottomPadding: Dp,
     onArtistClick: (LibraryArtist) -> Unit,
 ) {
+    val strings = LocalAppStrings.current
     if (artists.isEmpty()) {
-        EmptyLibraryMessage("Исполнители не найдены", bottomPadding)
+        EmptyLibraryMessage(strings.noArtistsFound, bottomPadding)
         return
     }
 
@@ -291,8 +292,8 @@ internal fun ArtistsList(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val albumsLabel = pluralRu(artist.albumCount, "альбом", "альбома", "альбомов")
-                    val tracksLabel = pluralRu(artist.tracks.size, "трек", "трека", "треков")
+                    val albumsLabel = strings.formatAlbumsCount(artist.albumCount)
+                    val tracksLabel = strings.formatTracksCount(artist.tracks.size)
                     Text(
                         text = "$albumsLabel · $tracksLabel",
                         fontSize = 12.sp,
@@ -329,6 +330,7 @@ internal fun PlaylistsTab(
     onPlaylistClick: (PlaylistRecord) -> Unit,
     onDeleteClick: (PlaylistRecord) -> Unit,
 ) {
+    val strings = LocalAppStrings.current
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding),
@@ -357,7 +359,7 @@ internal fun PlaylistsTab(
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
-                        text = "Новый плейлист",
+                        text = strings.newPlaylist,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                         color = SonoraTextPrimary,
@@ -375,7 +377,7 @@ internal fun PlaylistsTab(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "Пока нет плейлистов",
+                        text = strings.noPlaylistsYet,
                         fontSize = 14.sp,
                         color = SonoraTextSecondary,
                     )
@@ -420,7 +422,7 @@ internal fun PlaylistsTab(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = pluralRu(resolved.size, "трек", "трека", "треков"),
+                            text = strings.formatTracksCount(resolved.size),
                             fontSize = 12.sp,
                             color = SonoraTextSecondary,
                         )
@@ -431,7 +433,7 @@ internal fun PlaylistsTab(
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_sonora_trash),
-                            contentDescription = "Удалить плейлист",
+                            contentDescription = strings.deletePlaylistDesc,
                             tint = SonoraTextMuted,
                             modifier = Modifier.size(16.dp),
                         )
@@ -455,14 +457,17 @@ internal fun AlbumDetailView(
     nowPlayingId: String?,
     isPlaying: Boolean,
     showTrackNumbers: Boolean,
+    compactRows: Boolean,
+    showCovers: Boolean,
     bottomPadding: Dp,
     onBack: () -> Unit,
     onPlayAll: () -> Unit,
     onTrackClick: (Int) -> Unit,
     onTrackMenuClick: (LocalTrack) -> Unit,
 ) {
+    val strings = LocalAppStrings.current
     Column(modifier = Modifier.fillMaxSize()) {
-        DetailTopBar(title = "Альбом", onBack = onBack)
+        DetailTopBar(title = strings.albumDetailTitle, onBack = onBack)
         HorizontalDivider(color = SonoraRowDivider, thickness = 1.dp)
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -503,7 +508,7 @@ internal fun AlbumDetailView(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "${album.artist} · ${pluralRu(album.tracks.size, "трек", "трека", "треков")}",
+                            text = "${album.artist} · ${strings.formatTracksCount(album.tracks.size)}",
                             fontSize = 13.sp,
                             color = SonoraTextSecondary,
                             maxLines = 1,
@@ -522,6 +527,8 @@ internal fun AlbumDetailView(
                     index = index + 1,
                     track = track,
                     showIndex = showTrackNumbers,
+                    compact = compactRows,
+                    showCover = showCovers,
                     isCurrent = isCurrent,
                     isPlaying = isCurrent && isPlaying,
                     onClick = { onTrackClick(index) },
@@ -545,14 +552,17 @@ internal fun ArtistDetailView(
     nowPlayingId: String?,
     isPlaying: Boolean,
     showTrackNumbers: Boolean,
+    compactRows: Boolean,
+    showCovers: Boolean,
     bottomPadding: Dp,
     onBack: () -> Unit,
     onPlayAll: () -> Unit,
     onTrackClick: (Int) -> Unit,
     onTrackMenuClick: (LocalTrack) -> Unit,
 ) {
+    val strings = LocalAppStrings.current
     Column(modifier = Modifier.fillMaxSize()) {
-        DetailTopBar(title = "Исполнитель", onBack = onBack)
+        DetailTopBar(title = strings.artistDetailTitle, onBack = onBack)
         HorizontalDivider(color = SonoraRowDivider, thickness = 1.dp)
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -573,8 +583,8 @@ internal fun ArtistDetailView(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val albumsLabel = pluralRu(artist.albumCount, "альбом", "альбома", "альбомов")
-                    val tracksLabel = pluralRu(artist.tracks.size, "трек", "трека", "треков")
+                    val albumsLabel = strings.formatAlbumsCount(artist.albumCount)
+                    val tracksLabel = strings.formatTracksCount(artist.tracks.size)
                     Text(
                         text = "$albumsLabel · $tracksLabel",
                         fontSize = 13.sp,
@@ -593,6 +603,8 @@ internal fun ArtistDetailView(
                     track = track,
                     subtitle = track.album,
                     showIndex = showTrackNumbers,
+                    compact = compactRows,
+                    showCover = showCovers,
                     isCurrent = isCurrent,
                     isPlaying = isCurrent && isPlaying,
                     onClick = { onTrackClick(index) },
@@ -617,6 +629,8 @@ internal fun PlaylistDetailView(
     nowPlayingId: String?,
     isPlaying: Boolean,
     showTrackNumbers: Boolean,
+    compactRows: Boolean,
+    showCovers: Boolean,
     bottomPadding: Dp,
     onBack: () -> Unit,
     onPlayAll: () -> Unit,
@@ -624,9 +638,10 @@ internal fun PlaylistDetailView(
     onTrackClick: (Int) -> Unit,
     onRemoveTrack: (LocalTrack) -> Unit,
 ) {
+    val strings = LocalAppStrings.current
     Column(modifier = Modifier.fillMaxSize()) {
         DetailTopBar(
-            title = "Плейлист",
+            title = strings.playlistDetailTitle,
             onBack = onBack,
             trailingAction = {
                 IconButton(
@@ -635,7 +650,7 @@ internal fun PlaylistDetailView(
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_sonora_trash),
-                        contentDescription = "Удалить плейлист",
+                        contentDescription = strings.deletePlaylistDesc,
                         tint = SonoraTextSecondary,
                         modifier = Modifier.size(18.dp),
                     )
@@ -682,7 +697,7 @@ internal fun PlaylistDetailView(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = pluralRu(tracks.size, "трек", "трека", "треков"),
+                            text = strings.formatTracksCount(tracks.size),
                             fontSize = 13.sp,
                             color = SonoraTextSecondary,
                         )
@@ -704,7 +719,7 @@ internal fun PlaylistDetailView(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "Добавьте треки через кнопку «...» у любой композиции",
+                            text = strings.emptyPlaylistHint,
                             fontSize = 13.sp,
                             color = SonoraTextSecondary,
                         )
@@ -721,7 +736,7 @@ internal fun PlaylistDetailView(
                         isPlaying = isCurrent && isPlaying,
                         onClick = { onTrackClick(index) },
                         trailingIconRes = R.drawable.ic_sonora_close,
-                        trailingContentDescription = "Убрать из плейлиста",
+                        trailingContentDescription = strings.removeFromPlaylistDesc,
                         onMenuClick = { onRemoveTrack(track) },
                     )
                     if (index < tracks.lastIndex) {
@@ -755,7 +770,7 @@ private fun DetailTopBar(
         ) {
             Icon(
                 painter = painterResource(R.drawable.ic_sonora_chevron_left),
-                contentDescription = "Назад",
+                contentDescription = LocalAppStrings.current.back,
                 tint = SonoraTextPrimary,
                 modifier = Modifier.size(22.dp),
             )
@@ -793,7 +808,7 @@ private fun PlayAllButton(onClick: () -> Unit) {
                 modifier = Modifier.size(14.dp),
             )
             Text(
-                text = "Воспроизвести всё",
+                text = LocalAppStrings.current.playAll,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = SonoraBg,
@@ -823,6 +838,7 @@ internal fun CreatePlaylistDialog(
     onDismiss: () -> Unit,
     onCreate: (String) -> Unit,
 ) {
+    val strings = LocalAppStrings.current
     var name by remember { mutableStateOf("") }
     val valid = name.trim().isNotEmpty()
 
@@ -834,7 +850,7 @@ internal fun CreatePlaylistDialog(
         shape = RoundedCornerShape(12.dp),
         title = {
             Text(
-                text = "Новый плейлист",
+                text = strings.createPlaylistTitle,
                 fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -856,7 +872,7 @@ internal fun CreatePlaylistDialog(
                 ) {
                     if (name.isEmpty()) {
                         Text(
-                            text = "Название плейлиста",
+                            text = strings.playlistNameHint,
                             fontSize = 14.sp,
                             color = SonoraTextMuted,
                         )
@@ -881,7 +897,7 @@ internal fun CreatePlaylistDialog(
                 onClick = { onCreate(name.trim()) },
             ) {
                 Text(
-                    text = "Создать",
+                    text = strings.createAction,
                     color = if (valid) SonoraTextPrimary else SonoraTextMuted,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -889,7 +905,7 @@ internal fun CreatePlaylistDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Отмена", color = SonoraTextSecondary)
+                Text(strings.cancelAction, color = SonoraTextSecondary)
             }
         },
     )
@@ -903,6 +919,7 @@ internal fun AddToPlaylistDialog(
     onSelectPlaylist: (PlaylistRecord) -> Unit,
     onCreateNewClick: () -> Unit,
 ) {
+    val strings = LocalAppStrings.current
     val trackUri = track.contentUri.toString()
     val trackIdStr = track.id.toString()
 
@@ -915,7 +932,7 @@ internal fun AddToPlaylistDialog(
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "Добавить в плейлист",
+                    text = strings.addToPlaylistTitle,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -954,7 +971,7 @@ internal fun AddToPlaylistDialog(
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = "Создать новый плейлист",
+                            text = strings.createNewPlaylistAction,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                             color = SonoraTextPrimary,
@@ -964,7 +981,7 @@ internal fun AddToPlaylistDialog(
 
                 if (playlists.isEmpty()) {
                     Text(
-                        text = "Плейлистов пока нет",
+                        text = strings.noPlaylistsYet,
                         fontSize = 13.sp,
                         color = SonoraTextMuted,
                         modifier = Modifier.padding(top = 6.dp),
@@ -996,9 +1013,9 @@ internal fun AddToPlaylistDialog(
                                 )
                                 Text(
                                     text = if (alreadyAdded) {
-                                        "Добавлен"
+                                        strings.addedLabel
                                     } else {
-                                        pluralRu(playlist.trackIds.size, "трек", "трека", "треков")
+                                        strings.formatTracksCount(playlist.trackIds.size)
                                     },
                                     fontSize = 12.sp,
                                     color = if (alreadyAdded) SonoraTextPrimary else SonoraTextMuted,
@@ -1011,7 +1028,7 @@ internal fun AddToPlaylistDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Закрыть", color = SonoraTextSecondary)
+                Text(strings.closeAction, color = SonoraTextSecondary)
             }
         },
     )

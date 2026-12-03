@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,19 +14,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
@@ -44,10 +45,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.annotation.DrawableRes
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,12 +57,15 @@ import androidx.compose.ui.unit.sp
 private const val PREFS_NAME = "sonora_settings"
 private const val KEY_HIDE_SHORT = "hide_short_tracks"
 private const val KEY_TRACK_NUMBERS = "show_track_numbers"
+private const val KEY_COMPACT_LIST = "compact_track_list"
+private const val KEY_SHOW_LIST_COVERS = "show_list_covers"
 private const val KEY_AMBIENT_BACKDROP = "ambient_backdrop"
 private const val KEY_DYNAMIC_ACCENT = "dynamic_accent"
 private const val KEY_SHOW_TIME_LEFT = "show_time_left"
 private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
 private const val KEY_PAUSE_ON_NOISY = "pause_on_noisy"
 private const val KEY_MUSIC_PROVIDER = "music_provider"
+private const val KEY_APP_LANGUAGE = "app_language"
 
 internal const val PROVIDER_OFFLINE = "offline"
 
@@ -70,8 +73,8 @@ private const val SOURCE_URL = "https://github.com/sonorahq/sonora"
 private const val FORK_URL = "https://github.com/pzwt4cc/sonora-android"
 private const val LICENSE_URL = "https://www.gnu.org/licenses/gpl-3.0.html"
 
-internal enum class MusicProviderOption(val slug: String, val label: String) {
-    Offline(PROVIDER_OFFLINE, "Офлайн (Локальная библиотека)"),
+internal enum class MusicProviderOption(val slug: String, val displayName: String) {
+    Offline(PROVIDER_OFFLINE, "Offline"),
     YouTubeMusic("youtube", "YouTube Music"),
     Spotify("spotify", "Spotify"),
     AppleMusic("apple", "Apple Music"),
@@ -80,6 +83,9 @@ internal enum class MusicProviderOption(val slug: String, val label: String) {
     Subsonic("subsonic", "Subsonic"),
     Jellyfin("jellyfin", "Jellyfin"),
     Plex("plex", "Plex");
+
+    fun label(strings: AppStrings): String =
+        if (this == Offline) strings.providerOfflineLabel else displayName
 
     companion object {
         fun fromSlug(slug: String?): MusicProviderOption =
@@ -90,12 +96,15 @@ internal enum class MusicProviderOption(val slug: String, val label: String) {
 internal data class SonoraSettingsState(
     val hideShortTracks: Boolean = false,
     val showTrackNumbers: Boolean = true,
+    val compactTrackList: Boolean = false,
+    val showListCovers: Boolean = true,
     val ambientBackdrop: Boolean = true,
     val dynamicAccent: Boolean = true,
     val showTimeLeft: Boolean = false,
     val keepScreenOn: Boolean = false,
     val pauseOnNoisy: Boolean = true,
     val musicProvider: String = PROVIDER_OFFLINE,
+    val appLanguage: String = AppLanguage.System.id,
 )
 
 internal object SonoraPrefs {
@@ -104,15 +113,21 @@ internal object SonoraPrefs {
         val provider = prefs.getString(KEY_MUSIC_PROVIDER, PROVIDER_OFFLINE)
             ?.takeIf { it.isNotBlank() }
             ?: PROVIDER_OFFLINE
+        val language = prefs.getString(KEY_APP_LANGUAGE, AppLanguage.System.id)
+            ?.takeIf { it.isNotBlank() }
+            ?: AppLanguage.System.id
         return SonoraSettingsState(
             hideShortTracks = prefs.getBoolean(KEY_HIDE_SHORT, false),
             showTrackNumbers = prefs.getBoolean(KEY_TRACK_NUMBERS, true),
+            compactTrackList = prefs.getBoolean(KEY_COMPACT_LIST, false),
+            showListCovers = prefs.getBoolean(KEY_SHOW_LIST_COVERS, true),
             ambientBackdrop = prefs.getBoolean(KEY_AMBIENT_BACKDROP, true),
             dynamicAccent = prefs.getBoolean(KEY_DYNAMIC_ACCENT, true),
             showTimeLeft = prefs.getBoolean(KEY_SHOW_TIME_LEFT, false),
             keepScreenOn = prefs.getBoolean(KEY_KEEP_SCREEN_ON, false),
             pauseOnNoisy = prefs.getBoolean(KEY_PAUSE_ON_NOISY, true),
             musicProvider = MusicProviderOption.fromSlug(provider).slug,
+            appLanguage = AppLanguage.fromId(language).id,
         )
     }
 
@@ -121,22 +136,33 @@ internal object SonoraPrefs {
             .edit()
             .putBoolean(KEY_HIDE_SHORT, state.hideShortTracks)
             .putBoolean(KEY_TRACK_NUMBERS, state.showTrackNumbers)
+            .putBoolean(KEY_COMPACT_LIST, state.compactTrackList)
+            .putBoolean(KEY_SHOW_LIST_COVERS, state.showListCovers)
             .putBoolean(KEY_AMBIENT_BACKDROP, state.ambientBackdrop)
             .putBoolean(KEY_DYNAMIC_ACCENT, state.dynamicAccent)
             .putBoolean(KEY_SHOW_TIME_LEFT, state.showTimeLeft)
             .putBoolean(KEY_KEEP_SCREEN_ON, state.keepScreenOn)
             .putBoolean(KEY_PAUSE_ON_NOISY, state.pauseOnNoisy)
             .putString(KEY_MUSIC_PROVIDER, state.musicProvider)
+            .putString(KEY_APP_LANGUAGE, state.appLanguage)
             .apply()
     }
 }
 
-private enum class SettingsTabItem(val title: String) {
-    General("General"),
-    Appearance("Appearance"),
-    Playback("Playback"),
-    Lyrics("Lyrics"),
-    About("About"),
+private enum class SettingsTabItem {
+    General,
+    Appearance,
+    Playback,
+    Lyrics,
+    About,
+}
+
+private fun SettingsTabItem.title(strings: AppStrings): String = when (this) {
+    SettingsTabItem.General -> strings.tabGeneral
+    SettingsTabItem.Appearance -> strings.tabAppearance
+    SettingsTabItem.Playback -> strings.tabPlayback
+    SettingsTabItem.Lyrics -> strings.tabLyrics
+    SettingsTabItem.About -> strings.tabAbout
 }
 
 @DrawableRes
@@ -159,6 +185,7 @@ internal fun SettingsScreen(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    val strings = LocalAppStrings.current
     var selectedTab by rememberSaveable { mutableStateOf(SettingsTabItem.General) }
     val appVersion = remember(context) {
         runCatching {
@@ -199,14 +226,14 @@ internal fun SettingsScreen(
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_sonora_chevron_left),
-                        contentDescription = "Back",
+                        contentDescription = strings.back,
                         tint = SonoraTextPrimary,
                         modifier = Modifier.size(22.dp),
                     )
                 }
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = "Settings",
+                    text = strings.settingsTitle,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = (-0.4).sp,
@@ -255,7 +282,7 @@ internal fun SettingsScreen(
                             modifier = Modifier.size(15.dp),
                         )
                         Text(
-                            text = tab.title,
+                            text = tab.title(strings),
                             fontSize = 13.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                             color = if (selected) SonoraTextPrimary else SonoraTextSecondary,
@@ -276,19 +303,31 @@ internal fun SettingsScreen(
             ) {
                 when (selectedTab) {
                     SettingsTabItem.General -> {
-                        SettingsGroup(title = "Provider") {
-                            ProviderSelectorSection(
-                                selectedProvider = MusicProviderOption.fromSlug(settings.musicProvider),
+                        SettingsGroup(title = strings.languageGroup) {
+                            LanguageSelectorSection(
+                                selectedLanguage = AppLanguage.fromId(settings.appLanguage),
+                                strings = strings,
+                                onSelectLanguage = { lang ->
+                                    onSettingsChange(settings.copy(appLanguage = lang.id))
+                                },
+                            )
+                        }
+
+                        val activeProvider = MusicProviderOption.fromSlug(settings.musicProvider)
+                        SettingsGroup(title = strings.providerGroup) {
+                            ProviderListSection(
+                                selectedProvider = activeProvider,
+                                strings = strings,
                                 onSelectProvider = { option ->
                                     onSettingsChange(settings.copy(musicProvider = option.slug))
                                 },
                             )
                         }
 
-                        SettingsGroup(title = "Library") {
+                        SettingsGroup(title = strings.libraryGroup) {
                             SettingsSwitchRow(
-                                title = "Hide short clips",
-                                subtitle = "Filter out audio shorter than 30 seconds",
+                                title = strings.hideShortClips,
+                                subtitle = strings.hideShortClipsSub,
                                 checked = settings.hideShortTracks,
                                 onCheckedChange = {
                                     onSettingsChange(settings.copy(hideShortTracks = it))
@@ -296,30 +335,48 @@ internal fun SettingsScreen(
                             )
                             SettingsDivider()
                             SettingsActionRow(
-                                title = "Rescan local library",
-                                subtitle = "$trackCount tracks indexed from MediaStore",
-                                actionLabel = "Rescan",
+                                title = strings.rescanLibrary,
+                                subtitle = strings.tracksIndexedSub(trackCount),
+                                actionLabel = strings.rescanAction,
                                 onClick = onRescanLibrary,
                             )
                         }
+                    }
 
-                        SettingsGroup(title = "Interface") {
+                    SettingsTabItem.Appearance -> {
+                        SettingsGroup(title = strings.interfaceGroup) {
                             SettingsSwitchRow(
-                                title = "Show track numbers",
-                                subtitle = "Display tabular row indices in library list",
+                                title = strings.compactTrackList,
+                                subtitle = strings.compactTrackListSub,
+                                checked = settings.compactTrackList,
+                                onCheckedChange = {
+                                    onSettingsChange(settings.copy(compactTrackList = it))
+                                },
+                            )
+                            SettingsDivider()
+                            SettingsSwitchRow(
+                                title = strings.showListCovers,
+                                subtitle = strings.showListCoversSub,
+                                checked = settings.showListCovers,
+                                onCheckedChange = {
+                                    onSettingsChange(settings.copy(showListCovers = it))
+                                },
+                            )
+                            SettingsDivider()
+                            SettingsSwitchRow(
+                                title = strings.showTrackNumbers,
+                                subtitle = strings.showTrackNumbersSub,
                                 checked = settings.showTrackNumbers,
                                 onCheckedChange = {
                                     onSettingsChange(settings.copy(showTrackNumbers = it))
                                 },
                             )
                         }
-                    }
 
-                    SettingsTabItem.Appearance -> {
-                        SettingsGroup(title = "Now playing") {
+                        SettingsGroup(title = strings.nowPlayingGroup) {
                             SettingsSwitchRow(
-                                title = "Ambient blurred cover",
-                                subtitle = "Show blurred album art backdrop behind controls",
+                                title = strings.ambientBackdrop,
+                                subtitle = strings.ambientBackdropSub,
                                 checked = settings.ambientBackdrop,
                                 onCheckedChange = {
                                     onSettingsChange(settings.copy(ambientBackdrop = it))
@@ -327,8 +384,8 @@ internal fun SettingsScreen(
                             )
                             SettingsDivider()
                             SettingsSwitchRow(
-                                title = "Dynamic cover accent",
-                                subtitle = "Tint seek bar and active icons from artwork hue",
+                                title = strings.dynamicAccent,
+                                subtitle = strings.dynamicAccentSub,
                                 checked = settings.dynamicAccent,
                                 onCheckedChange = {
                                     onSettingsChange(settings.copy(dynamicAccent = it))
@@ -336,10 +393,10 @@ internal fun SettingsScreen(
                             )
                         }
 
-                        SettingsGroup(title = "Player bar") {
+                        SettingsGroup(title = strings.playerBarGroup) {
                             SettingsSwitchRow(
-                                title = "Show remaining time",
-                                subtitle = "Display time left instead of total track length",
+                                title = strings.showRemainingTime,
+                                subtitle = strings.showRemainingTimeSub,
                                 checked = settings.showTimeLeft,
                                 onCheckedChange = {
                                     onSettingsChange(settings.copy(showTimeLeft = it))
@@ -349,10 +406,10 @@ internal fun SettingsScreen(
                     }
 
                     SettingsTabItem.Playback -> {
-                        SettingsGroup(title = "Playing") {
+                        SettingsGroup(title = strings.playingGroup) {
                             SettingsSwitchRow(
-                                title = "Pause when audio device disconnects",
-                                subtitle = "Stop playback if headphones or Bluetooth unplug",
+                                title = strings.pauseOnDisconnect,
+                                subtitle = strings.pauseOnDisconnectSub,
                                 checked = settings.pauseOnNoisy,
                                 onCheckedChange = {
                                     onSettingsChange(settings.copy(pauseOnNoisy = it))
@@ -360,8 +417,8 @@ internal fun SettingsScreen(
                             )
                             SettingsDivider()
                             SettingsSwitchRow(
-                                title = "Keep screen awake",
-                                subtitle = "Prevent screen timeout while Now Playing is open",
+                                title = strings.keepScreenAwake,
+                                subtitle = strings.keepScreenAwakeSub,
                                 checked = settings.keepScreenOn,
                                 onCheckedChange = {
                                     onSettingsChange(settings.copy(keepScreenOn = it))
@@ -371,10 +428,10 @@ internal fun SettingsScreen(
                     }
 
                     SettingsTabItem.Lyrics -> {
-                        SettingsGroup(title = "Lyrics") {
+                        SettingsGroup(title = strings.lyricsTitle) {
                             SettingsSwitchRow(
-                                title = "Synced lyrics",
-                                subtitle = "Fetched from LRCLIB and cached locally via Rust core",
+                                title = strings.syncedLyrics,
+                                subtitle = strings.syncedLyricsSub,
                                 checked = true,
                                 enabled = false,
                                 onCheckedChange = {},
@@ -404,55 +461,55 @@ internal fun SettingsScreen(
                                     color = SonoraTextPrimary,
                                 )
                                 Text(
-                                    text = "Unofficial Android Port",
+                                    text = strings.unofficialPort,
                                     fontSize = 13.sp,
                                     color = SonoraTextSecondary,
                                 )
                             }
                         }
 
-                        SettingsGroup(title = "Updates & Core") {
+                        SettingsGroup(title = strings.updatesCoreGroup) {
                             SettingsValueRow(
-                                label = "App version",
+                                label = strings.appVersionLabel,
                                 value = appVersion,
                                 tabular = true,
                             )
                             SettingsDivider()
                             SettingsValueRow(
-                                label = "Rust core",
+                                label = strings.rustCoreLabel,
                                 value = coreVersion,
                                 tabular = false,
                             )
                             SettingsDivider()
                             SettingsValueRow(
-                                label = "SQLite storage",
+                                label = strings.sqliteStorageLabel,
                                 value = storageStatus,
                                 tabular = false,
                             )
                         }
 
-                        SettingsGroup(title = "Project") {
+                        SettingsGroup(title = strings.projectGroup) {
                             SettingsLinkRow(
-                                title = "Source code",
+                                title = strings.sourceCodeTitle,
                                 subtitle = "github.com/sonorahq/sonora",
                                 onClick = { openUrl(SOURCE_URL) },
                             )
                             SettingsDivider()
                             SettingsLinkRow(
-                                title = "Android fork",
+                                title = strings.androidForkTitle,
                                 subtitle = "github.com/pzwt4cc/sonora-android",
                                 onClick = { openUrl(FORK_URL) },
                             )
                             SettingsDivider()
                             SettingsLinkRow(
-                                title = "License",
+                                title = strings.licenseTitle,
                                 subtitle = "GNU General Public License v3.0 or later (GPL-3.0-or-later)",
                                 onClick = { openUrl(LICENSE_URL) },
                             )
                         }
 
                         Text(
-                            text = "Copyright © 2026 Sonora Contributors. Sonora comes with absolutely no warranty. It is free software, and you are welcome to redistribute it under the terms of the GNU General Public License version 3 or later. Unofficial Android client.",
+                            text = strings.copyrightNotice,
                             fontSize = 12.sp,
                             lineHeight = 17.sp,
                             color = SonoraTextMuted,
@@ -460,6 +517,170 @@ internal fun SettingsScreen(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LanguageSelectorSection(
+    selectedLanguage: AppLanguage,
+    strings: AppStrings,
+    onSelectLanguage: (AppLanguage) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        val options = listOf(
+            AppLanguage.System to strings.languageSystem,
+            AppLanguage.Russian to strings.languageRussian,
+            AppLanguage.English to strings.languageEnglish,
+        )
+        options.forEach { (lang, label) ->
+            val selected = lang == selectedLanguage
+            Surface(
+                shape = RoundedCornerShape(7.dp),
+                color = if (selected) SonoraTextPrimary else SonoraSurface,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (selected) SonoraTextPrimary else SonoraBorder,
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .clickable { onSelectLanguage(lang) },
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = label,
+                        fontSize = 13.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (selected) SonoraBg else SonoraTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProviderListSection(
+    selectedProvider: MusicProviderOption,
+    strings: AppStrings,
+    onSelectProvider: (MusicProviderOption) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        MusicProviderOption.entries.forEachIndexed { index, option ->
+            val selected = option == selectedProvider
+            val iconRes = if (option == MusicProviderOption.Offline) {
+                R.drawable.ic_sonora_music_note
+            } else {
+                R.drawable.ic_sonora_external_link
+            }
+            val subtitle = if (selected) {
+                strings.providerActiveStatus
+            } else if (option == MusicProviderOption.Offline) {
+                strings.providerOfflineDesc
+            } else {
+                strings.providerOnlineDesc
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .clickable { onSelectProvider(option) }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(if (selected) SonoraMuted else SonoraSurface)
+                        .border(1.dp, SonoraBorder, RoundedCornerShape(7.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(iconRes),
+                        contentDescription = null,
+                        tint = if (selected) SonoraTextPrimary else SonoraTextSecondary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = option.label(strings),
+                        fontSize = 14.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = SonoraTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = subtitle,
+                        fontSize = 12.sp,
+                        color = if (selected) SonoraTextPrimary.copy(alpha = 0.78f) else SonoraTextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .border(
+                            width = 1.5.dp,
+                            color = if (selected) SonoraTextPrimary else Color.White.copy(alpha = 0.25f),
+                            shape = CircleShape,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (selected) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(SonoraTextPrimary),
+                        )
+                    }
+                }
+            }
+
+            if (index < MusicProviderOption.entries.lastIndex) {
+                SettingsDivider()
+            }
+        }
+
+        if (selectedProvider != MusicProviderOption.Offline) {
+            SettingsDivider()
+            Surface(
+                shape = RoundedCornerShape(7.dp),
+                color = SonoraSurface,
+                border = BorderStroke(1.dp, SonoraBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+            ) {
+                Text(
+                    text = strings.providerSelectedNotice(selectedProvider.label(strings)),
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = SonoraTextSecondary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                )
             }
         }
     }
@@ -675,80 +896,5 @@ private fun SettingsLinkRow(
             tint = SonoraTextSecondary,
             modifier = Modifier.size(16.dp),
         )
-    }
-}
-
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ProviderSelectorSection(
-    selectedProvider: MusicProviderOption,
-    onSelectProvider: (MusicProviderOption) -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = "Источник музыки",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = SonoraTextPrimary,
-            )
-            Text(
-                text = "Активный режим: ${selectedProvider.label}",
-                fontSize = 12.sp,
-                color = SonoraTextSecondary,
-            )
-        }
-
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            MusicProviderOption.entries.forEach { option ->
-                val selected = option == selectedProvider
-                Surface(
-                    shape = RoundedCornerShape(7.dp),
-                    color = if (selected) SonoraTextPrimary else SonoraSurface,
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (selected) SonoraTextPrimary else SonoraBorder,
-                    ),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(7.dp))
-                        .clickable { onSelectProvider(option) },
-                ) {
-                    Text(
-                        text = option.label,
-                        fontSize = 12.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (selected) SonoraBg else SonoraTextSecondary,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    )
-                }
-            }
-        }
-
-        if (selectedProvider != MusicProviderOption.Offline) {
-            Surface(
-                shape = RoundedCornerShape(7.dp),
-                color = SonoraSurface,
-                border = BorderStroke(1.dp, SonoraBorder),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    text = "Выбран ${selectedProvider.label}. Будет использован для онлайн-поиска и потока на следующем этапе.",
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    color = SonoraTextSecondary,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                )
-            }
-        }
     }
 }

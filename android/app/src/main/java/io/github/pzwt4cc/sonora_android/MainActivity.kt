@@ -58,6 +58,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -448,6 +449,11 @@ private fun SonoraLibraryScreen() {
         activeDetail = null
     }
 
+    val strings = remember(settings.appLanguage) {
+        stringsForLanguage(settings.appLanguage)
+    }
+
+    CompositionLocalProvider(LocalAppStrings provides strings) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -470,6 +476,8 @@ private fun SonoraLibraryScreen() {
                     nowPlayingId = nowPlaying?.mediaId,
                     isPlaying = isPlaying,
                     showTrackNumbers = settings.showTrackNumbers,
+                    compactRows = settings.compactTrackList,
+                    showCovers = settings.showListCovers,
                     bottomPadding = listBottomPadding,
                     onBack = { activeDetail = null },
                     onPlayAll = { playQueue(detailAlbum.tracks, 0) },
@@ -482,6 +490,8 @@ private fun SonoraLibraryScreen() {
                     nowPlayingId = nowPlaying?.mediaId,
                     isPlaying = isPlaying,
                     showTrackNumbers = settings.showTrackNumbers,
+                    compactRows = settings.compactTrackList,
+                    showCovers = settings.showListCovers,
                     bottomPadding = listBottomPadding,
                     onBack = { activeDetail = null },
                     onPlayAll = { playQueue(detailArtist.tracks, 0) },
@@ -496,6 +506,8 @@ private fun SonoraLibraryScreen() {
                     nowPlayingId = nowPlaying?.mediaId,
                     isPlaying = isPlaying,
                     showTrackNumbers = settings.showTrackNumbers,
+                    compactRows = settings.compactTrackList,
+                    showCovers = settings.showListCovers,
                     bottomPadding = listBottomPadding,
                     onBack = { activeDetail = null },
                     onPlayAll = { playQueue(plTracks, 0) },
@@ -554,7 +566,7 @@ private fun SonoraLibraryScreen() {
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Text(
-                                            text = if (visibleTracks.isEmpty()) "No local audio files found" else "No matching tracks",
+                                            text = if (visibleTracks.isEmpty()) strings.noLocalAudio else strings.noMatchingTracks,
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = SonoraTextSecondary,
                                         )
@@ -570,6 +582,8 @@ private fun SonoraLibraryScreen() {
                                                 index = index + 1,
                                                 track = track,
                                                 showIndex = settings.showTrackNumbers,
+                                                compact = settings.compactTrackList,
+                                                showCover = settings.showListCovers,
                                                 isCurrent = isCurrent,
                                                 isPlaying = isCurrent && isPlaying,
                                                 onClick = { playQueue(filteredTracks, index) },
@@ -745,7 +759,7 @@ private fun SonoraLibraryScreen() {
                         refreshPlaylists()
                         Toast.makeText(
                             context,
-                            if (added) "Добавлено в «${pl.name}»" else "Уже в «${pl.name}»",
+                            if (added) strings.addedToToast(pl.name) else strings.alreadyInToast(pl.name),
                             Toast.LENGTH_SHORT,
                         ).show()
                     }
@@ -780,7 +794,7 @@ private fun SonoraLibraryScreen() {
                         if (created != null && trackToAttach != null) {
                             Toast.makeText(
                                 context,
-                                "Создан «${created.name}» и добавлен трек",
+                                strings.createdAndAddedToast(created.name),
                                 Toast.LENGTH_SHORT,
                             ).show()
                         }
@@ -788,6 +802,7 @@ private fun SonoraLibraryScreen() {
                 },
             )
         }
+    }
     }
 }
 
@@ -801,6 +816,7 @@ private fun LibraryTopBar(
     hasPermission: Boolean,
     onSettingsClick: () -> Unit,
 ) {
+    val strings = LocalAppStrings.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -842,7 +858,7 @@ private fun LibraryTopBar(
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_sonora_settings),
-                    contentDescription = "Settings",
+                    contentDescription = strings.settingsTitle,
                     tint = SonoraTextSecondary,
                     modifier = Modifier.size(20.dp),
                 )
@@ -876,7 +892,7 @@ private fun LibraryTopBar(
                 ) {
                     if (searchQuery.isEmpty()) {
                         Text(
-                            text = "Filter tracks or artists",
+                            text = strings.searchPlaceholder,
                             fontSize = 13.sp,
                             color = SonoraTextMuted,
                         )
@@ -900,7 +916,7 @@ private fun LibraryTopBar(
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_sonora_close),
-                            contentDescription = "Clear search",
+                            contentDescription = strings.clearSearch,
                             tint = SonoraTextSecondary,
                             modifier = Modifier.size(14.dp),
                         )
@@ -924,17 +940,24 @@ internal fun TrackRow(
     isCurrent: Boolean,
     isPlaying: Boolean,
     onClick: () -> Unit,
+    compact: Boolean = false,
+    showCover: Boolean = true,
     subtitle: String = track.artist,
     @DrawableRes trailingIconRes: Int = R.drawable.ic_sonora_ellipsis,
-    trailingContentDescription: String = "Добавить в плейлист",
+    trailingContentDescription: String = LocalAppStrings.current.addToPlaylistTitle,
     onMenuClick: (() -> Unit)? = null,
 ) {
+    val verticalPad = if (compact) 6.dp else 9.dp
+    val coverSize = if (compact) 32.dp else 40.dp
+    val titleSize = if (compact) 13.sp else 14.sp
+    val subtitleSize = if (compact) 11.sp else 12.sp
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(if (isCurrent) SonoraSurface else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 9.dp),
+            .padding(horizontal = 14.dp, vertical = verticalPad),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (showIndex) {
@@ -975,23 +998,24 @@ internal fun TrackRow(
             )
         }
 
-        AlbumArt(
-            uri = track.albumArtUri,
-            modifier = Modifier.size(40.dp),
-            cornerRadius = 6.dp,
-            iconSize = 18.dp,
-            isActive = isCurrent,
-        )
-
-        Spacer(modifier = Modifier.width(12.dp))
+        if (showCover) {
+            AlbumArt(
+                uri = track.albumArtUri,
+                modifier = Modifier.size(coverSize),
+                cornerRadius = if (compact) 5.dp else 6.dp,
+                iconSize = if (compact) 15.dp else 18.dp,
+                isActive = isCurrent,
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+        }
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 2.dp),
         ) {
             Text(
                 text = track.title,
-                fontSize = 14.sp,
+                fontSize = titleSize,
                 fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
                 color = SonoraTextPrimary,
                 maxLines = 1,
@@ -999,7 +1023,7 @@ internal fun TrackRow(
             )
             Text(
                 text = subtitle,
-                fontSize = 12.sp,
+                fontSize = subtitleSize,
                 color = SonoraTextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1173,6 +1197,7 @@ private fun PermissionCard(
     onGrantClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalAppStrings.current
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(8.dp),
@@ -1189,13 +1214,13 @@ private fun PermissionCard(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    text = "Audio access needed",
+                    text = strings.audioPermissionTitle,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     color = SonoraTextPrimary,
                 )
                 Text(
-                    text = "Grant permission to scan your local music library",
+                    text = strings.audioPermissionSubtitle,
                     fontSize = 12.sp,
                     color = SonoraTextSecondary,
                 )
@@ -1205,7 +1230,7 @@ private fun PermissionCard(
                 onClick = onGrantClick,
                 border = BorderStroke(1.dp, SonoraBorder),
             ) {
-                Text("Grant", color = SonoraTextPrimary)
+                Text(strings.grantAction, color = SonoraTextPrimary)
             }
         }
     }
