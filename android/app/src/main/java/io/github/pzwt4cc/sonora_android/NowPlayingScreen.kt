@@ -4,19 +4,17 @@ import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDp
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -86,6 +84,8 @@ import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
@@ -592,81 +592,48 @@ internal fun NowPlayingScreen(
         }
     }
 
-    // Adaptive compact controls animation when lyrics view is active.
-    val compactSpecDp = tween<androidx.compose.ui.unit.Dp>(
-        durationMillis = 300,
-        easing = FastOutSlowInEasing,
-    )
-    val compactSpecFloat = tween<Float>(
-        durationMillis = 300,
-        easing = FastOutSlowInEasing,
-    )
-
-    val topSpacerWeight by animateFloatAsState(
-        targetValue = if (showLyrics) 0.001f else 1.0f,
-        animationSpec = compactSpecFloat,
-        label = "topSpacerWeight",
-    )
-    val bottomSpacerWeight by animateFloatAsState(
-        targetValue = if (showLyrics) 0.001f else 0.75f,
-        animationSpec = compactSpecFloat,
-        label = "bottomSpacerWeight",
-    )
-    val topLyricsGap by animateDpAsState(
-        targetValue = if (showLyrics) 8.dp else 0.dp,
-        animationSpec = compactSpecDp,
-        label = "topLyricsGap",
-    )
-    val lyricsToScrubberGap by animateDpAsState(
-        targetValue = if (showLyrics) 10.dp else 0.dp,
-        animationSpec = compactSpecDp,
-        label = "lyricsToScrubberGap",
-    )
-    val scrubberToControlsGap by animateDpAsState(
-        targetValue = if (showLyrics) 8.dp else 18.dp,
-        animationSpec = compactSpecDp,
+    // Single synchronized transition drives cover/lyrics viewport, compact header, and controls.
+    val transition = updateTransition(targetState = showLyrics, label = "lyrics_mode")
+    val lyricsProgress by transition.animateFloat(
+        transitionSpec = { tween(durationMillis = 300, easing = FastOutSlowInEasing) },
+        label = "lyricsProgress",
+    ) { lyrics -> if (lyrics) 1f else 0f }
+    val scrubberToControlsGap by transition.animateDp(
+        transitionSpec = { tween(durationMillis = 300, easing = FastOutSlowInEasing) },
         label = "scrubberToControlsGap",
-    )
-    val controlsBottomPadding by animateDpAsState(
-        targetValue = if (showLyrics) 2.dp else 14.dp,
-        animationSpec = compactSpecDp,
+    ) { lyrics -> if (lyrics) 8.dp else 18.dp }
+    val controlsBottomPadding by transition.animateDp(
+        transitionSpec = { tween(durationMillis = 300, easing = FastOutSlowInEasing) },
         label = "controlsBottomPadding",
-    )
-    val playButtonSize by animateDpAsState(
-        targetValue = if (showLyrics) 42.dp else 56.dp,
-        animationSpec = compactSpecDp,
+    ) { lyrics -> if (lyrics) 2.dp else 14.dp }
+    val playButtonSize by transition.animateDp(
+        transitionSpec = { tween(durationMillis = 300, easing = FastOutSlowInEasing) },
         label = "playButtonSize",
-    )
-    val playIconSize by animateDpAsState(
-        targetValue = if (showLyrics) 20.dp else 26.dp,
-        animationSpec = compactSpecDp,
+    ) { lyrics -> if (lyrics) 42.dp else 56.dp }
+    val playIconSize by transition.animateDp(
+        transitionSpec = { tween(durationMillis = 300, easing = FastOutSlowInEasing) },
         label = "playIconSize",
-    )
-    val skipButtonSize by animateDpAsState(
-        targetValue = if (showLyrics) 38.dp else 48.dp,
-        animationSpec = compactSpecDp,
+    ) { lyrics -> if (lyrics) 20.dp else 26.dp }
+    val skipButtonSize by transition.animateDp(
+        transitionSpec = { tween(durationMillis = 300, easing = FastOutSlowInEasing) },
         label = "skipButtonSize",
-    )
-    val skipIconSize by animateDpAsState(
-        targetValue = if (showLyrics) 22.dp else 28.dp,
-        animationSpec = compactSpecDp,
+    ) { lyrics -> if (lyrics) 38.dp else 48.dp }
+    val skipIconSize by transition.animateDp(
+        transitionSpec = { tween(durationMillis = 300, easing = FastOutSlowInEasing) },
         label = "skipIconSize",
-    )
-    val auxButtonSize by animateDpAsState(
-        targetValue = if (showLyrics) 36.dp else 44.dp,
-        animationSpec = compactSpecDp,
+    ) { lyrics -> if (lyrics) 22.dp else 28.dp }
+    val auxButtonSize by transition.animateDp(
+        transitionSpec = { tween(durationMillis = 300, easing = FastOutSlowInEasing) },
         label = "auxButtonSize",
-    )
-    val auxIconSize by animateDpAsState(
-        targetValue = if (showLyrics) 17.dp else 20.dp,
-        animationSpec = compactSpecDp,
+    ) { lyrics -> if (lyrics) 36.dp else 44.dp }
+    val auxIconSize by transition.animateDp(
+        transitionSpec = { tween(durationMillis = 300, easing = FastOutSlowInEasing) },
         label = "auxIconSize",
-    )
-    val controlsAlpha by animateFloatAsState(
-        targetValue = if (showLyrics) 0.85f else 1.0f,
-        animationSpec = compactSpecFloat,
+    ) { lyrics -> if (lyrics) 17.dp else 20.dp }
+    val controlsAlpha by transition.animateFloat(
+        transitionSpec = { tween(durationMillis = 300, easing = FastOutSlowInEasing) },
         label = "controlsAlpha",
-    )
+    ) { lyrics -> if (lyrics) 0.85f else 1.0f }
 
     LaunchedEffect(state.mediaId, showLyrics) {
         if (!showLyrics) return@LaunchedEffect
@@ -852,13 +819,10 @@ internal fun NowPlayingScreen(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .padding(horizontal = 8.dp),
+                        .padding(horizontal = 8.dp)
+                        .graphicsLayer { alpha = lyricsProgress },
                 ) {
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = showLyrics,
-                        enter = fadeIn(tween(220)),
-                        exit = fadeOut(tween(180)),
-                    ) {
+                    if (lyricsProgress > 0.01f) {
                         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                             Text(
                                 text = state.title,
@@ -883,12 +847,14 @@ internal fun NowPlayingScreen(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(
-                            if (showLyrics) Color.White.copy(alpha = 0.08f) else Color.Transparent,
-                        )
+                        .background(Color.White.copy(alpha = 0.08f * lyricsProgress))
                         .then(
-                            if (showLyrics) {
-                                Modifier.border(1.dp, accentColor.copy(alpha = 0.35f), CircleShape)
+                            if (lyricsProgress > 0.01f) {
+                                Modifier.border(
+                                    1.dp,
+                                    accentColor.copy(alpha = 0.35f * lyricsProgress),
+                                    CircleShape,
+                                )
                             } else {
                                 Modifier
                             },
@@ -903,43 +869,28 @@ internal fun NowPlayingScreen(
                     Icon(
                         imageVector = LyricsIcon,
                         contentDescription = if (showLyrics) "Show artwork" else "Show lyrics",
-                        tint = if (showLyrics) accentColor else SonoraTextSecondary,
+                        tint = lerp(SonoraTextSecondary, accentColor, lyricsProgress),
                         modifier = Modifier.size(20.dp),
                     )
                 }
             }
 
-            // Single centered deck column guarantees cover / lyrics viewport, seek bar,
-            // and controls align edge-to-edge while preserving cover centering.
-            Column(
+            // Single-pass Deck Layout interpolates smoothly between centered cover geometry (0f)
+            // and full-height lyrics viewport with 16.dp bottom clearance above scrubber (1f).
+            Layout(
                 modifier = Modifier
                     .widthIn(max = 360.dp)
                     .fillMaxWidth()
                     .weight(1f),
-            ) {
-                Spacer(modifier = Modifier.weight(topSpacerWeight.coerceAtLeast(0.001f)))
-                Spacer(modifier = Modifier.height(topLyricsGap))
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .then(
-                            if (showLyrics) {
-                                Modifier.weight(1f)
-                            } else {
-                                Modifier.aspectRatio(1f)
-                            },
-                        ),
-                ) {
-                    Crossfade(
-                        targetState = showLyrics,
-                        animationSpec = tween(durationMillis = 240),
-                        label = "coverOrLyrics",
-                        modifier = Modifier.fillMaxSize(),
-                    ) { lyricsVisible ->
-                        if (!lyricsVisible) {
+                content = {
+                    // Child 0: Cover art / LyricsDeck viewport
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        if (lyricsProgress < 0.99f) {
+                            val coverAlpha = (1f - lyricsProgress * 1.4f).coerceIn(0f, 1f)
                             Box(
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { alpha = coverAlpha },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Surface(
@@ -964,26 +915,36 @@ internal fun NowPlayingScreen(
                                     )
                                 }
                             }
-                        } else {
-                            LyricsDeck(
-                                state = lyricsState,
-                                positionMs = smoothPositionMs,
-                                totalDurationMs = safeDuration,
-                                onSeekTo = { targetMs ->
-                                    smoothPositionMs = targetMs
-                                    onSeekTo(targetMs)
-                                },
-                            )
+                        }
+
+                        if (lyricsProgress > 0.01f) {
+                            val lyricsAlpha = ((lyricsProgress - 0.15f) / 0.85f).coerceIn(0f, 1f)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { alpha = lyricsAlpha },
+                            ) {
+                                LyricsDeck(
+                                    state = lyricsState,
+                                    positionMs = smoothPositionMs,
+                                    totalDurationMs = safeDuration,
+                                    onSeekTo = { targetMs ->
+                                        smoothPositionMs = targetMs
+                                        onSeekTo(targetMs)
+                                    },
+                                )
+                            }
                         }
                     }
-                }
 
-                AnimatedVisibility(
-                    visible = !showLyrics,
-                    enter = expandVertically(tween(240)) + fadeIn(tween(220)),
-                    exit = shrinkVertically(tween(220)) + fadeOut(tween(180)),
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                    // Child 1: Large cover-mode track title & artist block
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer {
+                                alpha = (1f - lyricsProgress * 1.6f).coerceIn(0f, 1f)
+                            },
+                    ) {
                         Spacer(modifier = Modifier.height(22.dp))
 
                         Column(
@@ -1009,15 +970,13 @@ internal fun NowPlayingScreen(
 
                         Spacer(modifier = Modifier.height(16.dp))
                     }
-                }
 
-                Spacer(modifier = Modifier.height(lyricsToScrubberGap))
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .alpha(controlsAlpha),
-                ) {
+                    // Child 2: Scrubber + clocks + playback controls
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .alpha(controlsAlpha),
+                    ) {
                     SonoraScrubber(
                         fraction = sliderFraction.coerceIn(0f, 1f),
                         enabled = safeDuration > 0L,
@@ -1166,7 +1125,43 @@ internal fun NowPlayingScreen(
                         }
                     }
                 }
-                Spacer(modifier = Modifier.weight(bottomSpacerWeight.coerceAtLeast(0.001f)))
+                },
+            ) { measurables, constraints ->
+                val width = constraints.maxWidth
+                val height = constraints.maxHeight
+                val looseWidth = Constraints(minWidth = width, maxWidth = width, minHeight = 0, maxHeight = height)
+
+                val titlePlaceable = measurables[1].measure(looseWidth)
+                val controlsPlaceable = measurables[2].measure(looseWidth)
+
+                val t = lyricsProgress
+                val maxCoverH = (height - titlePlaceable.height - controlsPlaceable.height).coerceAtLeast(0)
+                val coverH = width.coerceAtMost(maxCoverH)
+                val coverFreeH = (height - coverH - titlePlaceable.height - controlsPlaceable.height).coerceAtLeast(0)
+                val coverTopY = (coverFreeH * (1.0f / 1.75f)).roundToInt()
+                val coverBottomY = coverTopY + coverH + titlePlaceable.height + controlsPlaceable.height
+
+                val lyricsTopY = 8.dp.roundToPx()
+                val lyricsBottomGapPx = (16.dp.roundToPx() * t).roundToInt()
+
+                val topY = (coverTopY + (lyricsTopY - coverTopY) * t).roundToInt()
+                val bottomY = (coverBottomY + (height - coverBottomY) * t).roundToInt()
+                val visibleTitleH = (titlePlaceable.height * (1f - t)).roundToInt()
+                val mediaH = (bottomY - topY - visibleTitleH - lyricsBottomGapPx - controlsPlaceable.height)
+                    .coerceAtLeast(0)
+
+                val mediaPlaceable = measurables[0].measure(Constraints.fixed(width, mediaH))
+
+                layout(width, height) {
+                    mediaPlaceable.placeRelative(0, topY)
+                    if (visibleTitleH > 0) {
+                        titlePlaceable.placeRelative(0, topY + mediaH)
+                    }
+                    controlsPlaceable.placeRelative(
+                        0,
+                        topY + mediaH + visibleTitleH + lyricsBottomGapPx,
+                    )
+                }
             }
         }
     }
@@ -1303,10 +1298,9 @@ private fun LyricsDeck(
                         val charCursor = if (inlineParsed != null) {
                             computeInlineCharCursor(inlineParsed, positionMs)
                         } else {
-                            val rawGapMs = (nextLineStartMs - lineStartMs).coerceAtLeast(350L)
-                            // Cap singing window during long instrumental solos so words sweep naturally.
-                            val maxSingMs = (cleanDisplayText.length * 125L).coerceIn(2800L, 7500L)
-                            val effectiveSingMs = rawGapMs.coerceAtMost(maxSingMs)
+                            val rawGapMs = (nextLineStartMs - lineStartMs).coerceAtLeast(400L)
+                            val estimatedSingDurationMs = (cleanDisplayText.length * 65L).coerceIn(1200L, 5500L)
+                            val effectiveSingMs = minOf(estimatedSingDurationMs, rawGapMs)
                             val lineProgress = ((positionMs - lineStartMs).toFloat() / effectiveSingMs.toFloat())
                                 .coerceIn(0f, 1f)
                             computeWordWeightedCharCursor(cleanDisplayText, lineProgress)
