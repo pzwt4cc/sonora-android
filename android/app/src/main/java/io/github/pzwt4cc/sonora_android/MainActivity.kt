@@ -20,6 +20,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -35,7 +36,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.annotation.DrawableRes
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -46,6 +47,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -76,9 +78,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -89,12 +91,12 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import androidx.media3.common.PlaybackException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -146,6 +148,14 @@ private enum class OnlineMainTab {
     Library,
     Local,
 }
+
+private data class RecentlyPlayedCardItem(
+    val key: String,
+    val id: String,
+    val title: String,
+    val artist: String,
+    val artworkUri: Uri?,
+)
 
 private fun formatSonoraError(err: Throwable, strings: AppStrings): String = when (err) {
     is SonoraException.AuthExpired -> strings.remoteAuthExpired
@@ -260,6 +270,7 @@ private fun SonoraLibraryScreen() {
         )
     }
     var tracks by remember { mutableStateOf<List<LocalTrack>>(emptyList()) }
+    var playHistory by remember { mutableStateOf(PlayHistoryStore.load(context)) }
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
     var nowPlaying by remember { mutableStateOf<NowPlayingState?>(null) }
@@ -292,6 +303,21 @@ private fun SonoraLibraryScreen() {
     }
     val trackById = remember(visibleTracks) {
         visibleTracks.associateBy { it.id.toString() }
+    }
+    val recentTracks = remember(playHistory, trackByUri, trackById) {
+        playHistory.mapNotNull { entry ->
+            if (entry.uri.startsWith("remote:")) {
+                null
+            } else {
+                trackByUri[entry.uri] ?: trackById[entry.id]
+            }
+        }
+    }
+    val remoteTrackByKey = remember(remoteLibraryTracks) {
+        remoteLibraryTracks.associateBy { "remote:${it.provider}:${it.id}" }
+    }
+    val recentRemoteTracks = remember(playHistory, remoteTrackByKey) {
+        playHistory.mapNotNull { remoteTrackByKey[it.uri] }
     }
     val albums = remember(visibleTracks) { buildAlbums(visibleTracks) }
     val artists = remember(visibleTracks) { buildArtists(visibleTracks) }
@@ -500,6 +526,16 @@ private fun SonoraLibraryScreen() {
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 nowPlaying = mediaItem?.toNowPlaying()
+                if (mediaItem != null) {
+                    val rawUri = mediaItem.localConfiguration?.uri?.toString().orEmpty()
+                    if (rawUri.startsWith("content://") || rawUri.startsWith("file://")) {
+                        playHistory = PlayHistoryStore.record(
+                            context = context,
+                            id = mediaItem.mediaId,
+                            uri = rawUri,
+                        )
+                    }
+                }
                 attachedController?.let { mc ->
                     positionMs = mc.currentPosition.coerceAtLeast(0L)
                     durationMs = mc.duration.takeIf { it > 0L } ?: 0L
@@ -618,6 +654,11 @@ private fun SonoraLibraryScreen() {
                 mediaController.setMediaItem(item)
                 mediaController.prepare()
                 mediaController.play()
+                playHistory = PlayHistoryStore.record(
+                    context = context,
+                    id = track.id,
+                    uri = "remote:${track.provider}:${track.id}",
+                )
             } catch (ce: CancellationException) {
                 throw ce
             } catch (err: Throwable) {
@@ -825,8 +866,24 @@ private fun SonoraLibraryScreen() {
                     HorizontalDivider(color = SonoraRowDivider, thickness = 1.dp)
 
                     if (showingOnlineLibrary) {
+                        val remoteRecentCards = remember(isRemoteSearchActive, recentRemoteTracks) {
+                            if (isRemoteSearchActive) {
+                                emptyList()
+                            } else {
+                                recentRemoteTracks.map { track ->
+                                    RecentlyPlayedCardItem(
+                                        key = "${track.provider}:${track.id}",
+                                        id = track.id,
+                                        title = track.title,
+                                        artist = track.artist,
+                                        artworkUri = track.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse),
+                                    )
+                                }
+                            }
+                        }
                         RemoteLibraryContent(
                             tracks = displayedRemoteTracks,
+                            recentItems = remoteRecentCards,
                             isLoading = isRemoteBusy,
                             isSearchActive = isRemoteSearchActive,
                             errorMessage = remoteError,
@@ -843,6 +900,9 @@ private fun SonoraLibraryScreen() {
                                 } else {
                                     remoteRefreshNonce++
                                 }
+                            },
+                            onRecentTrackClick = { idx ->
+                                playRemoteTrack(recentRemoteTracks, idx)
                             },
                             onTrackClick = { idx ->
                                 playRemoteTrack(displayedRemoteTracks, idx)
@@ -870,10 +930,35 @@ private fun SonoraLibraryScreen() {
                                         )
                                     }
                                 } else {
+                                    val showRecentlyPlayed = searchQuery.trim().isEmpty() && recentTracks.isNotEmpty()
+                                    val recentCards = remember(showRecentlyPlayed, recentTracks) {
+                                        if (!showRecentlyPlayed) {
+                                            emptyList()
+                                        } else {
+                                            recentTracks.map { track ->
+                                                RecentlyPlayedCardItem(
+                                                    key = track.id.toString(),
+                                                    id = track.id.toString(),
+                                                    title = track.title,
+                                                    artist = track.artist,
+                                                    artworkUri = track.albumArtUri,
+                                                )
+                                            }
+                                        }
+                                    }
                                     LazyColumn(
                                         modifier = Modifier.fillMaxSize(),
                                         contentPadding = PaddingValues(bottom = listBottomPadding),
                                     ) {
+                                        if (recentCards.isNotEmpty()) {
+                                            item(key = "recently_played") {
+                                                RecentlyPlayedSection(
+                                                    items = recentCards,
+                                                    nowPlayingId = nowPlaying?.mediaId,
+                                                    onItemClick = { idx -> playQueue(recentTracks, idx) },
+                                                )
+                                            }
+                                        }
                                         itemsIndexed(filteredTracks, key = { _, track -> track.id }) { index, track ->
                                             val isCurrent = nowPlaying?.mediaId == track.id.toString()
                                             TrackRow(
@@ -1102,6 +1187,86 @@ private fun SonoraLibraryScreen() {
             )
         }
     }
+    }
+}
+
+@Composable
+private fun RecentlyPlayedSection(
+    items: List<RecentlyPlayedCardItem>,
+    nowPlayingId: String?,
+    onItemClick: (Int) -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp),
+    ) {
+        Text(
+            text = strings.recentlyPlayedTitle,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = SonoraTextPrimary,
+            modifier = Modifier.padding(horizontal = 14.dp),
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            itemsIndexed(items, key = { _, item -> item.key }) { index, item ->
+                val isCurrent = nowPlayingId == item.id
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = SonoraPopover,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (isCurrent) Color.White.copy(alpha = 0.24f) else SonoraBorder,
+                    ),
+                    modifier = Modifier
+                        .width(128.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onItemClick(index) },
+                ) {
+                    Column(
+                        modifier = Modifier.padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        AlbumArt(
+                            uri = item.artworkUri,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1f),
+                            cornerRadius = 8.dp,
+                            iconSize = 26.dp,
+                            isActive = isCurrent,
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = item.title,
+                                fontSize = 13.sp,
+                                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                                color = SonoraTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = item.artist,
+                                fontSize = 11.sp,
+                                color = SonoraTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        HorizontalDivider(
+            color = SonoraRowDivider,
+            thickness = 0.5.dp,
+            modifier = Modifier.padding(top = 14.dp),
+        )
     }
 }
 
@@ -1339,6 +1504,7 @@ private fun OnlineMainTabStrip(
 @Composable
 private fun RemoteLibraryContent(
     tracks: List<RemoteTrack>,
+    recentItems: List<RecentlyPlayedCardItem>,
     isLoading: Boolean,
     isSearchActive: Boolean,
     errorMessage: String?,
@@ -1350,6 +1516,7 @@ private fun RemoteLibraryContent(
     showCovers: Boolean,
     bottomPadding: Dp,
     onRetry: () -> Unit,
+    onRecentTrackClick: (Int) -> Unit,
     onTrackClick: (Int) -> Unit,
 ) {
     val strings = LocalAppStrings.current
@@ -1438,6 +1605,15 @@ private fun RemoteLibraryContent(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = bottomPadding),
                 ) {
+                    if (recentItems.isNotEmpty()) {
+                        item(key = "recently_played") {
+                            RecentlyPlayedSection(
+                                items = recentItems,
+                                nowPlayingId = nowPlayingId,
+                                onItemClick = onRecentTrackClick,
+                            )
+                        }
+                    }
                     itemsIndexed(
                         tracks,
                         key = { index, track -> "${track.provider}:${track.id}:$index" },
