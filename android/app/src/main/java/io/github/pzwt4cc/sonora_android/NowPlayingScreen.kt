@@ -23,6 +23,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -35,6 +36,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -55,13 +59,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
@@ -84,6 +92,8 @@ import coil.request.ImageRequest
 import coil.request.SuccessResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import uniffi.sonora_ffi.LyricsData
+import uniffi.sonora_ffi.fetchLyrics
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -97,6 +107,13 @@ internal data class NowPlayingState(
     val album: String,
     val artworkUri: Uri?,
 )
+
+private sealed interface LyricsUiState {
+    data object Idle : LyricsUiState
+    data object Loading : LyricsUiState
+    data class Loaded(val data: LyricsData) : LyricsUiState
+    data object NotFound : LyricsUiState
+}
 
 private val ChevronDownIcon: ImageVector by lazy {
     vectorIcon("ChevronDown") {
@@ -324,6 +341,8 @@ internal fun NowPlayingScreen(
     var isSeeking by remember { mutableStateOf(false) }
     var sliderFraction by remember { mutableFloatStateOf(0f) }
     var targetAccent by remember { mutableStateOf(SonoraProgressBar) }
+    var showLyrics by remember { mutableStateOf(false) }
+    var lyricsState by remember(state.mediaId) { mutableStateOf<LyricsUiState>(LyricsUiState.Idle) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     val animatedOffsetY by animateFloatAsState(
         targetValue = dragOffsetY,
@@ -348,6 +367,33 @@ internal fun NowPlayingScreen(
         ),
         label = "coverPauseScale",
     )
+
+    val safeDuration = durationMs.coerceAtLeast(0L)
+    val clampedPosition = positionMs.coerceIn(0L, safeDuration)
+
+    LaunchedEffect(state.mediaId, showLyrics) {
+        if (!showLyrics) return@LaunchedEffect
+        if (lyricsState is LyricsUiState.Loaded || lyricsState is LyricsUiState.NotFound) {
+            return@LaunchedEffect
+        }
+        lyricsState = LyricsUiState.Loading
+        val durationSecs = (safeDuration / 1000L).coerceAtLeast(0L).toULong()
+        val fetched = withContext(Dispatchers.IO) {
+            runCatching {
+                fetchLyrics(
+                    title = state.title,
+                    artist = state.artist,
+                    album = state.album.ifBlank { null },
+                    durationSecs = durationSecs,
+                )
+            }.getOrNull()
+        }
+        lyricsState = if (fetched != null && fetched.lines.isNotEmpty()) {
+            LyricsUiState.Loaded(fetched)
+        } else {
+            LyricsUiState.NotFound
+        }
+    }
 
     LaunchedEffect(state.artworkUri, dynamicAccent) {
         val uri = state.artworkUri
@@ -376,8 +422,6 @@ internal fun NowPlayingScreen(
         label = "coverAccent",
     )
 
-    val safeDuration = durationMs.coerceAtLeast(0L)
-    val clampedPosition = positionMs.coerceIn(0L, safeDuration)
     val liveFraction = if (safeDuration > 0L) {
         clampedPosition.toFloat() / safeDuration.toFloat()
     } else {
@@ -413,17 +457,30 @@ internal fun NowPlayingScreen(
             .pointerInput(onDismiss) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = true)
-                    down.consume()
+                    val touchSlop = viewConfiguration.touchSlop
+                    var pendingDrag = 0f
+                    var draggingSheet = false
                     var totalDrag = 0f
                     val completed = verticalDrag(down.id) { change ->
+                        if (change.isConsumed) return@verticalDrag
                         val delta = change.positionChange().y
-                        if (delta > 0f || totalDrag > 0f) {
+                        if (!draggingSheet) {
+                            pendingDrag += delta
+                            if (pendingDrag > touchSlop) {
+                                draggingSheet = true
+                                totalDrag = (pendingDrag - touchSlop).coerceAtLeast(0f)
+                                dragOffsetY = totalDrag
+                                change.consume()
+                            } else if (pendingDrag < -touchSlop) {
+                                return@verticalDrag
+                            }
+                        } else {
                             totalDrag = (totalDrag + delta).coerceAtLeast(0f)
                             dragOffsetY = totalDrag
                             change.consume()
                         }
                     }
-                    if (completed && totalDrag > 180f) {
+                    if (completed && draggingSheet && totalDrag > 180f) {
                         dragOffsetY = 0f
                         onDismiss()
                     } else {
@@ -482,7 +539,7 @@ internal fun NowPlayingScreen(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Start,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 IconButton(
                     onClick = onDismiss,
@@ -495,37 +552,86 @@ internal fun NowPlayingScreen(
                         modifier = Modifier.size(24.dp),
                     )
                 }
+
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (showLyrics) Color.White.copy(alpha = 0.08f) else Color.Transparent,
+                        )
+                        .then(
+                            if (showLyrics) {
+                                Modifier.border(1.dp, accentColor.copy(alpha = 0.35f), CircleShape)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { showLyrics = !showLyrics },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = LyricsIcon,
+                        contentDescription = if (showLyrics) "Show artwork" else "Show lyrics",
+                        tint = if (showLyrics) accentColor else SonoraTextSecondary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.weight(1f))
 
             // Single centered deck column guarantees title/artist, seek bar, and controls
-            // align edge-to-edge with the square cover art.
+            // align edge-to-edge with the square cover / lyrics viewport.
             Column(
                 modifier = Modifier
                     .widthIn(max = 360.dp)
                     .fillMaxWidth(),
             ) {
-                Surface(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(1f)
-                        .graphicsLayer {
-                            scaleX = coverScale
-                            scaleY = coverScale
-                        },
-                    shape = RoundedCornerShape(12.dp),
-                    color = SonoraSurface,
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
-                    shadowElevation = 24.dp,
+                        .aspectRatio(1f),
                 ) {
-                    AlbumArt(
-                        uri = state.artworkUri,
+                    Crossfade(
+                        targetState = showLyrics,
+                        animationSpec = tween(durationMillis = 240),
+                        label = "coverOrLyrics",
                         modifier = Modifier.fillMaxSize(),
-                        cornerRadius = 12.dp,
-                        iconSize = 84.dp,
-                        isActive = true,
-                    )
+                    ) { lyricsVisible ->
+                        if (!lyricsVisible) {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        scaleX = coverScale
+                                        scaleY = coverScale
+                                    },
+                                shape = RoundedCornerShape(12.dp),
+                                color = SonoraSurface,
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                                shadowElevation = 24.dp,
+                            ) {
+                                AlbumArt(
+                                    uri = state.artworkUri,
+                                    modifier = Modifier.fillMaxSize(),
+                                    cornerRadius = 12.dp,
+                                    iconSize = 84.dp,
+                                    isActive = true,
+                                )
+                            }
+                        } else {
+                            LyricsDeck(
+                                state = lyricsState,
+                                positionMs = clampedPosition,
+                                onSeekTo = onSeekTo,
+                            )
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(22.dp))
@@ -701,6 +807,136 @@ internal fun NowPlayingScreen(
             }
 
             Spacer(modifier = Modifier.weight(0.75f))
+        }
+    }
+}
+
+@Composable
+private fun LyricsDeck(
+    state: LyricsUiState,
+    positionMs: Long,
+    onSeekTo: (Long) -> Unit,
+) {
+    when (state) {
+        LyricsUiState.Idle,
+        LyricsUiState.Loading -> {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "Searching lyrics...",
+                    fontSize = 14.sp,
+                    color = SonoraTextSecondary,
+                )
+            }
+        }
+
+        LyricsUiState.NotFound -> {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "No lyrics found",
+                    fontSize = 14.sp,
+                    color = SonoraTextSecondary,
+                )
+            }
+        }
+
+        is LyricsUiState.Loaded -> {
+            val data = state.data
+            val listState = rememberLazyListState()
+            val activeIndex = remember(data, positionMs) {
+                if (!data.isSynced || data.lines.isEmpty()) {
+                    -1
+                } else {
+                    var found = -1
+                    for (i in data.lines.indices) {
+                        if (data.lines[i].timeMs.toLong() <= positionMs + 150L) {
+                            found = i
+                        } else {
+                            break
+                        }
+                    }
+                    found
+                }
+            }
+
+            LaunchedEffect(activeIndex, data) {
+                if (activeIndex >= 0) {
+                    val viewportHeight = listState.layoutInfo.viewportSize.height
+                    val offset = if (viewportHeight > 0) -(viewportHeight / 3) else 0
+                    listState.animateScrollToItem(index = activeIndex, scrollOffset = offset)
+                }
+            }
+
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                0.12f to Color.Black,
+                                0.88f to Color.Black,
+                                1f to Color.Transparent,
+                            ),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    },
+                contentPadding = PaddingValues(vertical = 44.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                itemsIndexed(data.lines) { index, line ->
+                    val isActive = data.isSynced && index == activeIndex
+                    val targetColor = when {
+                        !data.isSynced -> SonoraTextPrimary.copy(alpha = 0.84f)
+                        isActive -> SonoraTextPrimary
+                        else -> SonoraTextMuted.copy(alpha = 0.48f)
+                    }
+                    val lineColor by animateColorAsState(
+                        targetValue = targetColor,
+                        animationSpec = tween(durationMillis = 220),
+                        label = "lyricLineColor",
+                    )
+                    val lineScale by animateFloatAsState(
+                        targetValue = if (isActive) 1.05f else 1.0f,
+                        animationSpec = tween(durationMillis = 220),
+                        label = "lyricLineScale",
+                    )
+                    Text(
+                        text = line.text,
+                        fontSize = 18.sp,
+                        lineHeight = 25.sp,
+                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                        color = lineColor,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer {
+                                scaleX = lineScale
+                                scaleY = lineScale
+                                transformOrigin = TransformOrigin(0f, 0.5f)
+                            }
+                            .then(
+                                if (data.isSynced) {
+                                    Modifier.clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    ) {
+                                        onSeekTo(line.timeMs.toLong())
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    )
+                }
+            }
         }
     }
 }

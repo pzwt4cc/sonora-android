@@ -167,7 +167,7 @@ private val PaletteIcon: ImageVector by lazy {
     }
 }
 
-private val LyricsIcon: ImageVector by lazy {
+internal val LyricsIcon: ImageVector by lazy {
     vectorIcon("Lyrics") {
         path(fill = SolidColor(Color.White), pathFillType = PathFillType.NonZero) {
             moveTo(12f, 14f)
@@ -477,8 +477,8 @@ internal fun SettingsScreen(
                         SettingsGroup(title = "Lyrics") {
                             SettingsSwitchRow(
                                 title = "Synced lyrics",
-                                subtitle = "Local playback mode — online lyrics providers are not enabled yet",
-                                checked = false,
+                                subtitle = "Fetched from LRCLIB and cached locally via Rust core",
+                                checked = true,
                                 enabled = false,
                                 onCheckedChange = {},
                             )

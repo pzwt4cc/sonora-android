@@ -1,6 +1,13 @@
+mod lyrics;
+
 use std::path::PathBuf;
+use std::sync::OnceLock;
+
+pub use lyrics::{LyricsData, LyricsLine};
 
 uniffi::setup_scaffolding!();
+
+static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 #[uniffi::export]
 pub fn core_version() -> String {
@@ -9,7 +16,9 @@ pub fn core_version() -> String {
 
 #[uniffi::export]
 pub fn check_storage(data_dir: String) -> String {
-    let path = PathBuf::from(data_dir).join("state.sqlite");
+    let dir = PathBuf::from(data_dir);
+    let _ = DATA_DIR.set(dir.clone());
+    let path = dir.join("state.sqlite");
     let db = storage::Database::at(path);
     match db.open() {
         Ok(conn) => {
@@ -25,4 +34,15 @@ pub fn check_storage(data_dir: String) -> String {
         }
         Err(err) => format!("Storage open error: {err:#}"),
     }
+}
+
+#[uniffi::export]
+pub fn fetch_lyrics(
+    title: String,
+    artist: String,
+    album: Option<String>,
+    duration_secs: u64,
+) -> Option<LyricsData> {
+    let cache_dir = DATA_DIR.get().map(PathBuf::as_path);
+    lyrics::fetch_lyrics_with_cache(cache_dir, title, artist, album, duration_secs)
 }
