@@ -4,8 +4,13 @@ import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -598,24 +603,24 @@ internal fun NowPlayingScreen(
     )
 
     val topSpacerWeight by animateFloatAsState(
-        targetValue = if (showLyrics) 0.55f else 1.0f,
+        targetValue = if (showLyrics) 0.001f else 1.0f,
         animationSpec = compactSpecFloat,
         label = "topSpacerWeight",
     )
     val bottomSpacerWeight by animateFloatAsState(
-        targetValue = if (showLyrics) 0.08f else 0.75f,
+        targetValue = if (showLyrics) 0.001f else 0.75f,
         animationSpec = compactSpecFloat,
         label = "bottomSpacerWeight",
     )
-    val coverToTitleGap by animateDpAsState(
-        targetValue = if (showLyrics) 12.dp else 22.dp,
+    val topLyricsGap by animateDpAsState(
+        targetValue = if (showLyrics) 8.dp else 0.dp,
         animationSpec = compactSpecDp,
-        label = "coverToTitleGap",
+        label = "topLyricsGap",
     )
-    val titleToScrubberGap by animateDpAsState(
-        targetValue = if (showLyrics) 10.dp else 16.dp,
+    val lyricsToScrubberGap by animateDpAsState(
+        targetValue = if (showLyrics) 10.dp else 0.dp,
         animationSpec = compactSpecDp,
-        label = "titleToScrubberGap",
+        label = "lyricsToScrubberGap",
     )
     val scrubberToControlsGap by animateDpAsState(
         targetValue = if (showLyrics) 8.dp else 18.dp,
@@ -831,7 +836,6 @@ internal fun NowPlayingScreen(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 IconButton(
                     onClick = onDismiss,
@@ -843,6 +847,36 @@ internal fun NowPlayingScreen(
                         tint = SonoraTextSecondary,
                         modifier = Modifier.size(24.dp),
                     )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 8.dp),
+                ) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showLyrics,
+                        enter = fadeIn(tween(220)),
+                        exit = fadeOut(tween(180)),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = state.title,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SonoraTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = state.artist,
+                                fontSize = 12.sp,
+                                color = SonoraTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
 
                 Box(
@@ -875,19 +909,27 @@ internal fun NowPlayingScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.weight(topSpacerWeight))
-
-            // Single centered deck column guarantees title/artist, seek bar, and controls
-            // align edge-to-edge with the square cover / lyrics viewport.
+            // Single centered deck column guarantees cover / lyrics viewport, seek bar,
+            // and controls align edge-to-edge while preserving cover centering.
             Column(
                 modifier = Modifier
                     .widthIn(max = 360.dp)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .weight(1f),
             ) {
+                Spacer(modifier = Modifier.weight(topSpacerWeight.coerceAtLeast(0.001f)))
+                Spacer(modifier = Modifier.height(topLyricsGap))
+
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(1f),
+                        .then(
+                            if (showLyrics) {
+                                Modifier.weight(1f)
+                            } else {
+                                Modifier.aspectRatio(1f)
+                            },
+                        ),
                 ) {
                     Crossfade(
                         targetState = showLyrics,
@@ -896,25 +938,31 @@ internal fun NowPlayingScreen(
                         modifier = Modifier.fillMaxSize(),
                     ) { lyricsVisible ->
                         if (!lyricsVisible) {
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        scaleX = coverScale
-                                        scaleY = coverScale
-                                    },
-                                shape = RoundedCornerShape(12.dp),
-                                color = SonoraSurface,
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
-                                shadowElevation = 24.dp,
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                AlbumArt(
-                                    uri = state.artworkUri,
-                                    modifier = Modifier.fillMaxSize(),
-                                    cornerRadius = 12.dp,
-                                    iconSize = 84.dp,
-                                    isActive = true,
-                                )
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(1f)
+                                        .graphicsLayer {
+                                            scaleX = coverScale
+                                            scaleY = coverScale
+                                        },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = SonoraSurface,
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                                    shadowElevation = 24.dp,
+                                ) {
+                                    AlbumArt(
+                                        uri = state.artworkUri,
+                                        modifier = Modifier.fillMaxSize(),
+                                        cornerRadius = 12.dp,
+                                        iconSize = 84.dp,
+                                        isActive = true,
+                                    )
+                                }
                             }
                         } else {
                             LyricsDeck(
@@ -930,32 +978,40 @@ internal fun NowPlayingScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(coverToTitleGap))
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .alpha(controlsAlpha),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                AnimatedVisibility(
+                    visible = !showLyrics,
+                    enter = expandVertically(tween(240)) + fadeIn(tween(220)),
+                    exit = shrinkVertically(tween(220)) + fadeOut(tween(180)),
                 ) {
-                    Text(
-                        text = state.title,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = SonoraTextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = state.artist,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = SonoraTextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Spacer(modifier = Modifier.height(22.dp))
+
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = state.title,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SonoraTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = state.artist,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = SonoraTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(16.dp))
+                    }
                 }
 
-                Spacer(modifier = Modifier.height(titleToScrubberGap))
+                Spacer(modifier = Modifier.height(lyricsToScrubberGap))
 
                 Column(
                     modifier = Modifier
@@ -1110,9 +1166,8 @@ internal fun NowPlayingScreen(
                         }
                     }
                 }
+                Spacer(modifier = Modifier.weight(bottomSpacerWeight.coerceAtLeast(0.001f)))
             }
-
-            Spacer(modifier = Modifier.weight(bottomSpacerWeight))
         }
     }
 }
