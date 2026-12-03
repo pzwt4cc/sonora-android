@@ -1,6 +1,7 @@
 mod auth;
 mod lyrics;
 mod playlists;
+mod provider;
 
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
@@ -8,6 +9,7 @@ use std::sync::{Mutex, OnceLock};
 pub use auth::{AuthActionResult, AuthStartChallenge, ProviderSessionSummary};
 pub use lyrics::{LyricsData, LyricsLine};
 pub use playlists::PlaylistRecord;
+pub use provider::{RemoteTrack, SonoraError};
 
 uniffi::setup_scaffolding!();
 
@@ -167,4 +169,21 @@ pub fn sign_in_subsonic(
     salt: String,
 ) -> AuthActionResult {
     auth::sign_in_subsonic_impl(&data_dir, &server, &username, &token, &salt)
+}
+
+#[uniffi::export]
+pub fn fetch_provider_library(
+    data_dir: String,
+    provider: String,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    provider::fetch_provider_library_impl(&data_dir, &provider)
+}
+
+#[uniffi::export]
+pub fn search_provider_tracks(
+    data_dir: String,
+    provider: String,
+    query: String,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    provider::search_provider_tracks_impl(&data_dir, &provider, &query)
 }

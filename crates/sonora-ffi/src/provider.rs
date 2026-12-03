@@ -1,0 +1,1810 @@
+use std::sync::{Mutex, OnceLock};
+
+use serde_json::{Value, json};
+use sha1::{Digest as _, Sha1};
+
+use crate::auth::{
+    PLEX_API, PLEX_PRODUCT, SPOTIFY_CLIENT_ID, SPOTIFY_TOKEN_URL, StoredSession,
+    TIDAL_APP_CLIENT_ID, TIDAL_APP_CLIENT_SECRET, TIDAL_DEVICE_CLIENT_ID,
+    TIDAL_DEVICE_CLIENT_SECRET, TIDAL_SCOPE, TIDAL_TOKEN_URL, http_client, jellyfin_auth_header,
+    load_session, now_secs, plex_client_id, save_session,
+};
+
+const YT_ORIGIN: &str = "https://music.youtube.com";
+const YT_BROWSE_URL: &str = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false";
+const YT_SEARCH_URL: &str = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false";
+const YT_CLIENT_VERSION: &str = "1.20250501.01.00";
+const YT_SONGS_SEARCH_PARAMS: &str = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D";
+const BROWSER_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15";
+
+const SPOTIFY_API: &str = "https://api.spotify.com/v1";
+const APPLE_API: &str = "https://amp-api.music.apple.com/v1";
+const DEEZER_PUBLIC_API: &str = "https://api.deezer.com";
+const DEEZER_GW_URL: &str = "https://www.deezer.com/ajax/gw-light.php";
+const TIDAL_API: &str = "https://api.tidal.com/v1";
+
+static APPLE_BEARER: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+#[derive(Debug, Clone, uniffi::Error)]
+pub enum SonoraError {
+    NotSignedIn { provider: String },
+    UnsupportedProvider { provider: String },
+    Network { reason: String },
+    AuthExpired { reason: String },
+    Parse { reason: String },
+}
+
+impl std::fmt::Display for SonoraError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotSignedIn { provider } => write!(f, "not signed in to {provider}"),
+            Self::UnsupportedProvider { provider } => write!(f, "unsupported provider: {provider}"),
+            Self::Network { reason } => write!(f, "network error: {reason}"),
+            Self::AuthExpired { reason } => write!(f, "session expired: {reason}"),
+            Self::Parse { reason } => write!(f, "parse error: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for SonoraError {}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct RemoteTrack {
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub duration_ms: u64,
+    pub artwork_url: Option<String>,
+    pub provider: String,
+}
+
+pub(crate) fn fetch_provider_library_impl(
+    data_dir: &str,
+    provider: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let Some(session) = load_session(data_dir, provider) else {
+        return Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        });
+    };
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    match (provider, session) {
+        ("youtube", StoredSession::Youtube { cookies }) => youtube_library(client, &cookies),
+        (
+            "spotify",
+            StoredSession::Spotify {
+                access_token,
+                refresh_token,
+                expires_at,
+            },
+        ) => {
+            let token =
+                spotify_valid_token(client, data_dir, access_token, refresh_token, expires_at)?;
+            spotify_library(client, &token)
+        }
+        ("apple", StoredSession::Apple { user_token }) => apple_library(client, &user_token),
+        ("deezer", StoredSession::Deezer { arl }) => deezer_library(client, &arl),
+        (
+            "tidal",
+            StoredSession::Tidal {
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            },
+        ) => {
+            let (token, uid, cc) = tidal_valid_token(
+                client,
+                data_dir,
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            )?;
+            tidal_library(client, &token, &uid, &cc)
+        }
+        (
+            "subsonic",
+            StoredSession::Subsonic {
+                server,
+                username,
+                token,
+                salt,
+            },
+        ) => subsonic_library(client, &server, &username, &token, &salt),
+        (
+            "jellyfin",
+            StoredSession::Jellyfin {
+                server,
+                user_id,
+                token,
+                device_id,
+                ..
+            },
+        ) => jellyfin_library(client, &server, &user_id, &token, &device_id),
+        ("plex", StoredSession::Plex { token, .. }) => plex_library(client, data_dir, &token),
+        _ => Err(SonoraError::UnsupportedProvider {
+            provider: provider.to_string(),
+        }),
+    }
+}
+
+pub(crate) fn search_provider_tracks_impl(
+    data_dir: &str,
+    provider: &str,
+    query: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(session) = load_session(data_dir, provider) else {
+        return Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        });
+    };
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    match (provider, session) {
+        ("youtube", StoredSession::Youtube { cookies }) => {
+            youtube_search(client, &cookies, trimmed)
+        }
+        (
+            "spotify",
+            StoredSession::Spotify {
+                access_token,
+                refresh_token,
+                expires_at,
+            },
+        ) => {
+            let token =
+                spotify_valid_token(client, data_dir, access_token, refresh_token, expires_at)?;
+            spotify_search(client, &token, trimmed)
+        }
+        ("apple", StoredSession::Apple { user_token }) => {
+            apple_search(client, &user_token, trimmed)
+        }
+        ("deezer", StoredSession::Deezer { .. }) => deezer_search(client, trimmed),
+        (
+            "tidal",
+            StoredSession::Tidal {
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            },
+        ) => {
+            let (token, _, cc) = tidal_valid_token(
+                client,
+                data_dir,
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            )?;
+            tidal_search(client, &token, &cc, trimmed)
+        }
+        (
+            "subsonic",
+            StoredSession::Subsonic {
+                server,
+                username,
+                token,
+                salt,
+            },
+        ) => subsonic_search(client, &server, &username, &token, &salt, trimmed),
+        (
+            "jellyfin",
+            StoredSession::Jellyfin {
+                server,
+                user_id,
+                token,
+                device_id,
+                ..
+            },
+        ) => jellyfin_search(client, &server, &user_id, &token, &device_id, trimmed),
+        ("plex", StoredSession::Plex { token, .. }) => {
+            plex_search(client, data_dir, &token, trimmed)
+        }
+        _ => Err(SonoraError::UnsupportedProvider {
+            provider: provider.to_string(),
+        }),
+    }
+}
+
+// ---------- YouTube Music ----------
+
+fn youtube_sapisid_hash(cookies: &str, stamp: i64) -> Option<String> {
+    let sapisid = cookies
+        .split(';')
+        .filter_map(|p| p.trim().split_once('='))
+        .find_map(|(k, v)| {
+            let k = k.trim();
+            let v = v.trim();
+            ((k == "SAPISID" || k == "__Secure-3PAPISID") && !v.is_empty()).then_some(v)
+        })?;
+    let digest = Sha1::digest(format!("{stamp} {sapisid} {YT_ORIGIN}").as_bytes());
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    Some(format!("SAPISIDHASH {stamp}_{hex}"))
+}
+
+fn youtube_post(
+    client: &reqwest::blocking::Client,
+    url: &str,
+    cookies: &str,
+    payload: Value,
+) -> Result<Value, SonoraError> {
+    let auth =
+        youtube_sapisid_hash(cookies, now_secs()).ok_or_else(|| SonoraError::AuthExpired {
+            reason: "missing YouTube SAPISID cookie".to_string(),
+        })?;
+    let resp = client
+        .post(url)
+        .header("Authorization", auth)
+        .header("Cookie", cookies)
+        .header("Origin", YT_ORIGIN)
+        .header("Referer", format!("{YT_ORIGIN}/"))
+        .header("X-Origin", YT_ORIGIN)
+        .header("X-Youtube-Client-Name", "67")
+        .header("X-Youtube-Client-Version", YT_CLIENT_VERSION)
+        .header("User-Agent", BROWSER_UA)
+        .json(&payload)
+        .send()
+        .map_err(|e| SonoraError::Network {
+            reason: format!("YouTube Music request failed: {e}"),
+        })?;
+    let status = resp.status();
+    if status.as_u16() == 401 || status.as_u16() == 403 {
+        return Err(SonoraError::AuthExpired {
+            reason: format!("YouTube Music returned {status}"),
+        });
+    }
+    if !status.is_success() {
+        return Err(SonoraError::Network {
+            reason: format!("YouTube Music returned {status}"),
+        });
+    }
+    resp.json::<Value>().map_err(|e| SonoraError::Parse {
+        reason: format!("YouTube Music JSON error: {e}"),
+    })
+}
+
+fn yt_context() -> Value {
+    json!({
+        "client": {
+            "clientName": "WEB_REMIX",
+            "clientVersion": YT_CLIENT_VERSION,
+            "hl": "en",
+            "gl": "US"
+        }
+    })
+}
+
+fn youtube_library(
+    client: &reqwest::blocking::Client,
+    cookies: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let body = youtube_post(
+        client,
+        YT_BROWSE_URL,
+        cookies,
+        json!({ "context": yt_context(), "browseId": "FEmusic_liked_videos" }),
+    )?;
+    let tracks = parse_youtube_tracks(&body);
+    if !tracks.is_empty() {
+        return Ok(tracks);
+    }
+    let fallback = youtube_post(
+        client,
+        YT_BROWSE_URL,
+        cookies,
+        json!({ "context": yt_context(), "browseId": "VLLM" }),
+    )?;
+    Ok(parse_youtube_tracks(&fallback))
+}
+
+fn youtube_search(
+    client: &reqwest::blocking::Client,
+    cookies: &str,
+    query: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let body = youtube_post(
+        client,
+        YT_SEARCH_URL,
+        cookies,
+        json!({
+            "context": yt_context(),
+            "query": query,
+            "params": YT_SONGS_SEARCH_PARAMS
+        }),
+    )?;
+    Ok(parse_youtube_tracks(&body))
+}
+
+fn parse_youtube_tracks(root: &Value) -> Vec<RemoteTrack> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    collect_youtube_renderers(root, &mut out, &mut seen);
+    out
+}
+
+fn collect_youtube_renderers(
+    value: &Value,
+    out: &mut Vec<RemoteTrack>,
+    seen: &mut std::collections::HashSet<String>,
+) {
+    match value {
+        Value::Object(map) => {
+            if let Some(renderer) = map.get("musicResponsiveListItemRenderer")
+                && let Some(track) = parse_yt_renderer(renderer)
+                && seen.insert(track.id.clone())
+            {
+                out.push(track);
+            }
+            for child in map.values() {
+                collect_youtube_renderers(child, out, seen);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_youtube_renderers(item, out, seen);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn parse_yt_renderer(r: &Value) -> Option<RemoteTrack> {
+    let video_id = r
+        .pointer("/playlistItemData/videoId")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            r.pointer("/overlay/musicItemThumbnailOverlayRenderer/content/musicPlayButtonRenderer/playNavigationEndpoint/watchEndpoint/videoId")
+                .and_then(Value::as_str)
+        })
+        .or_else(|| {
+            r.pointer("/flexColumns/0/musicResponsiveListItemFlexColumnRenderer/text/runs/0/navigationEndpoint/watchEndpoint/videoId")
+                .and_then(Value::as_str)
+        })?
+        .to_string();
+    if video_id.is_empty() {
+        return None;
+    }
+
+    let flex = r.get("flexColumns").and_then(Value::as_array)?;
+    let title = extract_runs_text(
+        flex.first()?
+            .pointer("/musicResponsiveListItemFlexColumnRenderer/text/runs"),
+    );
+    if title.is_empty() {
+        return None;
+    }
+
+    let mut artist = String::new();
+    let mut album = String::new();
+    let mut duration_ms = 0u64;
+
+    if let Some(runs) = flex
+        .get(1)
+        .and_then(|c| c.pointer("/musicResponsiveListItemFlexColumnRenderer/text/runs"))
+        .and_then(Value::as_array)
+    {
+        let mut segments: Vec<String> = Vec::new();
+        let mut current = String::new();
+        for run in runs {
+            let text = run.get("text").and_then(Value::as_str).unwrap_or("");
+            if text.trim() == "•" || text.trim() == "·" {
+                if !current.trim().is_empty() {
+                    segments.push(current.trim().to_string());
+                    current.clear();
+                }
+            } else {
+                current.push_str(text);
+            }
+        }
+        if !current.trim().is_empty() {
+            segments.push(current.trim().to_string());
+        }
+        // Drop leading type label ("Song", "Video") if present.
+        if segments.len() >= 2
+            && matches!(
+                segments[0].to_lowercase().as_str(),
+                "song" | "video" | "трек" | "видео"
+            )
+        {
+            segments.remove(0);
+        }
+        for seg in segments {
+            if duration_ms == 0
+                && let Some(ms) = parse_duration_label_ms(&seg)
+            {
+                duration_ms = ms;
+                continue;
+            }
+            if seg.ends_with("plays") || seg.ends_with("views") {
+                continue;
+            }
+            if artist.is_empty() {
+                artist = seg;
+            } else if album.is_empty() {
+                album = seg;
+            }
+        }
+    }
+
+    if duration_ms == 0
+        && let Some(fixed) = r.get("fixedColumns").and_then(Value::as_array)
+    {
+        for col in fixed {
+            let label = extract_runs_text(
+                col.pointer("/musicResponsiveListItemFixedColumnRenderer/text/runs"),
+            );
+            if let Some(ms) = parse_duration_label_ms(&label) {
+                duration_ms = ms;
+                break;
+            }
+        }
+    }
+
+    let artwork_url = r
+        .pointer("/thumbnail/musicThumbnailRenderer/thumbnail/thumbnails")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.last())
+        .and_then(|t| t.get("url"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+
+    Some(RemoteTrack {
+        id: video_id,
+        title,
+        artist: if artist.is_empty() {
+            "YouTube Music".to_string()
+        } else {
+            artist
+        },
+        album,
+        duration_ms,
+        artwork_url,
+        provider: "youtube".to_string(),
+    })
+}
+
+fn extract_runs_text(runs: Option<&Value>) -> String {
+    runs.and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|r| r.get("text").and_then(Value::as_str))
+                .collect::<String>()
+                .trim()
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+fn parse_duration_label_ms(raw: &str) -> Option<u64> {
+    let trimmed = raw.trim();
+    if !trimmed.contains(':') {
+        return None;
+    }
+    let parts: Vec<u64> = trimmed
+        .split(':')
+        .map(|p| p.trim().parse::<u64>().ok())
+        .collect::<Option<Vec<_>>>()?;
+    let secs = match parts.as_slice() {
+        [m, s] if *s < 60 => m * 60 + s,
+        [h, m, s] if *m < 60 && *s < 60 => h * 3600 + m * 60 + s,
+        _ => return None,
+    };
+    Some(secs * 1000)
+}
+
+// ---------- Spotify ----------
+
+fn spotify_valid_token(
+    client: &reqwest::blocking::Client,
+    data_dir: &str,
+    access_token: String,
+    refresh_token: String,
+    expires_at: u64,
+) -> Result<String, SonoraError> {
+    let now = now_secs().max(0) as u64;
+    if now + 60 < expires_at && !access_token.is_empty() {
+        return Ok(access_token);
+    }
+    let resp = client
+        .post(SPOTIFY_TOKEN_URL)
+        .form(&[
+            ("grant_type", "refresh_token"),
+            ("client_id", SPOTIFY_CLIENT_ID),
+            ("refresh_token", refresh_token.as_str()),
+        ])
+        .send()
+        .map_err(|e| SonoraError::Network {
+            reason: format!("Spotify refresh failed: {e}"),
+        })?;
+    if !resp.status().is_success() {
+        return Err(SonoraError::AuthExpired {
+            reason: format!("Spotify refresh rejected ({})", resp.status()),
+        });
+    }
+    let body: Value = resp.json().map_err(|e| SonoraError::Parse {
+        reason: format!("invalid Spotify refresh JSON: {e}"),
+    })?;
+    let new_access = body
+        .get("access_token")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| SonoraError::AuthExpired {
+            reason: "Spotify refresh missing access_token".to_string(),
+        })?
+        .to_string();
+    let new_refresh = body
+        .get("refresh_token")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or(refresh_token);
+    let expires_in = body
+        .get("expires_in")
+        .and_then(Value::as_u64)
+        .unwrap_or(3600);
+    let new_expires_at = now.saturating_add(expires_in);
+    let _ = save_session(
+        data_dir,
+        "spotify",
+        StoredSession::Spotify {
+            access_token: new_access.clone(),
+            refresh_token: new_refresh,
+            expires_at: new_expires_at,
+        },
+    );
+    Ok(new_access)
+}
+
+fn spotify_library(
+    client: &reqwest::blocking::Client,
+    token: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let resp = client
+        .get(format!("{SPOTIFY_API}/me/tracks"))
+        .query(&[("limit", "50")])
+        .bearer_auth(token)
+        .send()
+        .map_err(|e| SonoraError::Network {
+            reason: format!("Spotify library request failed: {e}"),
+        })?;
+    let status = resp.status();
+    if status.as_u16() == 401 {
+        return Err(SonoraError::AuthExpired {
+            reason: "Spotify token unauthorized".to_string(),
+        });
+    }
+    if !status.is_success() {
+        return Err(SonoraError::Network {
+            reason: format!("Spotify returned {status}"),
+        });
+    }
+    let body: Value = resp.json().map_err(|e| SonoraError::Parse {
+        reason: format!("Spotify JSON error: {e}"),
+    })?;
+    Ok(parse_spotify_items(&body, true))
+}
+
+fn spotify_search(
+    client: &reqwest::blocking::Client,
+    token: &str,
+    query: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let resp = client
+        .get(format!("{SPOTIFY_API}/search"))
+        .query(&[("type", "track"), ("limit", "50"), ("q", query)])
+        .bearer_auth(token)
+        .send()
+        .map_err(|e| SonoraError::Network {
+            reason: format!("Spotify search failed: {e}"),
+        })?;
+    let status = resp.status();
+    if status.as_u16() == 401 {
+        return Err(SonoraError::AuthExpired {
+            reason: "Spotify token unauthorized".to_string(),
+        });
+    }
+    if !status.is_success() {
+        return Err(SonoraError::Network {
+            reason: format!("Spotify search returned {status}"),
+        });
+    }
+    let body: Value = resp.json().map_err(|e| SonoraError::Parse {
+        reason: format!("Spotify search JSON error: {e}"),
+    })?;
+    Ok(parse_spotify_items(&body, false))
+}
+
+fn parse_spotify_items(body: &Value, wrapped_saved: bool) -> Vec<RemoteTrack> {
+    let items = if wrapped_saved {
+        body.get("items").and_then(Value::as_array)
+    } else {
+        body.pointer("/tracks/items").and_then(Value::as_array)
+    };
+    let Some(items) = items else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|entry| {
+            let track = if wrapped_saved {
+                entry.get("track")?
+            } else {
+                entry
+            };
+            let id = track.get("id").and_then(Value::as_str)?.to_string();
+            let title = track.get("name").and_then(Value::as_str)?.to_string();
+            let artist = track
+                .get("artists")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|a| a.get("name").and_then(Value::as_str))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default();
+            let album = track
+                .pointer("/album/name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let duration_ms = track
+                .get("duration_ms")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let artwork_url = track
+                .pointer("/album/images/0/url")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            Some(RemoteTrack {
+                id,
+                title,
+                artist,
+                album,
+                duration_ms,
+                artwork_url,
+                provider: "spotify".to_string(),
+            })
+        })
+        .collect()
+}
+
+// ---------- Apple Music ----------
+
+fn apple_bearer(client: &reqwest::blocking::Client) -> Result<String, SonoraError> {
+    let cell = APPLE_BEARER.get_or_init(|| Mutex::new(None));
+    if let Some(cached) = cell
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+    {
+        return Ok(cached);
+    }
+    let html = client
+        .get("https://music.apple.com/")
+        .header("User-Agent", BROWSER_UA)
+        .send()
+        .map_err(|e| SonoraError::Network {
+            reason: format!("cannot reach music.apple.com: {e}"),
+        })?
+        .text()
+        .map_err(|e| SonoraError::Parse {
+            reason: format!("cannot read music.apple.com: {e}"),
+        })?;
+    let token = if let Some(jwt) = find_jwt(&html) {
+        jwt.to_string()
+    } else {
+        let bundle = find_apple_bundle(&html).ok_or_else(|| SonoraError::Parse {
+            reason: "music.apple.com script bundle not found".to_string(),
+        })?;
+        let script = client
+            .get(format!("https://music.apple.com{bundle}"))
+            .header("User-Agent", BROWSER_UA)
+            .send()
+            .map_err(|e| SonoraError::Network {
+                reason: format!("cannot fetch Apple Music bundle: {e}"),
+            })?
+            .text()
+            .map_err(|e| SonoraError::Parse {
+                reason: format!("cannot read Apple Music bundle: {e}"),
+            })?;
+        find_jwt(&script)
+            .ok_or_else(|| SonoraError::Parse {
+                reason: "Apple Music bearer token not found".to_string(),
+            })?
+            .to_string()
+    };
+    *cell
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(token.clone());
+    Ok(token)
+}
+
+fn find_apple_bundle(html: &str) -> Option<&str> {
+    let at = html.find("/assets/index~")?;
+    let rest = &html[at..];
+    let end = rest.find(".js")? + 3;
+    let path = rest.get(..end)?;
+    (!path["/assets/".len()..].contains('/')).then_some(path)
+}
+
+fn find_jwt(body: &str) -> Option<&str> {
+    let mut from = 0usize;
+    while let Some(at) = body[from..].find("eyJ") {
+        let start = from + at;
+        let len = body[start..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+            .count();
+        let token = &body[start..start + len];
+        if token.matches('.').count() == 2 && token.len() >= 100 {
+            return Some(token);
+        }
+        from = start + 3;
+    }
+    None
+}
+
+fn apple_get(
+    client: &reqwest::blocking::Client,
+    user_token: &str,
+    path: &str,
+    query: &[(&str, &str)],
+) -> Result<Value, SonoraError> {
+    let bearer = apple_bearer(client)?;
+    let resp = client
+        .get(format!("{APPLE_API}{path}"))
+        .query(query)
+        .bearer_auth(&bearer)
+        .header("Music-User-Token", user_token)
+        .header("Origin", "https://music.apple.com")
+        .header("Referer", "https://music.apple.com/")
+        .header("User-Agent", BROWSER_UA)
+        .send()
+        .map_err(|e| SonoraError::Network {
+            reason: format!("Apple Music request failed: {e}"),
+        })?;
+    let status = resp.status();
+    if status.as_u16() == 401 || status.as_u16() == 403 {
+        if let Some(cell) = APPLE_BEARER.get() {
+            *cell
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        }
+        return Err(SonoraError::AuthExpired {
+            reason: format!("Apple Music returned {status}"),
+        });
+    }
+    if !status.is_success() {
+        return Err(SonoraError::Network {
+            reason: format!("Apple Music returned {status}"),
+        });
+    }
+    resp.json::<Value>().map_err(|e| SonoraError::Parse {
+        reason: format!("Apple Music JSON error: {e}"),
+    })
+}
+
+fn apple_library(
+    client: &reqwest::blocking::Client,
+    user_token: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let body = apple_get(client, user_token, "/me/library/songs", &[("limit", "100")])?;
+    Ok(parse_apple_songs(body.get("data")))
+}
+
+fn apple_search(
+    client: &reqwest::blocking::Client,
+    user_token: &str,
+    query: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let storefront = apple_get(client, user_token, "/me/storefront", &[])
+        .ok()
+        .and_then(|v| {
+            v.pointer("/data/0/id")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "us".to_string());
+    let body = apple_get(
+        client,
+        user_token,
+        &format!("/catalog/{storefront}/search"),
+        &[("term", query), ("types", "songs"), ("limit", "25")],
+    )?;
+    Ok(parse_apple_songs(body.pointer("/results/songs/data")))
+}
+
+fn parse_apple_songs(data: Option<&Value>) -> Vec<RemoteTrack> {
+    let Some(items) = data.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let id = item.get("id").and_then(Value::as_str)?.to_string();
+            let attrs = item.get("attributes")?;
+            let title = attrs.get("name").and_then(Value::as_str)?.to_string();
+            let artist = attrs
+                .get("artistName")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let album = attrs
+                .get("albumName")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let duration_ms = attrs
+                .get("durationInMillis")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let artwork_url = attrs
+                .pointer("/artwork/url")
+                .and_then(Value::as_str)
+                .map(|tpl| tpl.replace("{w}", "300").replace("{h}", "300"));
+            Some(RemoteTrack {
+                id,
+                title,
+                artist,
+                album,
+                duration_ms,
+                artwork_url,
+                provider: "apple".to_string(),
+            })
+        })
+        .collect()
+}
+
+// ---------- Deezer ----------
+
+fn deezer_library(
+    client: &reqwest::blocking::Client,
+    arl: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let init_resp = client
+        .post(DEEZER_GW_URL)
+        .query(&[
+            ("method", "deezer.getUserData"),
+            ("input", "3"),
+            ("api_version", "1.0"),
+            ("api_token", ""),
+        ])
+        .header("Cookie", format!("arl={arl}"))
+        .header("User-Agent", BROWSER_UA)
+        .json(&json!({}))
+        .send()
+        .map_err(|e| SonoraError::Network {
+            reason: format!("Deezer init failed: {e}"),
+        })?;
+    let sid_cookie = init_resp
+        .headers()
+        .get_all(reqwest::header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .filter_map(|s| s.split(';').next())
+        .find(|pair| pair.starts_with("sid="))
+        .map(str::to_string);
+    let init_body: Value = init_resp.json().map_err(|e| SonoraError::Parse {
+        reason: format!("Deezer init JSON error: {e}"),
+    })?;
+    let user_id = init_body
+        .pointer("/results/USER/USER_ID")
+        .and_then(Value::as_u64)
+        .filter(|&id| id > 0)
+        .ok_or_else(|| SonoraError::AuthExpired {
+            reason: "Deezer session is no longer signed in".to_string(),
+        })?;
+    let api_token = init_body
+        .pointer("/results/checkForm")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let cookie_header = match sid_cookie {
+        Some(sid) => format!("arl={arl}; {sid}"),
+        None => format!("arl={arl}"),
+    };
+    let fav_resp = client
+        .post(DEEZER_GW_URL)
+        .query(&[
+            ("method", "favorite_song.getList"),
+            ("input", "3"),
+            ("api_version", "1.0"),
+            ("api_token", api_token),
+        ])
+        .header("Cookie", &cookie_header)
+        .header("User-Agent", BROWSER_UA)
+        .json(&json!({ "user_id": user_id, "start": 0, "nb": 100 }))
+        .send()
+        .map_err(|e| SonoraError::Network {
+            reason: format!("Deezer favorites failed: {e}"),
+        })?;
+    let fav_body: Value = fav_resp.json().map_err(|e| SonoraError::Parse {
+        reason: format!("Deezer favorites JSON error: {e}"),
+    })?;
+    let gw_tracks = parse_deezer_gw_tracks(&fav_body);
+    if !gw_tracks.is_empty() {
+        return Ok(gw_tracks);
+    }
+    // Public fallback if gateway list is empty.
+    let pub_body: Value = client
+        .get(format!("{DEEZER_PUBLIC_API}/user/{user_id}/tracks"))
+        .query(&[("limit", "100")])
+        .send()
+        .map_err(|e| SonoraError::Network {
+            reason: format!("Deezer public tracks failed: {e}"),
+        })?
+        .json()
+        .map_err(|e| SonoraError::Parse {
+            reason: format!("Deezer public JSON error: {e}"),
+        })?;
+    Ok(parse_deezer_public_tracks(&pub_body))
+}
+
+fn deezer_search(
+    client: &reqwest::blocking::Client,
+    query: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let body: Value = client
+        .get(format!("{DEEZER_PUBLIC_API}/search"))
+        .query(&[("q", query), ("limit", "50")])
+        .send()
+        .map_err(|e| SonoraError::Network {
+            reason: format!("Deezer search failed: {e}"),
+        })?
+        .json()
+        .map_err(|e| SonoraError::Parse {
+            reason: format!("Deezer search JSON error: {e}"),
+        })?;
+    Ok(parse_deezer_public_tracks(&body))
+}
+
+fn parse_deezer_gw_tracks(body: &Value) -> Vec<RemoteTrack> {
+    let Some(items) = body.pointer("/results/data").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let id = json_id(item.get("SNG_ID")?)?;
+            let title = item.get("SNG_TITLE").and_then(Value::as_str)?.to_string();
+            let artist = item
+                .get("ART_NAME")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let album = item
+                .get("ALB_TITLE")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let duration_secs = item
+                .get("DURATION")
+                .and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
+                .unwrap_or(0);
+            let artwork_url = item
+                .get("ALB_PICTURE")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(|md5| {
+                    format!(
+                        "https://cdn-images.dzcdn.net/images/cover/{md5}/300x300-000000-80-0-0.jpg"
+                    )
+                });
+            Some(RemoteTrack {
+                id,
+                title,
+                artist,
+                album,
+                duration_ms: duration_secs * 1000,
+                artwork_url,
+                provider: "deezer".to_string(),
+            })
+        })
+        .collect()
+}
+
+fn parse_deezer_public_tracks(body: &Value) -> Vec<RemoteTrack> {
+    let Some(items) = body.get("data").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let id = json_id(item.get("id")?)?;
+            let title = item.get("title").and_then(Value::as_str)?.to_string();
+            let artist = item
+                .pointer("/artist/name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let album = item
+                .pointer("/album/title")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let duration_secs = item.get("duration").and_then(Value::as_u64).unwrap_or(0);
+            let artwork_url = item
+                .pointer("/album/cover_medium")
+                .or_else(|| item.pointer("/album/cover"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            Some(RemoteTrack {
+                id,
+                title,
+                artist,
+                album,
+                duration_ms: duration_secs * 1000,
+                artwork_url,
+                provider: "deezer".to_string(),
+            })
+        })
+        .collect()
+}
+
+// ---------- TIDAL ----------
+
+#[allow(clippy::too_many_arguments)]
+fn tidal_valid_token(
+    client: &reqwest::blocking::Client,
+    data_dir: &str,
+    access_token: String,
+    refresh_token: String,
+    expires_at: u64,
+    user_id: String,
+    country_code: String,
+    lane: String,
+) -> Result<(String, String, String), SonoraError> {
+    let now = now_secs().max(0) as u64;
+    if now + 120 < expires_at && !access_token.is_empty() {
+        return Ok((access_token, user_id, country_code));
+    }
+    let (cid, csec) = if lane == "app" {
+        (TIDAL_APP_CLIENT_ID, TIDAL_APP_CLIENT_SECRET)
+    } else {
+        (TIDAL_DEVICE_CLIENT_ID, TIDAL_DEVICE_CLIENT_SECRET)
+    };
+    let resp = client
+        .post(TIDAL_TOKEN_URL)
+        .form(&[
+            ("client_id", cid),
+            ("client_secret", csec),
+            ("refresh_token", refresh_token.as_str()),
+            ("grant_type", "refresh_token"),
+            ("scope", TIDAL_SCOPE),
+        ])
+        .send()
+        .map_err(|e| SonoraError::Network {
+            reason: format!("TIDAL token refresh failed: {e}"),
+        })?;
+    if !resp.status().is_success() {
+        return Err(SonoraError::AuthExpired {
+            reason: format!("TIDAL refresh rejected ({})", resp.status()),
+        });
+    }
+    let body: Value = resp.json().map_err(|e| SonoraError::Parse {
+        reason: format!("TIDAL refresh JSON error: {e}"),
+    })?;
+    let new_access = body
+        .get("access_token")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| SonoraError::AuthExpired {
+            reason: "TIDAL refresh missing access_token".to_string(),
+        })?
+        .to_string();
+    let new_refresh = body
+        .get("refresh_token")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or(refresh_token);
+    let expires_in = body
+        .get("expires_in")
+        .and_then(Value::as_u64)
+        .unwrap_or(3600);
+    let _ = save_session(
+        data_dir,
+        "tidal",
+        StoredSession::Tidal {
+            access_token: new_access.clone(),
+            refresh_token: new_refresh,
+            expires_at: now.saturating_add(expires_in),
+            user_id: user_id.clone(),
+            country_code: country_code.clone(),
+            lane,
+        },
+    );
+    Ok((new_access, user_id, country_code))
+}
+
+fn tidal_library(
+    client: &reqwest::blocking::Client,
+    token: &str,
+    user_id: &str,
+    country_code: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let resp = client
+        .get(format!("{TIDAL_API}/users/{user_id}/favorites/tracks"))
+        .query(&[
+            ("countryCode", country_code),
+            ("limit", "100"),
+            ("order", "DATE"),
+            ("orderDirection", "DESC"),
+        ])
+        .bearer_auth(token)
+        .send()
+        .map_err(|e| SonoraError::Network {
+            reason: format!("TIDAL favorites failed: {e}"),
+        })?;
+    let status = resp.status();
+    if status.as_u16() == 401 {
+        return Err(SonoraError::AuthExpired {
+            reason: "TIDAL token unauthorized".to_string(),
+        });
+    }
+    if !status.is_success() {
+        return Err(SonoraError::Network {
+            reason: format!("TIDAL returned {status}"),
+        });
+    }
+    let body: Value = resp.json().map_err(|e| SonoraError::Parse {
+        reason: format!("TIDAL favorites JSON error: {e}"),
+    })?;
+    Ok(parse_tidal_tracks(body.get("items"), true))
+}
+
+fn tidal_search(
+    client: &reqwest::blocking::Client,
+    token: &str,
+    country_code: &str,
+    query: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let resp = client
+        .get(format!("{TIDAL_API}/search"))
+        .query(&[
+            ("query", query),
+            ("types", "TRACKS"),
+            ("limit", "50"),
+            ("countryCode", country_code),
+        ])
+        .bearer_auth(token)
+        .send()
+        .map_err(|e| SonoraError::Network {
+            reason: format!("TIDAL search failed: {e}"),
+        })?;
+    let status = resp.status();
+    if status.as_u16() == 401 {
+        return Err(SonoraError::AuthExpired {
+            reason: "TIDAL token unauthorized".to_string(),
+        });
+    }
+    if !status.is_success() {
+        return Err(SonoraError::Network {
+            reason: format!("TIDAL search returned {status}"),
+        });
+    }
+    let body: Value = resp.json().map_err(|e| SonoraError::Parse {
+        reason: format!("TIDAL search JSON error: {e}"),
+    })?;
+    Ok(parse_tidal_tracks(body.pointer("/tracks/items"), false))
+}
+
+fn parse_tidal_tracks(items: Option<&Value>, wrapped: bool) -> Vec<RemoteTrack> {
+    let Some(items) = items.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|entry| {
+            let track = if wrapped { entry.get("item")? } else { entry };
+            let id = json_id(track.get("id")?)?;
+            let title = track.get("title").and_then(Value::as_str)?.to_string();
+            let artist = track
+                .get("artists")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|a| a.get("name").and_then(Value::as_str))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    track
+                        .pointer("/artist/name")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+                .unwrap_or_default();
+            let album = track
+                .pointer("/album/title")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let duration_secs = track.get("duration").and_then(Value::as_u64).unwrap_or(0);
+            let artwork_url = track
+                .pointer("/album/cover")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(|uuid| {
+                    format!(
+                        "https://resources.tidal.com/images/{}/320x320.jpg",
+                        uuid.replace('-', "/")
+                    )
+                });
+            Some(RemoteTrack {
+                id,
+                title,
+                artist,
+                album,
+                duration_ms: duration_secs * 1000,
+                artwork_url,
+                provider: "tidal".to_string(),
+            })
+        })
+        .collect()
+}
+
+// ---------- Subsonic ----------
+
+fn subsonic_library(
+    client: &reqwest::blocking::Client,
+    server: &str,
+    username: &str,
+    token: &str,
+    salt: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let body: Value = client
+        .get(format!("{server}/rest/getStarred2.view"))
+        .query(&[
+            ("u", username),
+            ("t", token),
+            ("s", salt),
+            ("v", "1.16.1"),
+            ("c", "sonora"),
+            ("f", "json"),
+        ])
+        .send()
+        .map_err(|e| SonoraError::Network {
+            reason: format!("Subsonic library request failed: {e}"),
+        })?
+        .json()
+        .map_err(|e| SonoraError::Parse {
+            reason: format!("Subsonic JSON error: {e}"),
+        })?;
+    let starred = parse_subsonic_songs(
+        body.pointer("/subsonic-response/starred2/song"),
+        server,
+        username,
+        token,
+        salt,
+    );
+    if !starred.is_empty() {
+        return Ok(starred);
+    }
+    subsonic_search(client, server, username, token, salt, "")
+}
+
+fn subsonic_search(
+    client: &reqwest::blocking::Client,
+    server: &str,
+    username: &str,
+    token: &str,
+    salt: &str,
+    query: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let body: Value = client
+        .get(format!("{server}/rest/search3.view"))
+        .query(&[
+            ("u", username),
+            ("t", token),
+            ("s", salt),
+            ("v", "1.16.1"),
+            ("c", "sonora"),
+            ("f", "json"),
+            ("query", query),
+            ("songCount", "100"),
+            ("artistCount", "0"),
+            ("albumCount", "0"),
+        ])
+        .send()
+        .map_err(|e| SonoraError::Network {
+            reason: format!("Subsonic search failed: {e}"),
+        })?
+        .json()
+        .map_err(|e| SonoraError::Parse {
+            reason: format!("Subsonic search JSON error: {e}"),
+        })?;
+    Ok(parse_subsonic_songs(
+        body.pointer("/subsonic-response/searchResult3/song"),
+        server,
+        username,
+        token,
+        salt,
+    ))
+}
+
+fn parse_subsonic_songs(
+    songs: Option<&Value>,
+    server: &str,
+    username: &str,
+    token: &str,
+    salt: &str,
+) -> Vec<RemoteTrack> {
+    let Some(items) = songs.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let id = json_id(item.get("id")?)?;
+            let title = item.get("title").and_then(Value::as_str)?.to_string();
+            let artist = item
+                .get("artist")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let album = item
+                .get("album")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let duration_secs = item.get("duration").and_then(Value::as_u64).unwrap_or(0);
+            let artwork_url = item
+                .get("coverArt")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(|cover| {
+                    format!(
+                        "{server}/rest/getCoverArt.view?id={cover}&size=300&u={username}&t={token}&s={salt}&v=1.16.1&c=sonora"
+                    )
+                });
+            Some(RemoteTrack {
+                id,
+                title,
+                artist,
+                album,
+                duration_ms: duration_secs * 1000,
+                artwork_url,
+                provider: "subsonic".to_string(),
+            })
+        })
+        .collect()
+}
+
+// ---------- Jellyfin ----------
+
+fn jellyfin_query(
+    client: &reqwest::blocking::Client,
+    server: &str,
+    user_id: &str,
+    token: &str,
+    device_id: &str,
+    extra: &[(&str, &str)],
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let auth_header = format!("{}, Token=\"{token}\"", jellyfin_auth_header(device_id));
+    let mut params = vec![
+        ("IncludeItemTypes", "Audio"),
+        ("Recursive", "true"),
+        ("Limit", "100"),
+    ];
+    params.extend_from_slice(extra);
+    let resp = client
+        .get(format!("{server}/Users/{user_id}/Items"))
+        .query(&params)
+        .header("Authorization", &auth_header)
+        .header("X-Emby-Authorization", &auth_header)
+        .send()
+        .map_err(|e| SonoraError::Network {
+            reason: format!("Jellyfin request failed: {e}"),
+        })?;
+    let status = resp.status();
+    if status.as_u16() == 401 {
+        return Err(SonoraError::AuthExpired {
+            reason: "Jellyfin token unauthorized".to_string(),
+        });
+    }
+    if !status.is_success() {
+        return Err(SonoraError::Network {
+            reason: format!("Jellyfin returned {status}"),
+        });
+    }
+    let body: Value = resp.json().map_err(|e| SonoraError::Parse {
+        reason: format!("Jellyfin JSON error: {e}"),
+    })?;
+    let Some(items) = body.get("Items").and_then(Value::as_array) else {
+        return Ok(Vec::new());
+    };
+    Ok(items
+        .iter()
+        .filter_map(|item| {
+            let id = item.get("Id").and_then(Value::as_str)?.to_string();
+            let title = item.get("Name").and_then(Value::as_str)?.to_string();
+            let artist = item
+                .get("Artists")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    item.get("AlbumArtist")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+                .unwrap_or_default();
+            let album = item
+                .get("Album")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let duration_ms = item
+                .get("RunTimeTicks")
+                .and_then(Value::as_u64)
+                .map(|ticks| ticks / 10_000)
+                .unwrap_or(0);
+            let art_id = item
+                .get("AlbumId")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(id.as_str());
+            let artwork_url = Some(format!(
+                "{server}/Items/{art_id}/Images/Primary?maxWidth=300"
+            ));
+            Some(RemoteTrack {
+                id,
+                title,
+                artist,
+                album,
+                duration_ms,
+                artwork_url,
+                provider: "jellyfin".to_string(),
+            })
+        })
+        .collect())
+}
+
+fn jellyfin_library(
+    client: &reqwest::blocking::Client,
+    server: &str,
+    user_id: &str,
+    token: &str,
+    device_id: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let favs = jellyfin_query(
+        client,
+        server,
+        user_id,
+        token,
+        device_id,
+        &[
+            ("IsFavorite", "true"),
+            ("SortBy", "DateCreated"),
+            ("SortOrder", "Descending"),
+        ],
+    )?;
+    if !favs.is_empty() {
+        return Ok(favs);
+    }
+    jellyfin_query(
+        client,
+        server,
+        user_id,
+        token,
+        device_id,
+        &[("SortBy", "SortName"), ("SortOrder", "Ascending")],
+    )
+}
+
+fn jellyfin_search(
+    client: &reqwest::blocking::Client,
+    server: &str,
+    user_id: &str,
+    token: &str,
+    device_id: &str,
+    query: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    jellyfin_query(
+        client,
+        server,
+        user_id,
+        token,
+        device_id,
+        &[("SearchTerm", query)],
+    )
+}
+
+// ---------- Plex ----------
+
+fn plex_resolve_music_section(
+    client: &reqwest::blocking::Client,
+    data_dir: &str,
+    account_token: &str,
+) -> Result<(String, String, String), SonoraError> {
+    let client_id = plex_client_id(data_dir).map_err(|reason| SonoraError::Network { reason })?;
+    let resources: Value = client
+        .get(format!("{PLEX_API}/resources"))
+        .query(&[("includeHttps", "1"), ("includeRelay", "1")])
+        .header("Accept", "application/json")
+        .header("X-Plex-Client-Identifier", &client_id)
+        .header("X-Plex-Product", PLEX_PRODUCT)
+        .header("X-Plex-Token", account_token)
+        .send()
+        .map_err(|e| SonoraError::Network {
+            reason: format!("plex.tv resources failed: {e}"),
+        })?
+        .json()
+        .map_err(|e| SonoraError::Parse {
+            reason: format!("plex.tv resources JSON error: {e}"),
+        })?;
+    let servers = resources.as_array().ok_or_else(|| SonoraError::Parse {
+        reason: "plex.tv returned no servers".to_string(),
+    })?;
+    for srv in servers {
+        let provides = srv.get("provides").and_then(Value::as_str).unwrap_or("");
+        if !provides.contains("server") {
+            continue;
+        }
+        let srv_token = srv
+            .get("accessToken")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(account_token);
+        let Some(conns) = srv.get("connections").and_then(Value::as_array) else {
+            continue;
+        };
+        for conn in conns {
+            let Some(uri) = conn.get("uri").and_then(Value::as_str) else {
+                continue;
+            };
+            let uri = uri.trim_end_matches('/');
+            let Ok(resp) = client
+                .get(format!("{uri}/library/sections"))
+                .header("Accept", "application/json")
+                .header("X-Plex-Client-Identifier", &client_id)
+                .header("X-Plex-Token", srv_token)
+                .send()
+            else {
+                continue;
+            };
+            if !resp.status().is_success() {
+                continue;
+            }
+            let Ok(body) = resp.json::<Value>() else {
+                continue;
+            };
+            if let Some(section_key) = body
+                .pointer("/MediaContainer/Directory")
+                .and_then(Value::as_array)
+                .and_then(|dirs| {
+                    dirs.iter()
+                        .find(|d| d.get("type").and_then(Value::as_str) == Some("artist"))
+                })
+                .and_then(|d| d.get("key").and_then(Value::as_str))
+            {
+                return Ok((
+                    uri.to_string(),
+                    srv_token.to_string(),
+                    section_key.to_string(),
+                ));
+            }
+        }
+    }
+    Err(SonoraError::Network {
+        reason: "no reachable Plex music library found".to_string(),
+    })
+}
+
+fn plex_query_tracks(
+    client: &reqwest::blocking::Client,
+    data_dir: &str,
+    account_token: &str,
+    query: Option<&str>,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let (uri, srv_token, section_key) =
+        plex_resolve_music_section(client, data_dir, account_token)?;
+    let mut params = vec![("type", "10"), ("X-Plex-Container-Size", "100")];
+    if let Some(q) = query {
+        params.push(("title", q));
+    }
+    let body: Value = client
+        .get(format!("{uri}/library/sections/{section_key}/all"))
+        .query(&params)
+        .header("Accept", "application/json")
+        .header("X-Plex-Token", &srv_token)
+        .send()
+        .map_err(|e| SonoraError::Network {
+            reason: format!("Plex tracks request failed: {e}"),
+        })?
+        .json()
+        .map_err(|e| SonoraError::Parse {
+            reason: format!("Plex tracks JSON error: {e}"),
+        })?;
+    let Some(items) = body
+        .pointer("/MediaContainer/Metadata")
+        .and_then(Value::as_array)
+    else {
+        return Ok(Vec::new());
+    };
+    Ok(items
+        .iter()
+        .filter_map(|item| {
+            let id = json_id(item.get("ratingKey")?)?;
+            let title = item.get("title").and_then(Value::as_str)?.to_string();
+            let artist = item
+                .get("originalTitle")
+                .or_else(|| item.get("grandparentTitle"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let album = item
+                .get("parentTitle")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let duration_ms = item.get("duration").and_then(Value::as_u64).unwrap_or(0);
+            let artwork_url = item
+                .get("thumb")
+                .or_else(|| item.get("parentThumb"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(|thumb| format!("{uri}{thumb}?X-Plex-Token={srv_token}"));
+            Some(RemoteTrack {
+                id,
+                title,
+                artist,
+                album,
+                duration_ms,
+                artwork_url,
+                provider: "plex".to_string(),
+            })
+        })
+        .collect())
+}
+
+fn plex_library(
+    client: &reqwest::blocking::Client,
+    data_dir: &str,
+    token: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    plex_query_tracks(client, data_dir, token, None)
+}
+
+fn plex_search(
+    client: &reqwest::blocking::Client,
+    data_dir: &str,
+    token: &str,
+    query: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    plex_query_tracks(client, data_dir, token, Some(query))
+}
+
+fn json_id(v: &Value) -> Option<String> {
+    v.as_str()
+        .map(str::to_string)
+        .or_else(|| v.as_u64().map(|n| n.to_string()))
+        .or_else(|| v.as_i64().map(|n| n.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn youtube_sapisidhash_is_deterministic() {
+        let header = youtube_sapisid_hash("PREF=1; SAPISID=abc/def; SID=2", 1_700_000_000).unwrap();
+        assert!(header.starts_with("SAPISIDHASH 1700000000_"));
+        assert_eq!(header.len(), "SAPISIDHASH 1700000000_".len() + 40);
+        assert!(youtube_sapisid_hash("PREF=1", 1_700_000_000).is_none());
+    }
+
+    #[test]
+    fn parses_youtube_innertube_renderer() {
+        let sample = json!({
+            "contents": [{
+                "musicResponsiveListItemRenderer": {
+                    "playlistItemData": { "videoId": "dQw4w9WgXcQ" },
+                    "thumbnail": {
+                        "musicThumbnailRenderer": {
+                            "thumbnail": {
+                                "thumbnails": [{ "url": "https://lh3.googleusercontent.com/art" }]
+                            }
+                        }
+                    },
+                    "flexColumns": [
+                        {
+                            "musicResponsiveListItemFlexColumnRenderer": {
+                                "text": { "runs": [{ "text": "Never Gonna Give You Up" }] }
+                            }
+                        },
+                        {
+                            "musicResponsiveListItemFlexColumnRenderer": {
+                                "text": {
+                                    "runs": [
+                                        { "text": "Song" },
+                                        { "text": " • " },
+                                        { "text": "Rick Astley" },
+                                        { "text": " • " },
+                                        { "text": "Whenever You Need Somebody" },
+                                        { "text": " • " },
+                                        { "text": "3:33" }
+                                    ]
+                                }
+                            }
+                        }
+                    ]
+                }
+            }]
+        });
+        let tracks = parse_youtube_tracks(&sample);
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].id, "dQw4w9WgXcQ");
+        assert_eq!(tracks[0].title, "Never Gonna Give You Up");
+        assert_eq!(tracks[0].artist, "Rick Astley");
+        assert_eq!(tracks[0].album, "Whenever You Need Somebody");
+        assert_eq!(tracks[0].duration_ms, 213_000);
+        assert_eq!(
+            tracks[0].artwork_url.as_deref(),
+            Some("https://lh3.googleusercontent.com/art")
+        );
+    }
+
+    #[test]
+    fn parses_spotify_and_deezer_payloads() {
+        let sp = json!({
+            "tracks": {
+                "items": [{
+                    "id": "sp1",
+                    "name": "Track A",
+                    "duration_ms": 185000,
+                    "artists": [{ "name": "Artist 1" }, { "name": "Artist 2" }],
+                    "album": { "name": "Album X", "images": [{ "url": "https://img/sp" }] }
+                }]
+            }
+        });
+        let sp_tracks = parse_spotify_items(&sp, false);
+        assert_eq!(sp_tracks.len(), 1);
+        assert_eq!(sp_tracks[0].artist, "Artist 1, Artist 2");
+        assert_eq!(sp_tracks[0].duration_ms, 185_000);
+
+        let dz = json!({
+            "data": [{
+                "id": 99,
+                "title": "Track B",
+                "duration": 200,
+                "artist": { "name": "Daft Punk" },
+                "album": { "title": "Discovery", "cover_medium": "https://img/dz" }
+            }]
+        });
+        let dz_tracks = parse_deezer_public_tracks(&dz);
+        assert_eq!(dz_tracks.len(), 1);
+        assert_eq!(dz_tracks[0].id, "99");
+        assert_eq!(dz_tracks[0].duration_ms, 200_000);
+    }
+
+    #[test]
+    fn returns_not_signed_in_without_session() {
+        let dir = std::env::temp_dir().join("sonora_ffi_provider_missing_session_test");
+        let dir_str = dir.to_string_lossy().to_string();
+        let err = fetch_provider_library_impl(&dir_str, "youtube").unwrap_err();
+        assert!(matches!(err, SonoraError::NotSignedIn { .. }));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

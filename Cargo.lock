@@ -7528,6 +7528,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sha1 0.11.0",
  "storage",
  "uniffi",
  "webpki-roots",

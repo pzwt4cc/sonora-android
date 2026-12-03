@@ -196,6 +196,7 @@ internal fun SettingsScreen(
     storageStatus: String,
     onRescanLibrary: () -> Unit,
     onBack: () -> Unit,
+    onSessionsChanged: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -219,6 +220,7 @@ internal fun SettingsScreen(
                     .getOrDefault(emptyMap())
             }
             signedInProviders = loaded
+            onSessionsChanged()
         }
     }
 

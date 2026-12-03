@@ -12,20 +12,20 @@ const PLEX_CLIENT_ID_KEY: &str = "plex_client_id";
 const YOUTUBE_PROOF: &[&str] = &["SAPISID", "__Secure-3PAPISID"];
 const APPLE_PROOF: &str = "media-user-token";
 
-const SPOTIFY_CLIENT_ID: &str = "65b708073fc0480ea92a077233ca87bd";
-const SPOTIFY_TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
+pub(crate) const SPOTIFY_CLIENT_ID: &str = "65b708073fc0480ea92a077233ca87bd";
+pub(crate) const SPOTIFY_TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
 
 const TIDAL_DEVICE_URL: &str = "https://auth.tidal.com/v1/oauth2/device_authorization";
-const TIDAL_TOKEN_URL: &str = "https://auth.tidal.com/v1/oauth2/token";
-const TIDAL_DEVICE_CLIENT_ID: &str = "fX2JxdmntZWK0ixT";
-const TIDAL_DEVICE_CLIENT_SECRET: &str = "1Nn9AfDAjxrgJFJbKNWLeAyKGVGmINuXPPLHVXAvxAg=";
-const TIDAL_APP_CLIENT_ID: &str = "6BDSRdpK9hqEBTgU";
-const TIDAL_APP_CLIENT_SECRET: &str = "xeuPmY7nbpZ9IIbLAcQ93shka1VNheUAqN6IcszjTG8=";
-const TIDAL_SCOPE: &str = "r_usr w_usr w_sub";
+pub(crate) const TIDAL_TOKEN_URL: &str = "https://auth.tidal.com/v1/oauth2/token";
+pub(crate) const TIDAL_DEVICE_CLIENT_ID: &str = "fX2JxdmntZWK0ixT";
+pub(crate) const TIDAL_DEVICE_CLIENT_SECRET: &str = "1Nn9AfDAjxrgJFJbKNWLeAyKGVGmINuXPPLHVXAvxAg=";
+pub(crate) const TIDAL_APP_CLIENT_ID: &str = "6BDSRdpK9hqEBTgU";
+pub(crate) const TIDAL_APP_CLIENT_SECRET: &str = "xeuPmY7nbpZ9IIbLAcQ93shka1VNheUAqN6IcszjTG8=";
+pub(crate) const TIDAL_SCOPE: &str = "r_usr w_usr w_sub";
 
-const PLEX_API: &str = "https://plex.tv/api/v2";
+pub(crate) const PLEX_API: &str = "https://plex.tv/api/v2";
 const PLEX_AUTH_URL: &str = "https://app.plex.tv/auth";
-const PLEX_PRODUCT: &str = "Sonora";
+pub(crate) const PLEX_PRODUCT: &str = "Sonora";
 
 const JELLYFIN_CLIENT: &str = "Sonora";
 
@@ -59,7 +59,7 @@ pub struct AuthActionResult {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
-enum StoredSession {
+pub(crate) enum StoredSession {
     Youtube {
         cookies: String,
     },
@@ -146,7 +146,7 @@ fn err_result(msg: impl Into<String>) -> AuthActionResult {
     }
 }
 
-fn now_secs() -> i64 {
+pub(crate) fn now_secs() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -170,7 +170,7 @@ fn random_hex_128() -> String {
     format!("{hi:016x}{lo:016x}")
 }
 
-fn http_client() -> Result<&'static reqwest::blocking::Client, String> {
+pub(crate) fn http_client() -> Result<&'static reqwest::blocking::Client, String> {
     HTTP_CLIENT
         .get_or_init(|| {
             let _ = rustls::crypto::ring::default_provider().install_default();
@@ -199,7 +199,7 @@ fn session_key(provider: &str) -> String {
     format!("{SESSION_KEY_PREFIX}{provider}")
 }
 
-fn save_session(data_dir: &str, provider: &str, session: StoredSession) -> Result<(), String> {
+pub(crate) fn save_session(data_dir: &str, provider: &str, session: StoredSession) -> Result<(), String> {
     let conn = crate::open_database(data_dir)?;
     let record = StoredRecord {
         updated_at: now_secs(),
@@ -246,6 +246,22 @@ pub(crate) fn get_signed_in_providers_impl(data_dir: &str) -> Vec<ProviderSessio
         });
     }
     out
+}
+
+
+pub(crate) fn load_session(data_dir: &str, provider: &str) -> Option<StoredSession> {
+    let conn = crate::open_database(data_dir).ok()?;
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT value FROM app_state WHERE key = ?1",
+            params![session_key(provider)],
+            |row| row.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    raw.and_then(|json| serde_json::from_str::<StoredRecord>(&json).ok())
+        .map(|rec| rec.session)
 }
 
 pub(crate) fn has_provider_session_impl(data_dir: &str, provider: &str) -> bool {
@@ -642,7 +658,7 @@ pub(crate) fn poll_tidal_device_auth_impl(data_dir: &str, device_code: &str) -> 
     }
 }
 
-fn plex_client_id(data_dir: &str) -> Result<String, String> {
+pub(crate) fn plex_client_id(data_dir: &str) -> Result<String, String> {
     let conn = crate::open_database(data_dir)?;
     if let Ok(Some(existing)) = conn
         .query_row(
@@ -847,7 +863,7 @@ pub(crate) fn normalize_server_url(raw: &str) -> Result<String, String> {
     }
 }
 
-fn jellyfin_auth_header(device_id: &str) -> String {
+pub(crate) fn jellyfin_auth_header(device_id: &str) -> String {
     format!(
         "MediaBrowser Client=\"{JELLYFIN_CLIENT}\", Device=\"Sonora%20Android\", DeviceId=\"{device_id}\", Version=\"{}\"",
         env!("CARGO_PKG_VERSION")

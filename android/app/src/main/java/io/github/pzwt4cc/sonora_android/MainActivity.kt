@@ -27,6 +27,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,9 +50,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -62,6 +65,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -95,13 +99,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.sonora_ffi.PlaylistRecord
+import uniffi.sonora_ffi.RemoteTrack
+import uniffi.sonora_ffi.SonoraException
 import uniffi.sonora_ffi.addTrackToPlaylist
 import uniffi.sonora_ffi.checkStorage
 import uniffi.sonora_ffi.coreVersion
 import uniffi.sonora_ffi.createPlaylist
 import uniffi.sonora_ffi.deletePlaylist
+import uniffi.sonora_ffi.fetchProviderLibrary
 import uniffi.sonora_ffi.getPlaylists
+import uniffi.sonora_ffi.getSignedInProviders
 import uniffi.sonora_ffi.removeTrackFromPlaylist
+import uniffi.sonora_ffi.searchProviderTracks
 
 // Exact neutral palette from crates/ui/src/theme.rs (Theme::dark).
 internal val SonoraBg = Color(0xFF0B0B0B)
@@ -128,6 +137,19 @@ private val SonoraDarkScheme = darkColorScheme(
     outline = SonoraBorder,
 )
 
+private enum class OnlineMainTab {
+    Library,
+    Local,
+}
+
+private fun formatSonoraError(err: Throwable, strings: AppStrings): String = when (err) {
+    is SonoraException.AuthExpired -> strings.remoteAuthExpired
+    is SonoraException.Network -> err.reason
+    is SonoraException.Parse -> err.reason
+    is SonoraException.NotSignedIn -> strings.providerSignedOutStatus
+    is SonoraException.UnsupportedProvider -> err.provider
+    else -> err.message ?: err.javaClass.simpleName
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -201,15 +223,25 @@ private fun SonoraLibraryScreen() {
     var settings by remember { mutableStateOf(SonoraPrefs.load(context)) }
     var version by remember { mutableStateOf("Loading...") }
     var storageStatus by remember { mutableStateOf("Checking...") }
+    var signedInProviders by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showSettings by remember { mutableStateOf(false) }
     var showNowPlaying by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    var onlineMainTab by remember { mutableStateOf(OnlineMainTab.Library) }
     var selectedTab by remember { mutableStateOf(LibraryTab.Tracks) }
     var activeDetail by remember { mutableStateOf<LibraryDetail?>(null) }
     var playlists by remember { mutableStateOf<List<PlaylistRecord>>(emptyList()) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var trackForPlaylistDialog by remember { mutableStateOf<LocalTrack?>(null) }
     var pendingTrackForNewPlaylist by remember { mutableStateOf<LocalTrack?>(null) }
+
+    var remoteLibraryTracks by remember { mutableStateOf<List<RemoteTrack>>(emptyList()) }
+    var remoteSearchResults by remember { mutableStateOf<List<RemoteTrack>>(emptyList()) }
+    var remoteLoading by remember { mutableStateOf(false) }
+    var remoteSearching by remember { mutableStateOf(false) }
+    var remoteError by remember { mutableStateOf<String?>(null) }
+    var remoteRefreshNonce by remember { mutableIntStateOf(0) }
+    var remoteSearchNonce by remember { mutableIntStateOf(0) }
 
     var hasAudioPermission by remember {
         mutableStateOf(
@@ -225,6 +257,17 @@ private fun SonoraLibraryScreen() {
     var durationMs by remember { mutableLongStateOf(0L) }
     var shuffleEnabled by remember { mutableStateOf(false) }
     var repeatMode by remember { mutableStateOf(Player.REPEAT_MODE_OFF) }
+
+    val strings = remember(settings.appLanguage) {
+        stringsForLanguage(settings.appLanguage)
+    }
+
+    val activeProvider = remember(settings.musicProvider) {
+        MusicProviderOption.fromSlug(settings.musicProvider)
+    }
+    val isOnlineAuthorized = activeProvider != MusicProviderOption.Offline &&
+        activeProvider.slug in signedInProviders
+    val showingOnlineLibrary = isOnlineAuthorized && onlineMainTab == OnlineMainTab.Library
 
     val visibleTracks = remember(tracks, settings.hideShortTracks) {
         if (settings.hideShortTracks) {
@@ -296,15 +339,90 @@ private fun SonoraLibraryScreen() {
     }
 
     LaunchedEffect(dataDir) {
-        val (ver, storage, loadedPlaylists) = withContext(Dispatchers.IO) {
+        val loaded = withContext(Dispatchers.IO) {
             val v = runCatching { coreVersion() }.getOrElse { "FFI error: ${it.message}" }
             val s = runCatching { checkStorage(dataDir) }.getOrElse { "FFI error: ${it.message}" }
             val pl = runCatching { getPlaylists(dataDir) }.getOrDefault(emptyList())
-            Triple(v, s, pl)
+            val signed = runCatching {
+                getSignedInProviders(dataDir).mapTo(HashSet()) { it.provider }
+            }.getOrDefault(emptySet())
+            listOf(v, s, pl, signed)
         }
-        version = ver
-        storageStatus = storage
-        playlists = loadedPlaylists
+        version = loaded[0] as String
+        storageStatus = loaded[1] as String
+        @Suppress("UNCHECKED_CAST")
+        playlists = loaded[2] as List<PlaylistRecord>
+        @Suppress("UNCHECKED_CAST")
+        signedInProviders = loaded[3] as Set<String>
+    }
+
+    LaunchedEffect(activeProvider.slug, isOnlineAuthorized) {
+        remoteLibraryTracks = emptyList()
+        remoteSearchResults = emptyList()
+        remoteError = null
+        if (isOnlineAuthorized) {
+            onlineMainTab = OnlineMainTab.Library
+            searchQuery = ""
+            activeDetail = null
+        } else {
+            remoteLoading = false
+            remoteSearching = false
+        }
+    }
+
+    LaunchedEffect(dataDir, activeProvider.slug, isOnlineAuthorized, remoteRefreshNonce) {
+        if (!isOnlineAuthorized) return@LaunchedEffect
+        remoteLoading = true
+        remoteError = null
+        val result = withContext(Dispatchers.IO) {
+            runCatching { fetchProviderLibrary(dataDir, activeProvider.slug) }
+        }
+        result.onSuccess { fetched ->
+            remoteLibraryTracks = fetched
+        }.onFailure { err ->
+            val msg = formatSonoraError(err, strings)
+            remoteError = msg
+            if (remoteLibraryTracks.isNotEmpty()) {
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+        remoteLoading = false
+    }
+
+    LaunchedEffect(
+        dataDir,
+        activeProvider.slug,
+        isOnlineAuthorized,
+        onlineMainTab,
+        searchQuery,
+        remoteSearchNonce,
+    ) {
+        if (!isOnlineAuthorized || onlineMainTab != OnlineMainTab.Library) {
+            remoteSearching = false
+            return@LaunchedEffect
+        }
+        val trimmed = searchQuery.trim()
+        if (trimmed.isEmpty()) {
+            remoteSearchResults = emptyList()
+            remoteSearching = false
+            return@LaunchedEffect
+        }
+        delay(400L)
+        remoteSearching = true
+        remoteError = null
+        val result = withContext(Dispatchers.IO) {
+            runCatching { searchProviderTracks(dataDir, activeProvider.slug, trimmed) }
+        }
+        result.onSuccess { fetched ->
+            remoteSearchResults = fetched
+        }.onFailure { err ->
+            val msg = formatSonoraError(err, strings)
+            remoteError = msg
+            if (remoteSearchResults.isNotEmpty()) {
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+        remoteSearching = false
     }
 
     LaunchedEffect(hasAudioPermission) {
@@ -445,13 +563,23 @@ private fun SonoraLibraryScreen() {
         }
     }
 
+    fun refreshSignedInProviders() {
+        scope.launch {
+            signedInProviders = withContext(Dispatchers.IO) {
+                runCatching {
+                    getSignedInProviders(dataDir).mapTo(HashSet()) { it.provider }
+                }.getOrDefault(signedInProviders)
+            }
+        }
+    }
+
     BackHandler(enabled = activeDetail != null && !showSettings && !showNowPlaying) {
         activeDetail = null
     }
 
-    val strings = remember(settings.appLanguage) {
-        stringsForLanguage(settings.appLanguage)
-    }
+    val isRemoteSearchActive = showingOnlineLibrary && searchQuery.trim().isNotEmpty()
+    val displayedRemoteTracks = if (isRemoteSearchActive) remoteSearchResults else remoteLibraryTracks
+    val isRemoteBusy = if (isRemoteSearchActive) remoteSearching else remoteLoading
 
     CompositionLocalProvider(LocalAppStrings provides strings) {
     Box(
@@ -538,19 +666,75 @@ private fun SonoraLibraryScreen() {
                     LibraryTopBar(
                         searchQuery = searchQuery,
                         onSearchQueryChange = { searchQuery = it },
+                        searchPlaceholder = if (showingOnlineLibrary) {
+                            strings.searchProviderPlaceholder(activeProvider.displayName)
+                        } else {
+                            strings.searchPlaceholder
+                        },
+                        isOnlineAuthorized = isOnlineAuthorized,
+                        onlineProviderName = activeProvider.displayName,
+                        onlineMainTab = onlineMainTab,
+                        onSelectOnlineMainTab = { tab ->
+                            if (tab != onlineMainTab) {
+                                onlineMainTab = tab
+                                searchQuery = ""
+                                activeDetail = null
+                            }
+                        },
                         selectedTab = selectedTab,
                         onSelectTab = { tab ->
                             selectedTab = tab
                             activeDetail = null
                         },
-                        trackCount = visibleTracks.size,
-                        hasPermission = hasAudioPermission,
+                        headerCount = if (showingOnlineLibrary) {
+                            displayedRemoteTracks.size
+                        } else if (hasAudioPermission) {
+                            visibleTracks.size
+                        } else {
+                            null
+                        },
+                        onRefreshOnline = if (showingOnlineLibrary && !isRemoteBusy) {
+                            {
+                                if (isRemoteSearchActive) {
+                                    remoteSearchNonce++
+                                } else {
+                                    remoteRefreshNonce++
+                                }
+                            }
+                        } else {
+                            null
+                        },
                         onSettingsClick = { showSettings = true },
                     )
 
                     HorizontalDivider(color = SonoraRowDivider, thickness = 1.dp)
 
-                    if (!hasAudioPermission && selectedTab != LibraryTab.Playlists) {
+                    if (showingOnlineLibrary) {
+                        RemoteLibraryContent(
+                            tracks = displayedRemoteTracks,
+                            isLoading = isRemoteBusy,
+                            isSearchActive = isRemoteSearchActive,
+                            errorMessage = remoteError,
+                            showTrackNumbers = settings.showTrackNumbers,
+                            compactRows = settings.compactTrackList,
+                            showCovers = settings.showListCovers,
+                            bottomPadding = listBottomPadding,
+                            onRetry = {
+                                if (isRemoteSearchActive) {
+                                    remoteSearchNonce++
+                                } else {
+                                    remoteRefreshNonce++
+                                }
+                            },
+                            onTrackClick = {
+                                Toast.makeText(
+                                    context,
+                                    strings.remotePlaybackPending,
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            },
+                        )
+                    } else if (!hasAudioPermission && selectedTab != LibraryTab.Playlists) {
                         PermissionCard(
                             onGrantClick = { permissionLauncher.launch(permission) },
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -697,6 +881,7 @@ private fun SonoraLibraryScreen() {
                     }
                 },
                 onBack = { showSettings = false },
+                onSessionsChanged = ::refreshSignedInProviders,
             )
         }
 
@@ -810,10 +995,15 @@ private fun SonoraLibraryScreen() {
 private fun LibraryTopBar(
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
+    searchPlaceholder: String,
+    isOnlineAuthorized: Boolean,
+    onlineProviderName: String,
+    onlineMainTab: OnlineMainTab,
+    onSelectOnlineMainTab: (OnlineMainTab) -> Unit,
     selectedTab: LibraryTab,
     onSelectTab: (LibraryTab) -> Unit,
-    trackCount: Int,
-    hasPermission: Boolean,
+    headerCount: Int?,
+    onRefreshOnline: (() -> Unit)?,
     onSettingsClick: () -> Unit,
 ) {
     val strings = LocalAppStrings.current
@@ -839,9 +1029,23 @@ private fun LibraryTopBar(
                     letterSpacing = (-0.5).sp,
                     color = SonoraTextPrimary,
                 )
-                if (hasPermission) {
+                if (isOnlineAuthorized && onlineMainTab == OnlineMainTab.Library) {
                     Text(
-                        text = "$trackCount",
+                        text = onlineProviderName,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = SonoraTextSecondary,
+                        modifier = Modifier
+                            .padding(bottom = 3.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(SonoraSurface)
+                            .border(1.dp, SonoraBorder, RoundedCornerShape(4.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+                if (headerCount != null) {
+                    Text(
+                        text = "$headerCount",
                         style = TextStyle(
                             fontSize = 12.sp,
                             fontFeatureSettings = "tnum",
@@ -852,17 +1056,47 @@ private fun LibraryTopBar(
                 }
             }
 
-            IconButton(
-                onClick = onSettingsClick,
-                modifier = Modifier.size(36.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_sonora_settings),
-                    contentDescription = strings.settingsTitle,
-                    tint = SonoraTextSecondary,
-                    modifier = Modifier.size(20.dp),
-                )
+                if (onRefreshOnline != null) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = SonoraPopover,
+                        border = BorderStroke(1.dp, SonoraBorder),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(onClick = onRefreshOnline),
+                    ) {
+                        Text(
+                            text = strings.refreshAction,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = SonoraTextSecondary,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onSettingsClick,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_sonora_settings),
+                        contentDescription = strings.settingsTitle,
+                        tint = SonoraTextSecondary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
+        }
+
+        if (isOnlineAuthorized) {
+            OnlineMainTabStrip(
+                selectedTab = onlineMainTab,
+                onSelectTab = onSelectOnlineMainTab,
+            )
         }
 
         Surface(
@@ -892,9 +1126,11 @@ private fun LibraryTopBar(
                 ) {
                     if (searchQuery.isEmpty()) {
                         Text(
-                            text = strings.searchPlaceholder,
+                            text = searchPlaceholder,
                             fontSize = 13.sp,
                             color = SonoraTextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     BasicTextField(
@@ -925,10 +1161,277 @@ private fun LibraryTopBar(
             }
         }
 
-        LibraryTabStrip(
-            selectedTab = selectedTab,
-            onSelectTab = onSelectTab,
+        if (!isOnlineAuthorized || onlineMainTab == OnlineMainTab.Local) {
+            LibraryTabStrip(
+                selectedTab = selectedTab,
+                onSelectTab = onSelectTab,
+            )
+        }
+    }
+}
+
+@Composable
+private fun OnlineMainTabStrip(
+    selectedTab: OnlineMainTab,
+    onSelectTab: (OnlineMainTab) -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(SonoraPopover)
+            .border(1.dp, SonoraBorder, RoundedCornerShape(8.dp))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        val tabs = listOf(
+            OnlineMainTab.Library to strings.onlineTabLibrary,
+            OnlineMainTab.Local to strings.onlineTabLocal,
         )
+        tabs.forEach { (tab, label) ->
+            val selected = tab == selectedTab
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (selected) SonoraMuted else Color.Transparent)
+                    .then(
+                        if (selected) {
+                            Modifier.border(
+                                1.dp,
+                                Color.White.copy(alpha = 0.08f),
+                                RoundedCornerShape(6.dp),
+                            )
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .clickable { onSelectTab(tab) }
+                    .padding(vertical = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 13.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (selected) SonoraTextPrimary else SonoraTextSecondary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoteLibraryContent(
+    tracks: List<RemoteTrack>,
+    isLoading: Boolean,
+    isSearchActive: Boolean,
+    errorMessage: String?,
+    showTrackNumbers: Boolean,
+    compactRows: Boolean,
+    showCovers: Boolean,
+    bottomPadding: Dp,
+    onRetry: () -> Unit,
+    onTrackClick: (RemoteTrack) -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (isLoading && tracks.isNotEmpty()) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp),
+                color = SonoraTextPrimary,
+                trackColor = Color.Transparent,
+            )
+        }
+
+        when {
+            isLoading && tracks.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(bottom = bottomPadding),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            strokeWidth = 2.dp,
+                            color = SonoraTextPrimary,
+                        )
+                        Text(
+                            text = if (isSearchActive) strings.remoteSearching else strings.remoteLoading,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SonoraTextSecondary,
+                        )
+                    }
+                }
+            }
+
+            errorMessage != null && tracks.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 24.dp, vertical = 16.dp)
+                        .padding(bottom = bottomPadding),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            text = errorMessage,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SonoraTextSecondary,
+                            textAlign = TextAlign.Center,
+                        )
+                        OutlinedButton(
+                            onClick = onRetry,
+                            border = BorderStroke(1.dp, SonoraBorder),
+                        ) {
+                            Text(strings.retryAction, color = SonoraTextPrimary)
+                        }
+                    }
+                }
+            }
+
+            tracks.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(bottom = bottomPadding),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (isSearchActive) strings.remoteNoSearchResults else strings.remoteEmptyLibrary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = SonoraTextSecondary,
+                    )
+                }
+            }
+
+            else -> {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = bottomPadding),
+                ) {
+                    itemsIndexed(
+                        tracks,
+                        key = { index, track -> "${track.provider}:${track.id}:$index" },
+                    ) { index, track ->
+                        RemoteTrackRow(
+                            index = index + 1,
+                            track = track,
+                            showIndex = showTrackNumbers,
+                            compact = compactRows,
+                            showCover = showCovers,
+                            onClick = { onTrackClick(track) },
+                        )
+                        if (index < tracks.lastIndex) {
+                            HorizontalDivider(
+                                color = SonoraRowDivider,
+                                thickness = 0.5.dp,
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoteTrackRow(
+    index: Int,
+    track: RemoteTrack,
+    showIndex: Boolean,
+    compact: Boolean,
+    showCover: Boolean,
+    onClick: () -> Unit,
+) {
+    val verticalPad = if (compact) 6.dp else 9.dp
+    val coverSize = if (compact) 32.dp else 40.dp
+    val titleSize = if (compact) 13.sp else 14.sp
+    val subtitleSize = if (compact) 11.sp else 12.sp
+    val subtitle = if (track.album.isNotBlank()) "${track.artist} · ${track.album}" else track.artist
+    val durationMs = track.durationMs.toLong()
+    val artworkUri = remember(track.artworkUrl) {
+        track.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = verticalPad),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (showIndex) {
+            Text(
+                text = "$index",
+                style = TextStyle(
+                    fontSize = 12.sp,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = SonoraTextMuted,
+                textAlign = TextAlign.End,
+                modifier = Modifier
+                    .width(24.dp)
+                    .padding(end = 6.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+        }
+
+        if (showCover) {
+            AlbumArt(
+                uri = artworkUri,
+                modifier = Modifier.size(coverSize),
+                cornerRadius = if (compact) 5.dp else 6.dp,
+                iconSize = if (compact) 15.dp else 18.dp,
+                isActive = false,
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 2.dp),
+        ) {
+            Text(
+                text = track.title,
+                fontSize = titleSize,
+                fontWeight = FontWeight.Medium,
+                color = SonoraTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                fontSize = subtitleSize,
+                color = SonoraTextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        if (durationMs > 0L) {
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = formatDuration(durationMs),
+                style = TextStyle(
+                    fontSize = 12.sp,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = SonoraTextMuted,
+            )
+        }
     }
 }
 
