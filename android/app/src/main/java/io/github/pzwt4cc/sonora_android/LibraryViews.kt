@@ -5,7 +5,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,7 +23,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -76,6 +74,13 @@ internal fun LibraryTab.title(strings: AppStrings): String = when (this) {
     LibraryTab.Albums -> strings.libraryTabAlbums
     LibraryTab.Artists -> strings.libraryTabArtists
     LibraryTab.Playlists -> strings.libraryTabPlaylists
+}
+
+internal fun LibraryTab.iconRes(): Int = when (this) {
+    LibraryTab.Tracks -> R.drawable.ic_sonora_music_note
+    LibraryTab.Albums -> R.drawable.ic_sonora_albums
+    LibraryTab.Artists -> R.drawable.ic_sonora_artists
+    LibraryTab.Playlists -> R.drawable.ic_sonora_playlists
 }
 
 internal sealed interface LibraryDetail {
@@ -151,32 +156,50 @@ internal fun LibraryTabStrip(
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(8.dp),
+        color = SonoraPopover,
+        border = BorderStroke(1.dp, SonoraBorder),
     ) {
-        LibraryTab.entries.forEach { tab ->
-            val selected = tab == selectedTab
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = if (selected) SonoraTextPrimary else SonoraPopover,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (selected) SonoraTextPrimary else SonoraBorder,
-                ),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { onSelectTab(tab) },
-            ) {
-                Text(
-                    text = tab.title(strings),
-                    fontSize = 13.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (selected) SonoraBg else SonoraTextSecondary,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            LibraryTab.entries.forEach { tab ->
+                val selected = tab == selectedTab
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (selected) SonoraTextPrimary else Color.Transparent)
+                        .clickable { onSelectTab(tab) }
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(tab.iconRes()),
+                            contentDescription = null,
+                            tint = if (selected) SonoraBg else SonoraTextSecondary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = tab.title(strings),
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) SonoraBg else SonoraTextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
             }
         }
     }

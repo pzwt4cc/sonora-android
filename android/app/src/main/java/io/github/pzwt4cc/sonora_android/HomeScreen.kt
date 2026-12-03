@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -73,39 +74,64 @@ private data class RemoteAlbumShelfItem(
 )
 
 @Composable
-internal fun MainSectionSwitcher(
+internal fun SonoraBottomBar(
     selectedSection: MainSection,
     onSelectSection: (MainSection) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(SonoraPopover),
     ) {
-        listOf(
-            MainSection.Home to strings.navHome,
-            MainSection.Library to strings.navLibrary,
-        ).forEach { (section, label) ->
-            val selected = section == selectedSection
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = if (selected) SonoraTextPrimary else SonoraPopover,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (selected) SonoraTextPrimary else SonoraBorder,
-                ),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { onSelectSection(section) },
-            ) {
-                Text(
-                    text = label,
-                    fontSize = 13.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (selected) SonoraBg else SonoraTextSecondary,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                )
+        HorizontalDivider(color = SonoraBorder, thickness = 1.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            listOf(
+                Triple(MainSection.Home, R.drawable.ic_sonora_home, strings.navHome),
+                Triple(MainSection.Library, R.drawable.ic_sonora_music_note, strings.navLibrary),
+            ).forEach { (section, iconRes, label) ->
+                val selected = section == selectedSection
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (selected) SonoraMuted else Color.Transparent)
+                        .border(
+                            width = 1.dp,
+                            color = if (selected) Color.White.copy(alpha = 0.08f) else Color.Transparent,
+                            shape = RoundedCornerShape(10.dp),
+                        )
+                        .clickable { onSelectSection(section) }
+                        .padding(vertical = 7.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(iconRes),
+                            contentDescription = null,
+                            tint = if (selected) SonoraTextPrimary else SonoraTextSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = label,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) SonoraTextPrimary else SonoraTextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
         }
     }

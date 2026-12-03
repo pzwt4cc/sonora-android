@@ -14,11 +14,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,10 +31,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,6 +46,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -53,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -184,6 +191,7 @@ private fun SettingsTabItem.iconRes(): Int = when (this) {
     SettingsTabItem.About -> R.drawable.ic_sonora_info
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SettingsScreen(
     settings: SonoraSettingsState,
@@ -275,17 +283,17 @@ internal fun SettingsScreen(
                 )
             }
 
-            // Sonora pill TabBar strip matching crates/views/src/screens/settings/header.rs.
-            Row(
+            // Wrapped Sonora tab container so all tabs remain accessible without horizontal scrolling.
+            FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(SonoraPopover)
                     .border(1.dp, SonoraBorder, RoundedCornerShape(8.dp))
-                    .horizontalScroll(rememberScrollState())
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 SettingsTabItem.entries.forEach { tab ->
                     val selected = tab == selectedTab
@@ -305,7 +313,7 @@ internal fun SettingsScreen(
                                 },
                             )
                             .clickable { selectedTab = tab }
-                            .padding(horizontal = 11.dp, vertical = 7.dp),
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
@@ -320,6 +328,7 @@ internal fun SettingsScreen(
                             fontSize = 13.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                             color = if (selected) SonoraTextPrimary else SonoraTextSecondary,
+                            maxLines = 1,
                         )
                     }
                 }
@@ -595,45 +604,246 @@ private fun LanguageSelectorSection(
     strings: AppStrings,
     onSelectLanguage: (AppLanguage) -> Unit,
 ) {
+    var showPicker by remember { mutableStateOf(false) }
+    val resolvedSystem = remember(selectedLanguage) {
+        AppLanguage.resolveEffective(AppLanguage.System.id)
+    }
+    val currentTitle = if (selectedLanguage == AppLanguage.System) {
+        strings.languageSystem
+    } else {
+        selectedLanguage.nativeLabel
+    }
+    val currentSubtitle = if (selectedLanguage == AppLanguage.System) {
+        resolvedSystem.nativeLabel
+    } else {
+        selectedLanguage.id
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(10.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .clickable { showPicker = true }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        val options = listOf(
-            AppLanguage.System to strings.languageSystem,
-            AppLanguage.Russian to strings.languageRussian,
-            AppLanguage.English to strings.languageEnglish,
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = currentTitle,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = SonoraTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = currentSubtitle,
+                fontSize = 12.sp,
+                color = SonoraTextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(
+            painter = painterResource(R.drawable.ic_sonora_chevron_right),
+            contentDescription = null,
+            tint = SonoraTextSecondary,
+            modifier = Modifier.size(16.dp),
         )
-        options.forEach { (lang, label) ->
-            val selected = lang == selectedLanguage
-            Surface(
-                shape = RoundedCornerShape(7.dp),
-                color = if (selected) SonoraTextPrimary else SonoraSurface,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (selected) SonoraTextPrimary else SonoraBorder,
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(38.dp)
-                    .clip(RoundedCornerShape(7.dp))
-                    .clickable { onSelectLanguage(lang) },
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = label,
-                        fontSize = 13.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (selected) SonoraBg else SonoraTextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+    }
+
+    if (showPicker) {
+        LanguagePickerDialog(
+            selectedLanguage = selectedLanguage,
+            resolvedSystem = resolvedSystem,
+            strings = strings,
+            onSelectLanguage = { lang ->
+                showPicker = false
+                onSelectLanguage(lang)
+            },
+            onDismiss = { showPicker = false },
+        )
+    }
+}
+
+@Composable
+private fun LanguagePickerDialog(
+    selectedLanguage: AppLanguage,
+    resolvedSystem: AppLanguage,
+    strings: AppStrings,
+    onSelectLanguage: (AppLanguage) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    val allEntries = remember(strings.languageSystem, resolvedSystem) {
+        listOf(AppLanguage.System) + AppLanguage.SHIPPED
+    }
+    val filteredEntries = remember(query, allEntries, strings.languageSystem, resolvedSystem) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            allEntries
+        } else {
+            allEntries.filter { lang ->
+                val label = if (lang == AppLanguage.System) strings.languageSystem else lang.nativeLabel
+                label.contains(trimmed, ignoreCase = true) ||
+                    lang.id.contains(trimmed, ignoreCase = true) ||
+                    (lang == AppLanguage.System && resolvedSystem.nativeLabel.contains(trimmed, ignoreCase = true))
             }
         }
     }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SonoraPopover,
+        title = {
+            Text(
+                text = strings.languageGroup,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = SonoraTextPrimary,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(7.dp),
+                    color = SonoraSurface,
+                    border = BorderStroke(1.dp, SonoraBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(38.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_sonora_search),
+                            contentDescription = null,
+                            tint = SonoraTextMuted,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (query.isEmpty()) {
+                                Text(
+                                    text = strings.languageSearchHint,
+                                    fontSize = 13.sp,
+                                    color = SonoraTextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            BasicTextField(
+                                value = query,
+                                onValueChange = { query = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = SonoraTextPrimary, fontSize = 13.sp),
+                                cursorBrush = SolidColor(SonoraTextPrimary),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        if (query.isNotEmpty()) {
+                            IconButton(
+                                onClick = { query = "" },
+                                modifier = Modifier.size(22.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_sonora_close),
+                                    contentDescription = strings.clearSearch,
+                                    tint = SonoraTextSecondary,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (filteredEntries.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = strings.languageNoneFound,
+                            fontSize = 13.sp,
+                            color = SonoraTextSecondary,
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 340.dp),
+                    ) {
+                        items(filteredEntries, key = { it.id }) { lang ->
+                            val isSelected = lang == selectedLanguage
+                            val label = if (lang == AppLanguage.System) {
+                                "${strings.languageSystem} (${resolvedSystem.nativeLabel})"
+                            } else {
+                                lang.nativeLabel
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(if (isSelected) SonoraMuted else Color.Transparent)
+                                    .clickable { onSelectLanguage(lang) }
+                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 14.sp,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (isSelected) SonoraTextPrimary else SonoraTextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clip(CircleShape)
+                                        .border(
+                                            width = 1.5.dp,
+                                            color = if (isSelected) SonoraTextPrimary else Color.White.copy(alpha = 0.25f),
+                                            shape = CircleShape,
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (isSelected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(SonoraTextPrimary),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.closeAction, color = SonoraTextPrimary)
+            }
+        },
+    )
 }
 
 @Composable

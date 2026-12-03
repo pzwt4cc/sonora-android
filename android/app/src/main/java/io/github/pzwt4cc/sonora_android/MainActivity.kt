@@ -46,11 +46,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -59,6 +62,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -97,6 +102,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -105,6 +111,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -364,8 +371,11 @@ private fun SonoraLibraryScreen() {
     var shuffleEnabled by remember { mutableStateOf(false) }
     var repeatMode by remember { mutableStateOf(Player.REPEAT_MODE_OFF) }
 
-    val strings = remember(settings.appLanguage) {
-        stringsForLanguage(settings.appLanguage)
+    val effectiveLanguage = remember(settings.appLanguage) {
+        AppLanguage.resolveEffective(settings.appLanguage)
+    }
+    val strings = remember(effectiveLanguage) {
+        stringsForLanguage(effectiveLanguage)
     }
 
     val isNetworkOnline = rememberIsNetworkOnline(context)
@@ -1055,7 +1065,12 @@ private fun SonoraLibraryScreen() {
         isLocalRefreshing
     }
 
-    CompositionLocalProvider(LocalAppStrings provides strings) {
+    val layoutDirection = if (effectiveLanguage.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+
+    CompositionLocalProvider(
+        LocalAppStrings provides strings,
+        LocalLayoutDirection provides layoutDirection,
+    ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1066,7 +1081,14 @@ private fun SonoraLibraryScreen() {
                 .fillMaxSize()
                 .statusBarsPadding(),
         ) {
-            val listBottomPadding = if (nowPlaying != null) 96.dp else 20.dp
+            val showBottomNav = activeDetail == null
+            val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            val listBottomPadding = when {
+                showBottomNav && nowPlaying != null -> navBarInset + 64.dp + 82.dp
+                showBottomNav -> navBarInset + 64.dp + 12.dp
+                nowPlaying != null -> navBarInset + 82.dp + 12.dp
+                else -> navBarInset + 20.dp
+            }
             val detail = activeDetail
             val detailAlbum = (detail as? LibraryDetail.Album)?.let { d -> albums.find { it.key == d.key } }
             val detailArtist = (detail as? LibraryDetail.Artist)?.let { d -> artists.find { it.key == d.key } }
@@ -1166,12 +1188,6 @@ private fun SonoraLibraryScreen() {
                             strings.searchProviderPlaceholder(activeProvider.displayName)
                         } else {
                             strings.searchPlaceholder
-                        },
-                        showMainSwitcher = !isSearchFiltering,
-                        mainSection = mainSection,
-                        onSelectMainSection = { section ->
-                            mainSection = section
-                            activeDetail = null
                         },
                         showLibraryTabs = !showingOnlineLibrary && mainSection == MainSection.Library && !isSearchFiltering,
                         selectedTab = selectedTab,
@@ -1283,147 +1299,252 @@ private fun SonoraLibraryScreen() {
                             },
                             onTrackMenuClick = { track -> remoteTrackForMenu = track },
                         )
-                    } else if (!hasAudioPermission && selectedTab != LibraryTab.Playlists) {
-                        PermissionCard(
-                            onGrantClick = { permissionLauncher.launch(permission) },
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        )
-                    } else {
-                        when (if (isSearchFiltering && mainSection == MainSection.Home) LibraryTab.Tracks else selectedTab) {
-                            LibraryTab.Tracks -> {
-                                if (filteredTracks.isEmpty()) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(bottom = if (nowPlaying != null) 96.dp else 24.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = if (visibleTracks.isEmpty()) strings.noLocalAudio else strings.noMatchingTracks,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = SonoraTextSecondary,
+                    } else if (isSearchFiltering && mainSection == MainSection.Home) {
+                        if (!hasAudioPermission) {
+                            PermissionCard(
+                                onGrantClick = { permissionLauncher.launch(permission) },
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            )
+                        } else if (filteredTracks.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(bottom = listBottomPadding),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = if (visibleTracks.isEmpty()) strings.noLocalAudio else strings.noMatchingTracks,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = SonoraTextSecondary,
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(bottom = listBottomPadding),
+                            ) {
+                                itemsIndexed(filteredTracks, key = { _, track -> track.id }) { index, track ->
+                                    val isCurrent = nowPlaying?.mediaId == track.id.toString()
+                                    TrackRow(
+                                        index = index + 1,
+                                        track = track,
+                                        showIndex = settings.showTrackNumbers,
+                                        compact = settings.compactTrackList,
+                                        showCover = settings.showListCovers,
+                                        isCurrent = isCurrent,
+                                        isPlaying = isCurrent && isPlaying,
+                                        onClick = { playQueue(filteredTracks, index) },
+                                        onMenuClick = { trackForPlaylistDialog = track },
+                                    )
+                                    if (index < filteredTracks.lastIndex) {
+                                        HorizontalDivider(
+                                            color = SonoraRowDivider,
+                                            thickness = 0.5.dp,
+                                            modifier = Modifier.padding(horizontal = 14.dp),
                                         )
                                     }
-                                } else {
-                                    val showRecentlyPlayed = searchQuery.trim().isEmpty() && recentTracks.isNotEmpty()
-                                    val recentCards = remember(showRecentlyPlayed, recentTracks) {
-                                        if (!showRecentlyPlayed) {
-                                            emptyList()
-                                        } else {
-                                            recentTracks.map { track ->
-                                                RecentlyPlayedCardItem(
-                                                    key = track.id.toString(),
-                                                    id = track.id.toString(),
-                                                    title = track.title,
-                                                    artist = track.artist,
-                                                    artworkUri = track.albumArtUri,
-                                                )
-                                            }
-                                        }
-                                    }
-                                    LazyColumn(
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentPadding = PaddingValues(bottom = listBottomPadding),
-                                    ) {
-                                        if (recentCards.isNotEmpty()) {
-                                            item(key = "recently_played") {
-                                                RecentlyPlayedSection(
-                                                    items = recentCards,
-                                                    nowPlayingId = nowPlaying?.mediaId,
-                                                    onItemClick = { idx -> playQueue(recentTracks, idx) },
-                                                )
-                                            }
-                                        }
-                                        itemsIndexed(filteredTracks, key = { _, track -> track.id }) { index, track ->
-                                            val isCurrent = nowPlaying?.mediaId == track.id.toString()
-                                            TrackRow(
-                                                index = index + 1,
-                                                track = track,
-                                                showIndex = settings.showTrackNumbers,
-                                                compact = settings.compactTrackList,
-                                                showCover = settings.showListCovers,
-                                                isCurrent = isCurrent,
-                                                isPlaying = isCurrent && isPlaying,
-                                                onClick = { playQueue(filteredTracks, index) },
-                                                onMenuClick = { trackForPlaylistDialog = track },
+                                }
+                            }
+                        }
+                    } else {
+                        val pagerState = rememberPagerState(
+                            initialPage = selectedTab.ordinal,
+                            pageCount = { LibraryTab.entries.size },
+                        )
+                        LaunchedEffect(selectedTab) {
+                            if (pagerState.currentPage != selectedTab.ordinal) {
+                                pagerState.animateScrollToPage(selectedTab.ordinal)
+                            }
+                        }
+                        LaunchedEffect(pagerState.settledPage) {
+                            val settledTab = LibraryTab.entries.getOrNull(pagerState.settledPage) ?: return@LaunchedEffect
+                            if (settledTab != selectedTab) {
+                                selectedTab = settledTab
+                            }
+                        }
+
+                        HorizontalPager(
+                            state = pagerState,
+                            userScrollEnabled = !isSearchFiltering,
+                            modifier = Modifier.fillMaxSize(),
+                        ) { page ->
+                            when (LibraryTab.entries[page]) {
+                                LibraryTab.Tracks -> {
+                                    if (!hasAudioPermission) {
+                                        Box(modifier = Modifier.fillMaxSize()) {
+                                            PermissionCard(
+                                                onGrantClick = { permissionLauncher.launch(permission) },
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                                             )
-                                            if (index < filteredTracks.lastIndex) {
-                                                HorizontalDivider(
-                                                    color = SonoraRowDivider,
-                                                    thickness = 0.5.dp,
-                                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                        }
+                                    } else if (filteredTracks.isEmpty()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(bottom = listBottomPadding),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = if (visibleTracks.isEmpty()) strings.noLocalAudio else strings.noMatchingTracks,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = SonoraTextSecondary,
+                                            )
+                                        }
+                                    } else {
+                                        val showRecentlyPlayed = searchQuery.trim().isEmpty() && recentTracks.isNotEmpty()
+                                        val recentCards = remember(showRecentlyPlayed, recentTracks) {
+                                            if (!showRecentlyPlayed) {
+                                                emptyList()
+                                            } else {
+                                                recentTracks.map { track ->
+                                                    RecentlyPlayedCardItem(
+                                                        key = track.id.toString(),
+                                                        id = track.id.toString(),
+                                                        title = track.title,
+                                                        artist = track.artist,
+                                                        artworkUri = track.albumArtUri,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        LazyColumn(
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentPadding = PaddingValues(bottom = listBottomPadding),
+                                        ) {
+                                            if (recentCards.isNotEmpty()) {
+                                                item(key = "recently_played") {
+                                                    RecentlyPlayedSection(
+                                                        items = recentCards,
+                                                        nowPlayingId = nowPlaying?.mediaId,
+                                                        onItemClick = { idx -> playQueue(recentTracks, idx) },
+                                                    )
+                                                }
+                                            }
+                                            itemsIndexed(filteredTracks, key = { _, track -> track.id }) { index, track ->
+                                                val isCurrent = nowPlaying?.mediaId == track.id.toString()
+                                                TrackRow(
+                                                    index = index + 1,
+                                                    track = track,
+                                                    showIndex = settings.showTrackNumbers,
+                                                    compact = settings.compactTrackList,
+                                                    showCover = settings.showListCovers,
+                                                    isCurrent = isCurrent,
+                                                    isPlaying = isCurrent && isPlaying,
+                                                    onClick = { playQueue(filteredTracks, index) },
+                                                    onMenuClick = { trackForPlaylistDialog = track },
                                                 )
+                                                if (index < filteredTracks.lastIndex) {
+                                                    HorizontalDivider(
+                                                        color = SonoraRowDivider,
+                                                        thickness = 0.5.dp,
+                                                        modifier = Modifier.padding(horizontal = 14.dp),
+                                                    )
+                                                }
                                             }
                                         }
                                     }
                                 }
-                            }
 
-                            LibraryTab.Albums -> {
-                                AlbumsGrid(
-                                    albums = filteredAlbums,
-                                    bottomPadding = listBottomPadding,
-                                    onAlbumClick = { album -> activeDetail = LibraryDetail.Album(album.key) },
-                                )
-                            }
-
-                            LibraryTab.Artists -> {
-                                ArtistsList(
-                                    artists = filteredArtists,
-                                    bottomPadding = listBottomPadding,
-                                    onArtistClick = { artist -> activeDetail = LibraryDetail.Artist(artist.key) },
-                                )
-                            }
-
-                            LibraryTab.Playlists -> {
-                                PlaylistsTab(
-                                    playlists = filteredPlaylists,
-                                    trackByUri = trackByUri,
-                                    trackById = trackById,
-                                    bottomPadding = listBottomPadding,
-                                    onCreateClick = {
-                                        pendingTrackForNewPlaylist = null
-                                        showCreatePlaylistDialog = true
-                                    },
-                                    onPlaylistClick = { pl -> activeDetail = LibraryDetail.Playlist(pl.id) },
-                                    onDeleteClick = { pl ->
-                                        scope.launch {
-                                            withContext(Dispatchers.IO) { deletePlaylist(dataDir, pl.id) }
-                                            refreshPlaylists()
+                                LibraryTab.Albums -> {
+                                    if (!hasAudioPermission) {
+                                        Box(modifier = Modifier.fillMaxSize()) {
+                                            PermissionCard(
+                                                onGrantClick = { permissionLauncher.launch(permission) },
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                            )
                                         }
-                                    },
-                                )
+                                    } else {
+                                        AlbumsGrid(
+                                            albums = filteredAlbums,
+                                            bottomPadding = listBottomPadding,
+                                            onAlbumClick = { album -> activeDetail = LibraryDetail.Album(album.key) },
+                                        )
+                                    }
+                                }
+
+                                LibraryTab.Artists -> {
+                                    if (!hasAudioPermission) {
+                                        Box(modifier = Modifier.fillMaxSize()) {
+                                            PermissionCard(
+                                                onGrantClick = { permissionLauncher.launch(permission) },
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                            )
+                                        }
+                                    } else {
+                                        ArtistsList(
+                                            artists = filteredArtists,
+                                            bottomPadding = listBottomPadding,
+                                            onArtistClick = { artist -> activeDetail = LibraryDetail.Artist(artist.key) },
+                                        )
+                                    }
+                                }
+
+                                LibraryTab.Playlists -> {
+                                    PlaylistsTab(
+                                        playlists = filteredPlaylists,
+                                        trackByUri = trackByUri,
+                                        trackById = trackById,
+                                        bottomPadding = listBottomPadding,
+                                        onCreateClick = {
+                                            pendingTrackForNewPlaylist = null
+                                            showCreatePlaylistDialog = true
+                                        },
+                                        onPlaylistClick = { pl -> activeDetail = LibraryDetail.Playlist(pl.id) },
+                                        onDeleteClick = { pl ->
+                                            scope.launch {
+                                                withContext(Dispatchers.IO) { deletePlaylist(dataDir, pl.id) }
+                                                refreshPlaylists()
+                                            }
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            AnimatedVisibility(
-                visible = nowPlaying != null,
-                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+            Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .fillMaxWidth(),
             ) {
-                nowPlaying?.let { current ->
-                    val progress = if (durationMs > 0L) {
-                        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                    } else {
-                        0f
+                AnimatedVisibility(
+                    visible = nowPlaying != null,
+                    enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                    exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+                    modifier = Modifier
+                        .then(if (showBottomNav) Modifier else Modifier.navigationBarsPadding())
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    nowPlaying?.let { current ->
+                        val progress = if (durationMs > 0L) {
+                            (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                        } else {
+                            0f
+                        }
+                        MiniPlayer(
+                            state = current,
+                            isPlaying = isPlaying,
+                            progress = progress,
+                            onOpenNowPlaying = { showNowPlaying = true },
+                            onTogglePlayPause = {
+                                val mc = controller ?: return@MiniPlayer
+                                if (mc.isPlaying) mc.pause() else mc.play()
+                            },
+                            onNext = ::skipNextTrack,
+                        )
                     }
-                    MiniPlayer(
-                        state = current,
-                        isPlaying = isPlaying,
-                        progress = progress,
-                        onOpenNowPlaying = { showNowPlaying = true },
-                        onTogglePlayPause = {
-                            val mc = controller ?: return@MiniPlayer
-                            if (mc.isPlaying) mc.pause() else mc.play()
+                }
+                if (showBottomNav) {
+                    SonoraBottomBar(
+                        selectedSection = mainSection,
+                        onSelectSection = { section ->
+                            mainSection = section
+                            activeDetail = null
+                            searchQuery = ""
+                            searchExpanded = false
                         },
-                        onNext = ::skipNextTrack,
                     )
                 }
             }
@@ -1816,9 +1937,6 @@ private fun LibraryTopBar(
     onCollapseSearch: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     searchPlaceholder: String,
-    showMainSwitcher: Boolean,
-    mainSection: MainSection,
-    onSelectMainSection: (MainSection) -> Unit,
     showLibraryTabs: Boolean,
     selectedTab: LibraryTab,
     onSelectTab: (LibraryTab) -> Unit,
@@ -2004,13 +2122,6 @@ private fun LibraryTopBar(
                     }
                 }
             }
-        }
-
-        if (showMainSwitcher) {
-            MainSectionSwitcher(
-                selectedSection = mainSection,
-                onSelectSection = onSelectMainSection,
-            )
         }
 
         if (showLibraryTabs) {
