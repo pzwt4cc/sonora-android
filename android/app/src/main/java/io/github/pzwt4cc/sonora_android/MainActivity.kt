@@ -1,9 +1,14 @@
 package io.github.pzwt4cc.sonora_android
 
 import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -41,7 +46,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,7 +53,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -58,6 +61,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,6 +90,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.sonora_ffi.checkStorage
 import uniffi.sonora_ffi.coreVersion
@@ -168,7 +173,7 @@ internal val SkipNextIcon: ImageVector by lazy {
     }
 }
 
-private val MusicNoteIcon: ImageVector by lazy {
+internal val MusicNoteIcon: ImageVector by lazy {
     vectorIcon("MusicNote") {
         path(fill = SolidColor(Color.White), pathFillType = PathFillType.NonZero) {
             moveTo(12f, 3f)
@@ -180,6 +185,58 @@ private val MusicNoteIcon: ImageVector by lazy {
             verticalLineTo(7f)
             horizontalLineTo(18f)
             verticalLineTo(3f)
+            close()
+        }
+    }
+}
+
+internal val SettingsIcon: ImageVector by lazy {
+    vectorIcon("Settings") {
+        path(fill = SolidColor(Color.White), pathFillType = PathFillType.NonZero) {
+            moveTo(19.14f, 12.94f)
+            curveTo(19.18f, 12.64f, 19.2f, 12.33f, 19.2f, 12f)
+            reflectiveCurveTo(19.18f, 11.36f, 19.14f, 11.06f)
+            lineTo(21.16f, 9.48f)
+            curveTo(21.34f, 9.34f, 21.39f, 9.07f, 21.28f, 8.87f)
+            lineTo(19.36f, 5.55f)
+            curveTo(19.24f, 5.33f, 18.99f, 5.26f, 18.77f, 5.33f)
+            lineTo(16.38f, 6.29f)
+            curveTo(15.88f, 5.91f, 15.35f, 5.59f, 14.76f, 5.35f)
+            lineTo(14.4f, 2.81f)
+            curveTo(14.36f, 2.57f, 14.16f, 2.4f, 13.92f, 2.4f)
+            horizontalLineTo(10.08f)
+            curveTo(9.84f, 2.4f, 9.64f, 2.57f, 9.6f, 2.81f)
+            lineTo(9.24f, 5.35f)
+            curveTo(8.65f, 5.59f, 8.12f, 5.92f, 7.62f, 6.29f)
+            lineTo(5.23f, 5.33f)
+            curveTo(5.01f, 5.25f, 4.76f, 5.33f, 4.64f, 5.55f)
+            lineTo(2.72f, 8.87f)
+            curveTo(2.61f, 9.08f, 2.66f, 9.34f, 2.84f, 9.48f)
+            lineTo(4.86f, 11.06f)
+            curveTo(4.82f, 11.36f, 4.8f, 11.69f, 4.8f, 12f)
+            reflectiveCurveTo(4.82f, 12.64f, 4.86f, 12.94f)
+            lineTo(2.84f, 14.52f)
+            curveTo(2.66f, 14.66f, 2.61f, 14.93f, 2.72f, 15.13f)
+            lineTo(4.64f, 18.45f)
+            curveTo(4.76f, 18.67f, 5.01f, 18.74f, 5.23f, 18.67f)
+            lineTo(7.62f, 17.71f)
+            curveTo(8.12f, 18.09f, 8.65f, 18.41f, 9.24f, 18.65f)
+            lineTo(9.6f, 21.19f)
+            curveTo(9.64f, 21.43f, 9.84f, 21.6f, 10.08f, 21.6f)
+            horizontalLineTo(13.92f)
+            curveTo(14.16f, 21.6f, 14.36f, 21.43f, 14.4f, 21.19f)
+            lineTo(14.76f, 18.65f)
+            curveTo(15.35f, 18.41f, 15.88f, 18.09f, 16.38f, 17.71f)
+            lineTo(18.77f, 18.67f)
+            curveTo(18.99f, 18.75f, 19.24f, 18.67f, 19.36f, 18.45f)
+            lineTo(21.28f, 15.13f)
+            curveTo(21.39f, 14.91f, 21.34f, 14.66f, 21.16f, 14.52f)
+            close()
+            moveTo(12f, 15.6f)
+            curveTo(10.01f, 15.6f, 8.4f, 13.99f, 8.4f, 12f)
+            reflectiveCurveTo(10.01f, 8.4f, 12f, 8.4f)
+            reflectiveCurveTo(15.6f, 10.01f, 15.6f, 12f)
+            reflectiveCurveTo(13.99f, 15.6f, 12f, 15.6f)
             close()
         }
     }
@@ -226,35 +283,6 @@ private val CloseIcon: ImageVector by lazy {
             lineTo(17.59f, 19f)
             lineTo(19f, 17.59f)
             lineTo(13.41f, 12f)
-            close()
-        }
-    }
-}
-
-private val InfoIcon: ImageVector by lazy {
-    vectorIcon("Info") {
-        path(fill = SolidColor(Color.White), pathFillType = PathFillType.NonZero) {
-            moveTo(11f, 7f)
-            horizontalLineTo(13f)
-            verticalLineTo(9f)
-            horizontalLineTo(11f)
-            close()
-            moveTo(11f, 11f)
-            horizontalLineTo(13f)
-            verticalLineTo(17f)
-            horizontalLineTo(11f)
-            close()
-            moveTo(12f, 2f)
-            curveTo(6.48f, 2f, 2f, 6.48f, 2f, 12f)
-            reflectiveCurveTo(6.48f, 22f, 12f, 22f)
-            reflectiveCurveTo(22f, 17.52f, 22f, 12f)
-            reflectiveCurveTo(17.52f, 2f, 12f, 2f)
-            close()
-            moveTo(12f, 20f)
-            curveTo(7.59f, 20f, 4f, 16.41f, 4f, 12f)
-            reflectiveCurveTo(7.59f, 4f, 12f, 4f)
-            reflectiveCurveTo(20f, 7.59f, 20f, 12f)
-            reflectiveCurveTo(16.41f, 20f, 12f, 20f)
             close()
         }
     }
@@ -325,12 +353,14 @@ internal fun formatDuration(durationMs: Long): String {
 @Composable
 private fun SonoraLibraryScreen() {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val dataDir = remember(context) { context.filesDir.absolutePath }
     val permission = remember { audioPermission() }
 
+    var settings by remember { mutableStateOf(SonoraPrefs.load(context)) }
     var version by remember { mutableStateOf("Loading...") }
     var storageStatus by remember { mutableStateOf("Checking...") }
-    var showInfoDialog by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     var showNowPlaying by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
 
@@ -349,12 +379,20 @@ private fun SonoraLibraryScreen() {
     var shuffleEnabled by remember { mutableStateOf(false) }
     var repeatMode by remember { mutableStateOf(Player.REPEAT_MODE_OFF) }
 
-    val filteredTracks = remember(tracks, searchQuery) {
+    val visibleTracks = remember(tracks, settings.hideShortTracks) {
+        if (settings.hideShortTracks) {
+            tracks.filter { it.durationMs >= 30_000L }
+        } else {
+            tracks
+        }
+    }
+
+    val filteredTracks = remember(visibleTracks, searchQuery) {
         val query = searchQuery.trim()
         if (query.isEmpty()) {
-            tracks
+            visibleTracks
         } else {
-            tracks.filter { track ->
+            visibleTracks.filter { track ->
                 track.title.contains(query, ignoreCase = true) ||
                     track.artist.contains(query, ignoreCase = true)
             }
@@ -388,6 +426,28 @@ private fun SonoraLibraryScreen() {
             tracks = withContext(Dispatchers.IO) {
                 LocalMusicScanner.scan(context.contentResolver)
             }
+        }
+    }
+
+    DisposableEffect(context, controller, settings.pauseOnNoisy) {
+        if (!settings.pauseOnNoisy) {
+            return@DisposableEffect onDispose {}
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                    controller?.pause()
+                }
+            }
+        }
+        ContextCompat.registerReceiver(
+            context,
+            receiver,
+            IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        onDispose {
+            runCatching { context.unregisterReceiver(receiver) }
         }
     }
 
@@ -484,9 +544,9 @@ private fun SonoraLibraryScreen() {
 
     fun playTrack(track: LocalTrack) {
         val mediaController = controller ?: return
-        val index = tracks.indexOfFirst { it.id == track.id }
+        val index = visibleTracks.indexOfFirst { it.id == track.id }
         if (index < 0) return
-        val items = tracks.map { it.toMediaItem() }
+        val items = visibleTracks.map { it.toMediaItem() }
         mediaController.setMediaItems(items, index, 0L)
         mediaController.prepare()
         mediaController.play()
@@ -506,9 +566,9 @@ private fun SonoraLibraryScreen() {
                 LibraryTopBar(
                     searchQuery = searchQuery,
                     onSearchQueryChange = { searchQuery = it },
-                    trackCount = tracks.size,
+                    trackCount = visibleTracks.size,
                     hasPermission = hasAudioPermission,
-                    onInfoClick = { showInfoDialog = true },
+                    onSettingsClick = { showSettings = true },
                 )
 
                 HorizontalDivider(color = SonoraRowDivider, thickness = 1.dp)
@@ -526,7 +586,7 @@ private fun SonoraLibraryScreen() {
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = if (tracks.isEmpty()) "No local audio files found" else "No matching tracks",
+                            text = if (visibleTracks.isEmpty()) "No local audio files found" else "No matching tracks",
                             style = MaterialTheme.typography.bodyMedium,
                             color = SonoraTextSecondary,
                         )
@@ -543,6 +603,7 @@ private fun SonoraLibraryScreen() {
                             TrackRow(
                                 index = index + 1,
                                 track = track,
+                                showIndex = settings.showTrackNumbers,
                                 isCurrent = isCurrent,
                                 isPlaying = isCurrent && isPlaying,
                                 onClick = { playTrack(track) },
@@ -590,6 +651,35 @@ private fun SonoraLibraryScreen() {
         }
 
         AnimatedVisibility(
+            visible = showSettings,
+            enter = slideInVertically(initialOffsetY = { it / 6 }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it / 6 }) + fadeOut(),
+        ) {
+            SettingsScreen(
+                settings = settings,
+                onSettingsChange = { updated ->
+                    settings = updated
+                    SonoraPrefs.save(context, updated)
+                },
+                trackCount = visibleTracks.size,
+                coreVersion = version,
+                storageStatus = storageStatus,
+                onRescanLibrary = {
+                    if (hasAudioPermission) {
+                        scope.launch {
+                            tracks = withContext(Dispatchers.IO) {
+                                LocalMusicScanner.scan(context.contentResolver)
+                            }
+                        }
+                    } else {
+                        permissionLauncher.launch(permission)
+                    }
+                },
+                onBack = { showSettings = false },
+            )
+        }
+
+        AnimatedVisibility(
             visible = showNowPlaying && nowPlaying != null,
             enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
             exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
@@ -602,6 +692,10 @@ private fun SonoraLibraryScreen() {
                     durationMs = durationMs,
                     shuffleEnabled = shuffleEnabled,
                     repeatMode = repeatMode,
+                    ambientBackdrop = settings.ambientBackdrop,
+                    dynamicAccent = settings.dynamicAccent,
+                    showTimeLeft = settings.showTimeLeft,
+                    keepScreenOn = settings.keepScreenOn,
                     onDismiss = { showNowPlaying = false },
                     onTogglePlayPause = {
                         val mc = controller ?: return@NowPlayingScreen
@@ -629,14 +723,6 @@ private fun SonoraLibraryScreen() {
             }
         }
     }
-
-    if (showInfoDialog) {
-        CoreInfoDialog(
-            coreVersion = version,
-            storageStatus = storageStatus,
-            onDismiss = { showInfoDialog = false },
-        )
-    }
 }
 
 @Composable
@@ -645,7 +731,7 @@ private fun LibraryTopBar(
     onSearchQueryChange: (String) -> Unit,
     trackCount: Int,
     hasPermission: Boolean,
-    onInfoClick: () -> Unit,
+    onSettingsClick: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -683,12 +769,12 @@ private fun LibraryTopBar(
             }
 
             IconButton(
-                onClick = onInfoClick,
+                onClick = onSettingsClick,
                 modifier = Modifier.size(36.dp),
             ) {
                 Icon(
-                    imageVector = InfoIcon,
-                    contentDescription = "Core info",
+                    imageVector = SettingsIcon,
+                    contentDescription = "Settings",
                     tint = SonoraTextSecondary,
                     modifier = Modifier.size(20.dp),
                 )
@@ -761,6 +847,7 @@ private fun LibraryTopBar(
 private fun TrackRow(
     index: Int,
     track: LocalTrack,
+    showIndex: Boolean,
     isCurrent: Boolean,
     isPlaying: Boolean,
     onClick: () -> Unit,
@@ -773,34 +860,43 @@ private fun TrackRow(
             .padding(horizontal = 14.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (isCurrent && isPlaying) {
-            Box(
-                modifier = Modifier.width(24.dp),
-                contentAlignment = Alignment.Center,
-            ) {
+        if (showIndex) {
+            if (isCurrent && isPlaying) {
                 Box(
+                    modifier = Modifier.width(24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(SonoraTextPrimary),
+                    )
+                }
+            } else {
+                Text(
+                    text = "$index",
+                    style = TextStyle(
+                        fontSize = 12.sp,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = if (isCurrent) SonoraTextPrimary else SonoraTextMuted,
+                    textAlign = TextAlign.End,
                     modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(SonoraTextPrimary),
+                        .width(24.dp)
+                        .padding(end = 6.dp),
                 )
             }
-        } else {
-            Text(
-                text = "$index",
-                style = TextStyle(
-                    fontSize = 12.sp,
-                    fontFeatureSettings = "tnum",
-                ),
-                color = if (isCurrent) SonoraTextPrimary else SonoraTextMuted,
-                textAlign = TextAlign.End,
+            Spacer(modifier = Modifier.width(6.dp))
+        } else if (isCurrent && isPlaying) {
+            Box(
                 modifier = Modifier
-                    .width(24.dp)
-                    .padding(end = 6.dp),
+                    .padding(end = 10.dp)
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(SonoraTextPrimary),
             )
         }
-
-        Spacer(modifier = Modifier.width(6.dp))
 
         AlbumArt(
             uri = track.albumArtUri,
@@ -1020,60 +1116,5 @@ private fun PermissionCard(
                 Text("Grant", color = SonoraTextPrimary)
             }
         }
-    }
-}
-
-@Composable
-private fun CoreInfoDialog(
-    coreVersion: String,
-    storageStatus: String,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = SonoraPopover,
-        titleContentColor = SonoraTextPrimary,
-        textContentColor = SonoraTextSecondary,
-        shape = RoundedCornerShape(10.dp),
-        title = {
-            Text(
-                text = "Sonora for Android",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                InfoLine(label = "Rust Core", value = coreVersion)
-                HorizontalDivider(color = SonoraRowDivider)
-                InfoLine(label = "SQLite Storage", value = storageStatus)
-                HorizontalDivider(color = SonoraRowDivider)
-                InfoLine(
-                    label = "License",
-                    value = "GPL-3.0-or-later (unofficial Android port)",
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close", color = SonoraTextPrimary)
-            }
-        },
-    )
-}
-
-@Composable
-private fun InfoLine(label: String, value: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-            text = label,
-            fontSize = 11.sp,
-            color = SonoraTextMuted,
-        )
-        Text(
-            text = value,
-            fontSize = 13.sp,
-            color = SonoraTextPrimary,
-        )
     }
 }

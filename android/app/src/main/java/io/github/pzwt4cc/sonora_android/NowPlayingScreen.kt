@@ -43,6 +43,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -69,6 +70,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -305,6 +307,10 @@ internal fun NowPlayingScreen(
     durationMs: Long,
     shuffleEnabled: Boolean,
     repeatMode: Int,
+    ambientBackdrop: Boolean,
+    dynamicAccent: Boolean,
+    showTimeLeft: Boolean,
+    keepScreenOn: Boolean,
     onDismiss: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onPrevious: () -> Unit,
@@ -314,6 +320,7 @@ internal fun NowPlayingScreen(
     onCycleRepeat: () -> Unit,
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     var isSeeking by remember { mutableStateOf(false) }
     var sliderFraction by remember { mutableFloatStateOf(0f) }
     var targetAccent by remember { mutableStateOf(SonoraProgressBar) }
@@ -322,6 +329,16 @@ internal fun NowPlayingScreen(
         targetValue = dragOffsetY,
         label = "nowPlayingDragOffset",
     )
+
+    DisposableEffect(view, keepScreenOn) {
+        val previous = view.keepScreenOn
+        if (keepScreenOn) {
+            view.keepScreenOn = true
+        }
+        onDispose {
+            view.keepScreenOn = previous
+        }
+    }
 
     val coverScale by animateFloatAsState(
         targetValue = if (isPlaying) 1.0f else 0.94f,
@@ -332,9 +349,9 @@ internal fun NowPlayingScreen(
         label = "coverPauseScale",
     )
 
-    LaunchedEffect(state.artworkUri) {
+    LaunchedEffect(state.artworkUri, dynamicAccent) {
         val uri = state.artworkUri
-        if (uri == null) {
+        if (!dynamicAccent || uri == null) {
             targetAccent = SonoraProgressBar
             return@LaunchedEffect
         }
@@ -379,6 +396,12 @@ internal fun NowPlayingScreen(
         clampedPosition
     }
 
+    val endClockText = if (showTimeLeft && safeDuration > 0L) {
+        "-${formatDuration((safeDuration - displayedPositionMs).coerceAtLeast(0L))}"
+    } else {
+        formatDuration(safeDuration)
+    }
+
     BackHandler(onBack = onDismiss)
 
     // Root container intentionally has NO clickable() so empty space never triggers a ripple.
@@ -409,42 +432,44 @@ internal fun NowPlayingScreen(
                 }
             },
     ) {
-        Crossfade(
-            targetState = state.artworkUri,
-            animationSpec = tween(durationMillis = 480),
-            label = "ambientBackdrop",
-            modifier = Modifier.fillMaxSize(),
-        ) { artworkUri ->
-            if (artworkUri != null) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(artworkUri)
-                        .build(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .blur(72.dp)
-                        .alpha(0.36f),
-                )
+        if (ambientBackdrop) {
+            Crossfade(
+                targetState = state.artworkUri,
+                animationSpec = tween(durationMillis = 480),
+                label = "ambientBackdrop",
+                modifier = Modifier.fillMaxSize(),
+            ) { artworkUri ->
+                if (artworkUri != null) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(artworkUri)
+                            .build(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .blur(72.dp)
+                            .alpha(0.36f),
+                    )
+                }
             }
-        }
 
-        // Deep vignette overlay matches Sonora ambient backdrop readability.
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            SonoraBg.copy(alpha = 0.62f),
-                            SonoraBg.copy(alpha = 0.74f),
-                            SonoraBg.copy(alpha = 0.90f),
-                            SonoraBg.copy(alpha = 0.98f),
+            // Deep vignette overlay matches Sonora ambient backdrop readability.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                SonoraBg.copy(alpha = 0.62f),
+                                SonoraBg.copy(alpha = 0.74f),
+                                SonoraBg.copy(alpha = 0.90f),
+                                SonoraBg.copy(alpha = 0.98f),
+                            ),
                         ),
                     ),
-                ),
-        )
+            )
+        }
 
         Column(
             modifier = Modifier
@@ -558,7 +583,7 @@ internal fun NowPlayingScreen(
                         color = SonoraTextSecondary,
                     )
                     Text(
-                        text = formatDuration(safeDuration),
+                        text = endClockText,
                         style = TextStyle(
                             fontSize = 12.sp,
                             fontFeatureSettings = "tnum",
