@@ -5,7 +5,6 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,6 +13,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,7 +22,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -62,9 +62,30 @@ private const val KEY_DYNAMIC_ACCENT = "dynamic_accent"
 private const val KEY_SHOW_TIME_LEFT = "show_time_left"
 private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
 private const val KEY_PAUSE_ON_NOISY = "pause_on_noisy"
+private const val KEY_MUSIC_PROVIDER = "music_provider"
+
+internal const val PROVIDER_OFFLINE = "offline"
 
 private const val SOURCE_URL = "https://github.com/sonorahq/sonora"
+private const val FORK_URL = "https://github.com/pzwt4cc/sonora-android"
 private const val LICENSE_URL = "https://www.gnu.org/licenses/gpl-3.0.html"
+
+internal enum class MusicProviderOption(val slug: String, val label: String) {
+    Offline(PROVIDER_OFFLINE, "Офлайн (Локальная библиотека)"),
+    YouTubeMusic("youtube", "YouTube Music"),
+    Spotify("spotify", "Spotify"),
+    AppleMusic("apple", "Apple Music"),
+    Tidal("tidal", "TIDAL"),
+    Deezer("deezer", "Deezer"),
+    Subsonic("subsonic", "Subsonic"),
+    Jellyfin("jellyfin", "Jellyfin"),
+    Plex("plex", "Plex");
+
+    companion object {
+        fun fromSlug(slug: String?): MusicProviderOption =
+            entries.firstOrNull { it.slug == slug } ?: Offline
+    }
+}
 
 internal data class SonoraSettingsState(
     val hideShortTracks: Boolean = false,
@@ -74,11 +95,15 @@ internal data class SonoraSettingsState(
     val showTimeLeft: Boolean = false,
     val keepScreenOn: Boolean = false,
     val pauseOnNoisy: Boolean = true,
+    val musicProvider: String = PROVIDER_OFFLINE,
 )
 
 internal object SonoraPrefs {
     fun load(context: Context): SonoraSettingsState {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val provider = prefs.getString(KEY_MUSIC_PROVIDER, PROVIDER_OFFLINE)
+            ?.takeIf { it.isNotBlank() }
+            ?: PROVIDER_OFFLINE
         return SonoraSettingsState(
             hideShortTracks = prefs.getBoolean(KEY_HIDE_SHORT, false),
             showTrackNumbers = prefs.getBoolean(KEY_TRACK_NUMBERS, true),
@@ -87,6 +112,7 @@ internal object SonoraPrefs {
             showTimeLeft = prefs.getBoolean(KEY_SHOW_TIME_LEFT, false),
             keepScreenOn = prefs.getBoolean(KEY_KEEP_SCREEN_ON, false),
             pauseOnNoisy = prefs.getBoolean(KEY_PAUSE_ON_NOISY, true),
+            musicProvider = MusicProviderOption.fromSlug(provider).slug,
         )
     }
 
@@ -100,6 +126,7 @@ internal object SonoraPrefs {
             .putBoolean(KEY_SHOW_TIME_LEFT, state.showTimeLeft)
             .putBoolean(KEY_KEEP_SCREEN_ON, state.keepScreenOn)
             .putBoolean(KEY_PAUSE_ON_NOISY, state.pauseOnNoisy)
+            .putString(KEY_MUSIC_PROVIDER, state.musicProvider)
             .apply()
     }
 }
@@ -249,6 +276,15 @@ internal fun SettingsScreen(
             ) {
                 when (selectedTab) {
                     SettingsTabItem.General -> {
+                        SettingsGroup(title = "Provider") {
+                            ProviderSelectorSection(
+                                selectedProvider = MusicProviderOption.fromSlug(settings.musicProvider),
+                                onSelectProvider = { option ->
+                                    onSettingsChange(settings.copy(musicProvider = option.slug))
+                                },
+                            )
+                        }
+
                         SettingsGroup(title = "Library") {
                             SettingsSwitchRow(
                                 title = "Hide short clips",
@@ -354,21 +390,12 @@ internal fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(60.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(Color(0xFFFAFAFA))
-                                    .border(1.dp, Color(0xFFE4E4E4), RoundedCornerShape(16.dp)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                // Strip adaptive icon outer padding (108dp canvas -> 72dp visible area = 1.5x).
-                                Image(
-                                    painter = painterResource(R.drawable.ic_launcher_foreground),
-                                    contentDescription = "Sonora",
-                                    modifier = Modifier.requiredSize(92.dp),
-                                )
-                            }
+                            Icon(
+                                painter = painterResource(R.drawable.ic_sonora_music_note),
+                                contentDescription = "Sonora",
+                                tint = SonoraTextPrimary,
+                                modifier = Modifier.size(34.dp),
+                            )
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
                                     text = "Sonora",
@@ -409,6 +436,12 @@ internal fun SettingsScreen(
                                 title = "Source code",
                                 subtitle = "github.com/sonorahq/sonora",
                                 onClick = { openUrl(SOURCE_URL) },
+                            )
+                            SettingsDivider()
+                            SettingsLinkRow(
+                                title = "Android fork",
+                                subtitle = "github.com/pzwt4cc/sonora-android",
+                                onClick = { openUrl(FORK_URL) },
                             )
                             SettingsDivider()
                             SettingsLinkRow(
@@ -642,5 +675,80 @@ private fun SettingsLinkRow(
             tint = SonoraTextSecondary,
             modifier = Modifier.size(16.dp),
         )
+    }
+}
+
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProviderSelectorSection(
+    selectedProvider: MusicProviderOption,
+    onSelectProvider: (MusicProviderOption) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = "Источник музыки",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = SonoraTextPrimary,
+            )
+            Text(
+                text = "Активный режим: ${selectedProvider.label}",
+                fontSize = 12.sp,
+                color = SonoraTextSecondary,
+            )
+        }
+
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            MusicProviderOption.entries.forEach { option ->
+                val selected = option == selectedProvider
+                Surface(
+                    shape = RoundedCornerShape(7.dp),
+                    color = if (selected) SonoraTextPrimary else SonoraSurface,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (selected) SonoraTextPrimary else SonoraBorder,
+                    ),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .clickable { onSelectProvider(option) },
+                ) {
+                    Text(
+                        text = option.label,
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (selected) SonoraBg else SonoraTextSecondary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
+
+        if (selectedProvider != MusicProviderOption.Offline) {
+            Surface(
+                shape = RoundedCornerShape(7.dp),
+                color = SonoraSurface,
+                border = BorderStroke(1.dp, SonoraBorder),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = "Выбран ${selectedProvider.label}. Будет использован для онлайн-поиска и потока на следующем этапе.",
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = SonoraTextSecondary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                )
+            }
+        }
     }
 }
