@@ -9,7 +9,7 @@ use std::sync::{Mutex, OnceLock};
 pub use auth::{AuthActionResult, AuthStartChallenge, ProviderSessionSummary};
 pub use lyrics::{LyricsData, LyricsLine};
 pub use playlists::PlaylistRecord;
-pub use provider::{RemoteTrack, SonoraError};
+pub use provider::{RemoteTrack, SonoraError, StreamInfo};
 
 uniffi::setup_scaffolding!();
 
@@ -186,4 +186,13 @@ pub fn search_provider_tracks(
     query: String,
 ) -> Result<Vec<RemoteTrack>, SonoraError> {
     provider::search_provider_tracks_impl(&data_dir, &provider, &query)
+}
+
+#[uniffi::export]
+pub fn resolve_track_stream(track_id: String, provider: String) -> Result<StreamInfo, SonoraError> {
+    let Some(dir) = DATA_DIR.get() else {
+        return Err(SonoraError::NotSignedIn { provider });
+    };
+    let dir_str = dir.to_string_lossy();
+    provider::resolve_track_stream_impl(&dir_str, &track_id, &provider)
 }

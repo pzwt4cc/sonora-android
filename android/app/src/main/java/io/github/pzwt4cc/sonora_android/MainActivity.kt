@@ -94,13 +94,17 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import androidx.media3.common.PlaybackException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.sonora_ffi.PlaylistRecord
 import uniffi.sonora_ffi.RemoteTrack
 import uniffi.sonora_ffi.SonoraException
+import uniffi.sonora_ffi.StreamInfo
 import uniffi.sonora_ffi.addTrackToPlaylist
 import uniffi.sonora_ffi.checkStorage
 import uniffi.sonora_ffi.coreVersion
@@ -110,6 +114,7 @@ import uniffi.sonora_ffi.fetchProviderLibrary
 import uniffi.sonora_ffi.getPlaylists
 import uniffi.sonora_ffi.getSignedInProviders
 import uniffi.sonora_ffi.removeTrackFromPlaylist
+import uniffi.sonora_ffi.resolveTrackStream
 import uniffi.sonora_ffi.searchProviderTracks
 
 // Exact neutral palette from crates/ui/src/theme.rs (Theme::dark).
@@ -242,6 +247,11 @@ private fun SonoraLibraryScreen() {
     var remoteError by remember { mutableStateOf<String?>(null) }
     var remoteRefreshNonce by remember { mutableIntStateOf(0) }
     var remoteSearchNonce by remember { mutableIntStateOf(0) }
+    var resolvingRemoteTrackId by remember { mutableStateOf<String?>(null) }
+    var remotePlayJob by remember { mutableStateOf<Job?>(null) }
+    var activeRemoteQueue by remember { mutableStateOf<List<RemoteTrack>>(emptyList()) }
+    var activeRemoteIndex by remember { mutableIntStateOf(-1) }
+    var remoteEndedNonce by remember { mutableIntStateOf(0) }
 
     var hasAudioPermission by remember {
         mutableStateOf(
@@ -483,6 +493,9 @@ private fun SonoraLibraryScreen() {
                     durationMs = mc.duration.takeIf { it > 0L } ?: 0L
                     positionMs = mc.currentPosition.coerceAtLeast(0L)
                 }
+                if (playbackState == Player.STATE_ENDED) {
+                    remoteEndedNonce++
+                }
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -507,6 +520,14 @@ private fun SonoraLibraryScreen() {
 
             override fun onRepeatModeChanged(mode: Int) {
                 repeatMode = mode
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                Toast.makeText(
+                    context,
+                    error.localizedMessage ?: "Playback failed",
+                    Toast.LENGTH_SHORT,
+                ).show()
             }
         }
 
@@ -549,10 +570,104 @@ private fun SonoraLibraryScreen() {
     fun playQueue(queue: List<LocalTrack>, startIndex: Int) {
         val mediaController = controller ?: return
         if (queue.isEmpty() || startIndex !in queue.indices) return
+        remotePlayJob?.cancel()
+        resolvingRemoteTrackId = null
+        activeRemoteQueue = emptyList()
+        activeRemoteIndex = -1
         val items = queue.map { it.toMediaItem() }
         mediaController.setMediaItems(items, startIndex, 0L)
         mediaController.prepare()
         mediaController.play()
+    }
+
+    fun playRemoteTrack(queue: List<RemoteTrack>, startIndex: Int) {
+        val mediaController = controller ?: return
+        if (queue.isEmpty() || startIndex !in queue.indices) return
+        val track = queue[startIndex]
+        remotePlayJob?.cancel()
+        activeRemoteQueue = queue
+        activeRemoteIndex = startIndex
+        resolvingRemoteTrackId = track.id
+        lateinit var launched: Job
+        launched = scope.launch {
+            try {
+                val streamInfo: StreamInfo = withContext(Dispatchers.IO) {
+                    resolveTrackStream(track.id, track.provider)
+                }
+                PlaybackService.registerStreamHeaders(streamInfo.url, streamInfo.headers)
+                val metadata = MediaMetadata.Builder()
+                    .setTitle(track.title)
+                    .setArtist(track.artist.ifBlank { null })
+                    .setAlbumTitle(track.album.ifBlank { null })
+                    .apply {
+                        track.artworkUrl
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { setArtworkUri(Uri.parse(it)) }
+                    }
+                    .build()
+                val item = MediaItem.Builder()
+                    .setMediaId(track.id)
+                    .setUri(streamInfo.url)
+                    .apply {
+                        streamInfo.mimeType
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { setMimeType(it) }
+                    }
+                    .setMediaMetadata(metadata)
+                    .build()
+                mediaController.setMediaItem(item)
+                mediaController.prepare()
+                mediaController.play()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
+                Toast.makeText(
+                    context,
+                    formatSonoraError(err, strings),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } finally {
+                if (remotePlayJob === launched) {
+                    resolvingRemoteTrackId = null
+                }
+            }
+        }
+        remotePlayJob = launched
+    }
+
+    fun skipNextTrack() {
+        val mc = controller ?: return
+        if (mc.hasNextMediaItem()) {
+            mc.seekToNextMediaItem()
+        } else if (activeRemoteQueue.isNotEmpty() && activeRemoteIndex + 1 in activeRemoteQueue.indices) {
+            playRemoteTrack(activeRemoteQueue, activeRemoteIndex + 1)
+        }
+    }
+
+    fun skipPreviousTrack() {
+        val mc = controller ?: return
+        if (mc.currentPosition > 3_000L) {
+            mc.seekTo(0L)
+        } else if (mc.hasPreviousMediaItem()) {
+            mc.seekToPreviousMediaItem()
+        } else if (activeRemoteQueue.isNotEmpty() && activeRemoteIndex - 1 in activeRemoteQueue.indices) {
+            playRemoteTrack(activeRemoteQueue, activeRemoteIndex - 1)
+        } else {
+            mc.seekTo(0L)
+        }
+    }
+
+    LaunchedEffect(remoteEndedNonce) {
+        if (remoteEndedNonce == 0) return@LaunchedEffect
+        val mc = controller ?: return@LaunchedEffect
+        if (!mc.hasNextMediaItem() && activeRemoteQueue.isNotEmpty()) {
+            val nextIdx = activeRemoteIndex + 1
+            if (nextIdx in activeRemoteQueue.indices) {
+                playRemoteTrack(activeRemoteQueue, nextIdx)
+            } else if (repeatMode == Player.REPEAT_MODE_ALL) {
+                playRemoteTrack(activeRemoteQueue, 0)
+            }
+        }
     }
 
     fun refreshPlaylists() {
@@ -715,6 +830,9 @@ private fun SonoraLibraryScreen() {
                             isLoading = isRemoteBusy,
                             isSearchActive = isRemoteSearchActive,
                             errorMessage = remoteError,
+                            nowPlayingId = nowPlaying?.mediaId,
+                            isPlaying = isPlaying,
+                            resolvingTrackId = resolvingRemoteTrackId,
                             showTrackNumbers = settings.showTrackNumbers,
                             compactRows = settings.compactTrackList,
                             showCovers = settings.showListCovers,
@@ -726,12 +844,8 @@ private fun SonoraLibraryScreen() {
                                     remoteRefreshNonce++
                                 }
                             },
-                            onTrackClick = {
-                                Toast.makeText(
-                                    context,
-                                    strings.remotePlaybackPending,
-                                    Toast.LENGTH_SHORT,
-                                ).show()
+                            onTrackClick = { idx ->
+                                playRemoteTrack(displayedRemoteTracks, idx)
                             },
                         )
                     } else if (!hasAudioPermission && selectedTab != LibraryTab.Playlists) {
@@ -849,7 +963,7 @@ private fun SonoraLibraryScreen() {
                             val mc = controller ?: return@MiniPlayer
                             if (mc.isPlaying) mc.pause() else mc.play()
                         },
-                        onNext = { controller?.seekToNextMediaItem() },
+                        onNext = ::skipNextTrack,
                     )
                 }
             }
@@ -907,8 +1021,8 @@ private fun SonoraLibraryScreen() {
                         val mc = controller ?: return@NowPlayingScreen
                         if (mc.isPlaying) mc.pause() else mc.play()
                     },
-                    onPrevious = { controller?.seekToPreviousMediaItem() },
-                    onNext = { controller?.seekToNextMediaItem() },
+                    onPrevious = ::skipPreviousTrack,
+                    onNext = ::skipNextTrack,
                     onSeekTo = { targetMs ->
                         controller?.seekTo(targetMs)
                         positionMs = targetMs
@@ -1228,12 +1342,15 @@ private fun RemoteLibraryContent(
     isLoading: Boolean,
     isSearchActive: Boolean,
     errorMessage: String?,
+    nowPlayingId: String?,
+    isPlaying: Boolean,
+    resolvingTrackId: String?,
     showTrackNumbers: Boolean,
     compactRows: Boolean,
     showCovers: Boolean,
     bottomPadding: Dp,
     onRetry: () -> Unit,
-    onTrackClick: (RemoteTrack) -> Unit,
+    onTrackClick: (Int) -> Unit,
 ) {
     val strings = LocalAppStrings.current
     Column(modifier = Modifier.fillMaxSize()) {
@@ -1325,13 +1442,17 @@ private fun RemoteLibraryContent(
                         tracks,
                         key = { index, track -> "${track.provider}:${track.id}:$index" },
                     ) { index, track ->
+                        val isCurrent = nowPlayingId == track.id
                         RemoteTrackRow(
                             index = index + 1,
                             track = track,
                             showIndex = showTrackNumbers,
                             compact = compactRows,
                             showCover = showCovers,
-                            onClick = { onTrackClick(track) },
+                            isCurrent = isCurrent,
+                            isPlaying = isCurrent && isPlaying,
+                            isResolving = resolvingTrackId == track.id,
+                            onClick = { onTrackClick(index) },
                         )
                         if (index < tracks.lastIndex) {
                             HorizontalDivider(
@@ -1354,6 +1475,9 @@ private fun RemoteTrackRow(
     showIndex: Boolean,
     compact: Boolean,
     showCover: Boolean,
+    isCurrent: Boolean,
+    isPlaying: Boolean,
+    isResolving: Boolean,
     onClick: () -> Unit,
 ) {
     val verticalPad = if (compact) 6.dp else 9.dp
@@ -1369,24 +1493,47 @@ private fun RemoteTrackRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .background(if (isCurrent) SonoraSurface else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = verticalPad),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (showIndex) {
-            Text(
-                text = "$index",
-                style = TextStyle(
-                    fontSize = 12.sp,
-                    fontFeatureSettings = "tnum",
-                ),
-                color = SonoraTextMuted,
-                textAlign = TextAlign.End,
-                modifier = Modifier
-                    .width(24.dp)
-                    .padding(end = 6.dp),
-            )
+            if (isCurrent && isPlaying) {
+                Box(
+                    modifier = Modifier.width(24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(SonoraTextPrimary),
+                    )
+                }
+            } else {
+                Text(
+                    text = "$index",
+                    style = TextStyle(
+                        fontSize = 12.sp,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = if (isCurrent) SonoraTextPrimary else SonoraTextMuted,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier
+                        .width(24.dp)
+                        .padding(end = 6.dp),
+                )
+            }
             Spacer(modifier = Modifier.width(6.dp))
+        } else if (isCurrent && isPlaying) {
+            Box(
+                modifier = Modifier
+                    .padding(end = 10.dp)
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(SonoraTextPrimary),
+            )
         }
 
         if (showCover) {
@@ -1395,7 +1542,7 @@ private fun RemoteTrackRow(
                 modifier = Modifier.size(coverSize),
                 cornerRadius = if (compact) 5.dp else 6.dp,
                 iconSize = if (compact) 15.dp else 18.dp,
-                isActive = false,
+                isActive = isCurrent,
             )
             Spacer(modifier = Modifier.width(12.dp))
         }
@@ -1407,7 +1554,7 @@ private fun RemoteTrackRow(
             Text(
                 text = track.title,
                 fontSize = titleSize,
-                fontWeight = FontWeight.Medium,
+                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
                 color = SonoraTextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1421,7 +1568,14 @@ private fun RemoteTrackRow(
             )
         }
 
-        if (durationMs > 0L) {
+        if (isResolving) {
+            Spacer(modifier = Modifier.width(12.dp))
+            CircularProgressIndicator(
+                modifier = Modifier.size(14.dp),
+                strokeWidth = 1.5.dp,
+                color = SonoraTextPrimary,
+            )
+        } else if (durationMs > 0L) {
             Spacer(modifier = Modifier.width(12.dp))
             Text(
                 text = formatDuration(durationMs),
@@ -1429,7 +1583,7 @@ private fun RemoteTrackRow(
                     fontSize = 12.sp,
                     fontFeatureSettings = "tnum",
                 ),
-                color = SonoraTextMuted,
+                color = if (isCurrent) SonoraTextPrimary else SonoraTextMuted,
             )
         }
     }

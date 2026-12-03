@@ -1,5 +1,8 @@
+use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 use sha1::{Digest as _, Sha1};
 
@@ -57,6 +60,13 @@ pub struct RemoteTrack {
     pub duration_ms: u64,
     pub artwork_url: Option<String>,
     pub provider: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct StreamInfo {
+    pub url: String,
+    pub headers: HashMap<String, String>,
+    pub mime_type: Option<String>,
 }
 
 pub(crate) fn fetch_provider_library_impl(
@@ -214,6 +224,76 @@ pub(crate) fn search_provider_tracks_impl(
         ("plex", StoredSession::Plex { token, .. }) => {
             plex_search(client, data_dir, &token, trimmed)
         }
+        _ => Err(SonoraError::UnsupportedProvider {
+            provider: provider.to_string(),
+        }),
+    }
+}
+
+pub(crate) fn resolve_track_stream_impl(
+    data_dir: &str,
+    track_id: &str,
+    provider: &str,
+) -> Result<StreamInfo, SonoraError> {
+    let tid = track_id.trim();
+    if tid.is_empty() {
+        return Err(SonoraError::Parse {
+            reason: "empty track id".to_string(),
+        });
+    }
+    let Some(session) = load_session(data_dir, provider) else {
+        return Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        });
+    };
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    match (provider, session) {
+        ("youtube", StoredSession::Youtube { cookies }) => youtube_stream(client, &cookies, tid),
+        (
+            "tidal",
+            StoredSession::Tidal {
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            },
+        ) => {
+            let (token, _, cc) = tidal_valid_token(
+                client,
+                data_dir,
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            )?;
+            tidal_stream(client, &token, &cc, tid)
+        }
+        (
+            "subsonic",
+            StoredSession::Subsonic {
+                server,
+                username,
+                token,
+                salt,
+            },
+        ) => subsonic_stream(&server, &username, &token, &salt, tid),
+        (
+            "jellyfin",
+            StoredSession::Jellyfin {
+                server,
+                token,
+                device_id,
+                ..
+            },
+        ) => jellyfin_stream(&server, &token, &device_id, tid),
+        ("plex", StoredSession::Plex { token, .. }) => plex_stream(client, data_dir, &token, tid),
+        ("spotify", _) | ("apple", _) | ("deezer", _) => Err(SonoraError::UnsupportedProvider {
+            provider: format!("{provider} uses encrypted/DRM streams not yet supported on Android"),
+        }),
         _ => Err(SonoraError::UnsupportedProvider {
             provider: provider.to_string(),
         }),
@@ -1703,6 +1783,441 @@ fn json_id(v: &Value) -> Option<String> {
         .or_else(|| v.as_i64().map(|n| n.to_string()))
 }
 
+
+fn youtube_player_request(
+    client: &reqwest::blocking::Client,
+    client_name: &str,
+    client_version: &str,
+    client_id: &str,
+    user_agent: &str,
+    extra_client: Value,
+    video_id: &str,
+    visitor_data: Option<&str>,
+    cookies: Option<&str>,
+) -> Result<Value, SonoraError> {
+    const YT_WEB_ORIGIN: &str = "https://www.youtube.com";
+    let mut client_obj = json!({
+        "hl": "en",
+        "gl": "US",
+        "clientName": client_name,
+        "clientVersion": client_version,
+        "userAgent": user_agent,
+        "utcOffsetMinutes": 0,
+    });
+    if let Some(v) = visitor_data.filter(|v| !v.is_empty()) {
+        client_obj["visitorData"] = Value::String(v.to_string());
+    }
+    if let (Some(target), Some(extra)) = (client_obj.as_object_mut(), extra_client.as_object()) {
+        for (k, v) in extra {
+            target.insert(k.clone(), v.clone());
+        }
+    }
+    let payload = json!({
+        "context": {
+            "client": client_obj,
+            "user": { "enableSafetyMode": false, "lockedSafetyMode": false },
+            "request": { "useSsl": true, "internalExperimentFlags": [] },
+        },
+        "videoId": video_id,
+        "contentCheckOk": true,
+        "racyCheckOk": true,
+    });
+    let mut req = client
+        .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false&alt=json")
+        .header("Accept", "*/*")
+        .header("Accept-Language", "*")
+        .header("Content-Type", "application/json")
+        .header("Origin", YT_WEB_ORIGIN)
+        .header("User-Agent", user_agent)
+        .header("X-Youtube-Client-Name", client_id)
+        .header("X-Youtube-Client-Version", client_version)
+        .json(&payload);
+    if let Some(v) = visitor_data.filter(|v| !v.is_empty()) {
+        req = req.header("X-Goog-Visitor-Id", v);
+    }
+    if let Some(ck) = cookies.filter(|c| !c.is_empty()) {
+        if let Some(sapisid) = ck
+            .split(';')
+            .filter_map(|p| p.trim().split_once('='))
+            .find_map(|(k, v)| {
+                let k = k.trim();
+                let v = v.trim();
+                ((k == "SAPISID" || k == "__Secure-3PAPISID") && !v.is_empty()).then_some(v)
+            })
+        {
+            let stamp = now_secs();
+            let digest = Sha1::digest(format!("{stamp} {sapisid} {YT_WEB_ORIGIN}").as_bytes());
+            let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+            req = req
+                .header("Cookie", ck)
+                .header("Authorization", format!("SAPISIDHASH {stamp}_{hex}"))
+                .header("X-Origin", YT_WEB_ORIGIN)
+                .header("X-Goog-AuthUser", "0");
+        }
+    }
+    let resp = req.send().map_err(|e| SonoraError::Network {
+        reason: format!("YouTube player request failed: {e}"),
+    })?;
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(SonoraError::Network {
+            reason: format!("YouTube player returned {status}"),
+        });
+    }
+    resp.json().map_err(|e| SonoraError::Parse {
+        reason: format!("YouTube player JSON error: {e}"),
+    })
+}
+
+fn select_youtube_direct_audio(player: &Value, user_agent: &str) -> Result<StreamInfo, SonoraError> {
+    let status = player
+        .pointer("/playabilityStatus/status")
+        .and_then(Value::as_str)
+        .unwrap_or("UNKNOWN");
+    if status != "OK" {
+        let reason = player
+            .pointer("/playabilityStatus/reason")
+            .and_then(Value::as_str)
+            .unwrap_or(status);
+        return Err(SonoraError::Parse {
+            reason: format!("YouTube track unavailable: {reason}"),
+        });
+    }
+    let formats = player
+        .pointer("/streamingData/adaptiveFormats")
+        .and_then(Value::as_array)
+        .or_else(|| player.pointer("/streamingData/formats").and_then(Value::as_array))
+        .ok_or_else(|| SonoraError::Parse {
+            reason: "YouTube player response contains no formats".to_string(),
+        })?;
+    let mut best: Option<(bool, u64, String, Option<String>)> = None;
+    for fmt in formats {
+        let Some(mime) = fmt.get("mimeType").and_then(Value::as_str) else {
+            continue;
+        };
+        if !mime.starts_with("audio/") {
+            continue;
+        }
+        let Some(url) = fmt.get("url").and_then(Value::as_str) else {
+            continue;
+        };
+        if url.is_empty() {
+            continue;
+        }
+        let is_aac = mime.contains("mp4a");
+        let bitrate = fmt.get("bitrate").and_then(Value::as_u64).unwrap_or(0);
+        let base_mime = mime.split(';').next().map(|s| s.trim().to_string());
+        let replace = match &best {
+            None => true,
+            Some((best_aac, best_bitrate, _, _)) => {
+                (is_aac && !*best_aac) || (is_aac == *best_aac && bitrate > *best_bitrate)
+            }
+        };
+        if replace {
+            best = Some((is_aac, bitrate, url.to_string(), base_mime));
+        }
+    }
+    let (_, _, url, mime_type) = best.ok_or_else(|| SonoraError::Parse {
+        reason: "YouTube returned no direct audio stream URL".to_string(),
+    })?;
+    let mut headers = HashMap::new();
+    headers.insert("User-Agent".to_string(), user_agent.to_string());
+    headers.insert("Origin".to_string(), "https://www.youtube.com".to_string());
+    headers.insert("Referer".to_string(), "https://www.youtube.com/".to_string());
+    Ok(StreamInfo {
+        url,
+        headers,
+        mime_type,
+    })
+}
+
+fn youtube_stream(
+    client: &reqwest::blocking::Client,
+    cookies: &str,
+    video_id: &str,
+) -> Result<StreamInfo, SonoraError> {
+    // 1. Desktop Sonora uses VISIONOS guest client first because it yields direct un-ciphered URLs.
+    const VISIONOS_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+    let visionos_extra = json!({
+        "deviceMake": "Apple",
+        "deviceModel": "RealityDevice17,1",
+        "osName": "visionOS",
+        "osVersion": "26.5.23O471",
+    });
+    if let Ok(mut body) = youtube_player_request(
+        client,
+        "VISIONOS",
+        "1.02",
+        "101",
+        VISIONOS_UA,
+        visionos_extra.clone(),
+        video_id,
+        None,
+        None,
+    ) {
+        if body.pointer("/playabilityStatus/status").and_then(Value::as_str) == Some("LOGIN_REQUIRED")
+            && let Some(visitor) = body
+                .pointer("/responseContext/visitorData")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+            && let Ok(retried) = youtube_player_request(
+                client,
+                "VISIONOS",
+                "1.02",
+                "101",
+                VISIONOS_UA,
+                visionos_extra,
+                video_id,
+                Some(&visitor),
+                None,
+            )
+        {
+            body = retried;
+        }
+        if let Ok(info) = select_youtube_direct_audio(&body, VISIONOS_UA) {
+            return Ok(info);
+        }
+    }
+
+    // 2. Fallback to iOS client (supports authenticated cookies for age/member-gated tracks).
+    const IOS_UA: &str = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)";
+    let ios_extra = json!({
+        "deviceMake": "Apple",
+        "deviceModel": "iPhone16,2",
+        "osName": "iOS",
+        "osVersion": "18.3.2.22D82",
+    });
+    let ios_body = youtube_player_request(
+        client,
+        "IOS",
+        "20.10.4",
+        "5",
+        IOS_UA,
+        ios_extra,
+        video_id,
+        None,
+        Some(cookies),
+    )?;
+    select_youtube_direct_audio(&ios_body, IOS_UA)
+}
+
+fn decode_tidal_manifest_url(mime: &str, encoded: &str) -> Result<(String, Option<String>), SonoraError> {
+    let raw = STANDARD
+        .decode(encoded.trim())
+        .map_err(|e| SonoraError::Parse {
+            reason: format!("TIDAL manifest base64 error: {e}"),
+        })?;
+    if mime == "application/vnd.tidal.bts" {
+        let body: Value = serde_json::from_slice(&raw).map_err(|e| SonoraError::Parse {
+            reason: format!("TIDAL BTS JSON error: {e}"),
+        })?;
+        let enc = body
+            .get("encryptionType")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if !enc.is_empty() && enc != "NONE" {
+            return Err(SonoraError::Parse {
+                reason: format!("TIDAL track encrypted ({enc})"),
+            });
+        }
+        let url = body
+            .get("urls")
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.first())
+            .and_then(Value::as_str)
+            .ok_or_else(|| SonoraError::Parse {
+                reason: "TIDAL manifest returned no URL".to_string(),
+            })?;
+        let codecs = body
+            .get("codecs")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let mime_type = match codecs {
+            "flac" => Some("audio/flac".to_string()),
+            c if c.starts_with("mp4a") => Some("audio/mp4".to_string()),
+            _ => None,
+        };
+        return Ok((url.to_string(), mime_type));
+    }
+    Err(SonoraError::Parse {
+        reason: format!("unsupported TIDAL manifest type: {mime}"),
+    })
+}
+
+fn tidal_stream(
+    client: &reqwest::blocking::Client,
+    token: &str,
+    country_code: &str,
+    track_id: &str,
+) -> Result<StreamInfo, SonoraError> {
+    let mut last_err = SonoraError::Parse {
+        reason: "no TIDAL quality available".to_string(),
+    };
+    for quality in ["LOSSLESS", "HIGH"] {
+        let resp = client
+            .get(format!("{TIDAL_API}/tracks/{track_id}/playbackinfopostpaywall"))
+            .query(&[
+                ("countryCode", country_code),
+                ("audioquality", quality),
+                ("playbackmode", "STREAM"),
+                ("assetpresentation", "FULL"),
+            ])
+            .bearer_auth(token)
+            .send()
+            .map_err(|e| SonoraError::Network {
+                reason: format!("TIDAL playback request failed: {e}"),
+            })?;
+        let status = resp.status();
+        if status.as_u16() == 401 {
+            return Err(SonoraError::AuthExpired {
+                reason: "TIDAL token unauthorized".to_string(),
+            });
+        }
+        if !status.is_success() {
+            last_err = SonoraError::Network {
+                reason: format!("TIDAL playback returned {status}"),
+            };
+            continue;
+        }
+        let body: Value = resp.json().map_err(|e| SonoraError::Parse {
+            reason: format!("TIDAL playback JSON error: {e}"),
+        })?;
+        if body.get("assetPresentation").and_then(Value::as_str) == Some("PREVIEW") {
+            last_err = SonoraError::Parse {
+                reason: "TIDAL account only allows preview".to_string(),
+            };
+            continue;
+        }
+        let mime = body
+            .get("manifestMimeType")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let encoded = body
+            .get("manifest")
+            .and_then(Value::as_str)
+            .ok_or_else(|| SonoraError::Parse {
+                reason: "TIDAL sent no manifest".to_string(),
+            })?;
+        match decode_tidal_manifest_url(mime, encoded) {
+            Ok((url, mime_type)) => {
+                return Ok(StreamInfo {
+                    url,
+                    headers: HashMap::new(),
+                    mime_type,
+                });
+            }
+            Err(err) => last_err = err,
+        }
+    }
+    Err(last_err)
+}
+
+fn subsonic_stream(
+    server: &str,
+    username: &str,
+    token: &str,
+    salt: &str,
+    track_id: &str,
+) -> Result<StreamInfo, SonoraError> {
+    let base = format!("{}/rest/stream.view", server.trim_end_matches('/'));
+    let url = reqwest::Url::parse_with_params(
+        &base,
+        &[
+            ("id", track_id),
+            ("u", username),
+            ("t", token),
+            ("s", salt),
+            ("v", "1.16.1"),
+            ("c", "sonora"),
+            ("f", "json"),
+        ],
+    )
+    .map_err(|e| SonoraError::Parse {
+        reason: format!("invalid Subsonic stream URL: {e}"),
+    })?;
+    Ok(StreamInfo {
+        url: url.to_string(),
+        headers: HashMap::new(),
+        mime_type: None,
+    })
+}
+
+fn jellyfin_stream(
+    server: &str,
+    token: &str,
+    device_id: &str,
+    track_id: &str,
+) -> Result<StreamInfo, SonoraError> {
+    let mut url = reqwest::Url::parse(&format!(
+        "{}/Audio/{}/stream",
+        server.trim_end_matches('/'),
+        track_id
+    ))
+    .map_err(|e| SonoraError::Parse {
+        reason: format!("invalid Jellyfin stream URL: {e}"),
+    })?;
+    url.set_query(Some("static=true"));
+    let auth_header = format!("{}, Token=\"{token}\"", jellyfin_auth_header(device_id));
+    let mut headers = HashMap::new();
+    headers.insert("Authorization".to_string(), auth_header.clone());
+    headers.insert("X-Emby-Authorization".to_string(), auth_header);
+    Ok(StreamInfo {
+        url: url.to_string(),
+        headers,
+        mime_type: None,
+    })
+}
+
+fn plex_stream(
+    client: &reqwest::blocking::Client,
+    data_dir: &str,
+    account_token: &str,
+    track_id: &str,
+) -> Result<StreamInfo, SonoraError> {
+    let (uri, srv_token, _) = plex_resolve_music_section(client, data_dir, account_token)?;
+    let resp = client
+        .get(format!("{uri}/library/metadata/{track_id}"))
+        .header("Accept", "application/json")
+        .header("X-Plex-Token", &srv_token)
+        .send()
+        .map_err(|e| SonoraError::Network {
+            reason: format!("Plex metadata failed: {e}"),
+        })?;
+    let status = resp.status();
+    if status.as_u16() == 401 {
+        return Err(SonoraError::AuthExpired {
+            reason: "Plex token unauthorized".to_string(),
+        });
+    }
+    if !status.is_success() {
+        return Err(SonoraError::Network {
+            reason: format!("Plex metadata returned {status}"),
+        });
+    }
+    let body: Value = resp.json().map_err(|e| SonoraError::Parse {
+        reason: format!("Plex metadata JSON error: {e}"),
+    })?;
+    let part_key = body
+        .pointer("/MediaContainer/Metadata/0/Media/0/Part/0/key")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| SonoraError::Parse {
+            reason: "Plex track has no playable file part".to_string(),
+        })?;
+    let url = if part_key.starts_with("http://") || part_key.starts_with("https://") {
+        part_key.to_string()
+    } else {
+        format!("{}{part_key}", uri.trim_end_matches('/'))
+    };
+    let mut headers = HashMap::new();
+    headers.insert("X-Plex-Token".to_string(), srv_token);
+    Ok(StreamInfo {
+        url,
+        headers,
+        mime_type: None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1806,5 +2321,48 @@ mod tests {
         let err = fetch_provider_library_impl(&dir_str, "youtube").unwrap_err();
         assert!(matches!(err, SonoraError::NotSignedIn { .. }));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolves_youtube_and_tidal_and_subsonic_streams() {
+        let player = json!({
+            "playabilityStatus": { "status": "OK" },
+            "streamingData": {
+                "adaptiveFormats": [
+                    {
+                        "mimeType": "audio/webm; codecs=\"opus\"",
+                        "bitrate": 160000,
+                        "url": "https://cdn.example/opus"
+                    },
+                    {
+                        "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                        "bitrate": 128000,
+                        "url": "https://cdn.example/aac"
+                    }
+                ]
+            }
+        });
+        let yt = select_youtube_direct_audio(&player, "VisionUA").unwrap();
+        assert_eq!(yt.url, "https://cdn.example/aac");
+        assert_eq!(yt.mime_type.as_deref(), Some("audio/mp4"));
+        assert_eq!(yt.headers.get("User-Agent").map(String::as_str), Some("VisionUA"));
+        assert_eq!(
+            yt.headers.get("Referer").map(String::as_str),
+            Some("https://www.youtube.com/")
+        );
+
+        let bts = STANDARD.encode(r#"{"codecs":"flac","encryptionType":"NONE","urls":["https://tidal.example/track.flac"]}"#);
+        let (tidal_url, tidal_mime) = decode_tidal_manifest_url("application/vnd.tidal.bts", &bts).unwrap();
+        assert_eq!(tidal_url, "https://tidal.example/track.flac");
+        assert_eq!(tidal_mime.as_deref(), Some("audio/flac"));
+
+        let sub = subsonic_stream("https://music.example.com/", "alice", "tok", "s1", "tr 9").unwrap();
+        assert!(sub.url.starts_with("https://music.example.com/rest/stream.view?"));
+        assert!(sub.url.contains("id=tr+9") || sub.url.contains("id=tr%209"));
+        assert!(sub.url.contains("u=alice"));
+
+        let jf = jellyfin_stream("https://jf.example.com/", "jftok", "dev1", "item42").unwrap();
+        assert_eq!(jf.url, "https://jf.example.com/Audio/item42/stream?static=true");
+        assert!(jf.headers["Authorization"].contains("Token=\"jftok\""));
     }
 }

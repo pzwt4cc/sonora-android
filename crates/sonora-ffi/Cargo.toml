@@ -12,6 +12,7 @@ name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
 
 [dependencies]
+base64.workspace = true
 reqwest.workspace = true
 rusqlite.workspace = true
 rustls.workspace = true
