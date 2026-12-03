@@ -37,7 +37,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -71,6 +71,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -521,7 +522,7 @@ private fun SonoraLibraryScreen() {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(bottom = if (nowPlaying != null) 88.dp else 24.dp),
+                            .padding(bottom = if (nowPlaying != null) 96.dp else 24.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -534,18 +535,25 @@ private fun SonoraLibraryScreen() {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
-                            top = 4.dp,
-                            bottom = if (nowPlaying != null) 92.dp else 20.dp,
+                            bottom = if (nowPlaying != null) 96.dp else 20.dp,
                         ),
                     ) {
-                        items(filteredTracks, key = { it.id }) { track ->
+                        itemsIndexed(filteredTracks, key = { _, track -> track.id }) { index, track ->
                             val isCurrent = nowPlaying?.mediaId == track.id.toString()
                             TrackRow(
+                                index = index + 1,
                                 track = track,
                                 isCurrent = isCurrent,
                                 isPlaying = isCurrent && isPlaying,
                                 onClick = { playTrack(track) },
                             )
+                            if (index < filteredTracks.lastIndex) {
+                                HorizontalDivider(
+                                    color = SonoraRowDivider,
+                                    thickness = 0.5.dp,
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -558,7 +566,7 @@ private fun SonoraLibraryScreen() {
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
             ) {
                 nowPlaying?.let { current ->
                     val progress = if (durationMs > 0L) {
@@ -751,6 +759,7 @@ private fun LibraryTopBar(
 
 @Composable
 private fun TrackRow(
+    index: Int,
     track: LocalTrack,
     isCurrent: Boolean,
     isPlaying: Boolean,
@@ -759,26 +768,53 @@ private fun TrackRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 1.dp)
-            .clip(RoundedCornerShape(6.dp))
             .background(if (isCurrent) SonoraSurface else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = 14.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (isCurrent && isPlaying) {
+            Box(
+                modifier = Modifier.width(24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(SonoraTextPrimary),
+                )
+            }
+        } else {
+            Text(
+                text = "$index",
+                style = TextStyle(
+                    fontSize = 12.sp,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = if (isCurrent) SonoraTextPrimary else SonoraTextMuted,
+                textAlign = TextAlign.End,
+                modifier = Modifier
+                    .width(24.dp)
+                    .padding(end = 6.dp),
+            )
+        }
+
+        Spacer(modifier = Modifier.width(6.dp))
+
         AlbumArt(
             uri = track.albumArtUri,
-            modifier = Modifier.size(42.dp),
+            modifier = Modifier.size(40.dp),
             cornerRadius = 6.dp,
             iconSize = 18.dp,
             isActive = isCurrent,
         )
 
-        Spacer(modifier = Modifier.width(10.dp))
+        Spacer(modifier = Modifier.width(12.dp))
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(1.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
                 text = track.title,
@@ -797,17 +833,7 @@ private fun TrackRow(
             )
         }
 
-        Spacer(modifier = Modifier.width(10.dp))
-
-        if (isCurrent && isPlaying) {
-            Box(
-                modifier = Modifier
-                    .padding(end = 8.dp)
-                    .size(5.dp)
-                    .clip(CircleShape)
-                    .background(SonoraTextPrimary),
-            )
-        }
+        Spacer(modifier = Modifier.width(12.dp))
 
         Text(
             text = formatDuration(track.durationMs),
@@ -831,13 +857,13 @@ private fun MiniPlayer(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(12.dp),
         color = SonoraPopover,
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.11f)),
-        shadowElevation = 12.dp,
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+        shadowElevation = 14.dp,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Full-width subtle Sonora progress strip along the top edge.
+            // Slim progress line inspired by Sonora floating bar timeline.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -856,7 +882,7 @@ private fun MiniPlayer(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onOpenNowPlaying)
-                    .padding(start = 8.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
+                    .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 AlbumArt(
@@ -892,25 +918,25 @@ private fun MiniPlayer(
 
                 IconButton(
                     onClick = onTogglePlayPause,
-                    modifier = Modifier.size(40.dp),
+                    modifier = Modifier.size(38.dp),
                 ) {
                     Icon(
                         imageVector = if (isPlaying) PauseIcon else PlayIcon,
                         contentDescription = if (isPlaying) "Pause" else "Play",
                         tint = SonoraTextPrimary,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                 }
 
                 IconButton(
                     onClick = onNext,
-                    modifier = Modifier.size(40.dp),
+                    modifier = Modifier.size(38.dp),
                 ) {
                     Icon(
                         imageVector = SkipNextIcon,
                         contentDescription = "Next track",
                         tint = SonoraTextPrimary,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(19.dp),
                     )
                 }
             }
