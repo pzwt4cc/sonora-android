@@ -89,10 +89,7 @@ private const val LICENSE_URL = "https://www.gnu.org/licenses/gpl-3.0.html"
 internal enum class MusicProviderOption(val slug: String, val displayName: String) {
     Offline(PROVIDER_OFFLINE, "Offline"),
     YouTubeMusic("youtube", "YouTube Music"),
-    Spotify("spotify", "Spotify"),
-    AppleMusic("apple", "Apple Music"),
     Tidal("tidal", "TIDAL"),
-    Deezer("deezer", "Deezer"),
     Subsonic("subsonic", "Subsonic"),
     Jellyfin("jellyfin", "Jellyfin"),
     Plex("plex", "Plex");
@@ -744,80 +741,87 @@ private fun ProviderListSection(
                 }
             }
 
+            if (selected && option != MusicProviderOption.Offline) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = SonoraSurface,
+                    border = BorderStroke(1.dp, SonoraBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = if (session != null) {
+                                    strings.providerSignedInStatus
+                                } else {
+                                    strings.providerSignedOutStatus
+                                },
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = SonoraTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = session?.accountLabel ?: option.displayName,
+                                fontSize = 12.sp,
+                                color = SonoraTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        if (session != null) {
+                            Surface(
+                                shape = RoundedCornerShape(7.dp),
+                                color = SonoraPopover,
+                                border = BorderStroke(1.dp, SonoraBorder),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .clickable { onSignOutProvider(option) },
+                            ) {
+                                Text(
+                                    text = strings.signOutAction,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = SonoraTextPrimary,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                )
+                            }
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(7.dp),
+                                color = SonoraTextPrimary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .clickable { onSignInProvider(option) },
+                            ) {
+                                Text(
+                                    text = strings.signInAction,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = SonoraBg,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             if (index < MusicProviderOption.entries.lastIndex) {
                 SettingsDivider()
-            }
-        }
-
-        if (selectedProvider != MusicProviderOption.Offline) {
-            val activeSession = signedInProviders[selectedProvider.slug]
-            SettingsDivider()
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = if (activeSession != null) {
-                            strings.providerSignedInStatus
-                        } else {
-                            strings.providerSignedOutStatus
-                        },
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = SonoraTextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = activeSession?.accountLabel ?: selectedProvider.displayName,
-                        fontSize = 12.sp,
-                        color = SonoraTextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                if (activeSession != null) {
-                    Surface(
-                        shape = RoundedCornerShape(7.dp),
-                        color = SonoraSurface,
-                        border = BorderStroke(1.dp, SonoraBorder),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(7.dp))
-                            .clickable { onSignOutProvider(selectedProvider) },
-                    ) {
-                        Text(
-                            text = strings.signOutAction,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = SonoraTextPrimary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        )
-                    }
-                } else {
-                    Surface(
-                        shape = RoundedCornerShape(7.dp),
-                        color = SonoraTextPrimary,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(7.dp))
-                            .clickable { onSignInProvider(selectedProvider) },
-                    ) {
-                        Text(
-                            text = strings.signInAction,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = SonoraBg,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        )
-                    }
-                }
             }
         }
     }

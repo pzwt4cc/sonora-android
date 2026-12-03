@@ -2,11 +2,9 @@ package io.github.pzwt4cc.sonora_android
 
 import android.annotation.SuppressLint
 import android.net.Uri
-import android.util.Base64
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
@@ -76,11 +74,9 @@ import org.json.JSONTokener
 import uniffi.sonora_ffi.AuthStartChallenge
 import uniffi.sonora_ffi.SonoraException
 import uniffi.sonora_ffi.YoutubeAccountOption
-import uniffi.sonora_ffi.exchangeSpotifyOauthCode
 import uniffi.sonora_ffi.listYoutubeAccounts
 import uniffi.sonora_ffi.pollPlexPinAuth
 import uniffi.sonora_ffi.pollTidalDeviceAuth
-import uniffi.sonora_ffi.saveCookieProviderSession
 import uniffi.sonora_ffi.saveYoutubeSession
 import uniffi.sonora_ffi.signInJellyfin
 import uniffi.sonora_ffi.signInSubsonic
@@ -100,35 +96,12 @@ private data class WebCookieSpec(
 
 private const val YOUTUBE_CHANNEL_SWITCHER_URL = "https://music.youtube.com/channel_switcher"
 
-// Exact WebSignIn specs from crates/{youtube,apple,deezer}/src/lib.rs.
-private fun webCookieSpecFor(provider: MusicProviderOption): WebCookieSpec? = when (provider) {
-    MusicProviderOption.YouTubeMusic -> WebCookieSpec(
-        loginUrl = "https://accounts.google.com/ServiceLogin?ltmpl=music&service=youtube&passive=true&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F",
-        landingUrl = "https://music.youtube.com/",
-        landingHost = "music.youtube.com",
-        userAgent = null,
-    )
-    MusicProviderOption.AppleMusic -> WebCookieSpec(
-        loginUrl = "https://music.apple.com/login",
-        landingUrl = "https://music.apple.com/",
-        landingHost = "music.apple.com",
-        userAgent = null,
-    )
-    MusicProviderOption.Deezer -> WebCookieSpec(
-        loginUrl = "https://www.deezer.com/login",
-        landingUrl = "https://www.deezer.com/",
-        landingHost = "www.deezer.com",
-        userAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15",
-    )
-    else -> null
-}
-
-private const val SPOTIFY_CLIENT_ID = "65b708073fc0480ea92a077233ca87bd"
-private const val SPOTIFY_REDIRECT_URI = "http://127.0.0.1:8989/login"
-private const val SPOTIFY_SCOPES =
-    "app-remote-control playlist-read-collaborative playlist-read-private streaming " +
-        "user-follow-read user-library-read user-read-email user-read-playback-state " +
-        "user-read-private user-read-recently-played user-top-read"
+private val YOUTUBE_COOKIE_SPEC = WebCookieSpec(
+    loginUrl = "https://accounts.google.com/ServiceLogin?ltmpl=music&service=youtube&passive=true&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F",
+    landingUrl = "https://music.youtube.com/",
+    landingHost = "music.youtube.com",
+    userAgent = null,
+)
 
 internal fun clearSonoraWebViewData(webView: WebView? = null) {
     runCatching {
@@ -144,28 +117,17 @@ internal fun clearSonoraWebViewData(webView: WebView? = null) {
     }
 }
 
-private fun hasProofCookie(provider: MusicProviderOption, cookieHeader: String?): Boolean {
+private fun hasYoutubeProofCookie(cookieHeader: String?): Boolean {
     if (cookieHeader.isNullOrBlank()) return false
-    val pairs = cookieHeader
+    return cookieHeader
         .split(';')
-        .mapNotNull { raw ->
+        .any { raw ->
             val idx = raw.indexOf('=')
-            if (idx <= 0) return@mapNotNull null
-            raw.substring(0, idx).trim() to raw.substring(idx + 1).trim()
-        }
-    return when (provider) {
-        MusicProviderOption.YouTubeMusic -> pairs.any { (name, value) ->
+            if (idx <= 0) return@any false
+            val name = raw.substring(0, idx).trim()
+            val value = raw.substring(idx + 1).trim()
             value.isNotEmpty() && (name == "SAPISID" || name == "__Secure-3PAPISID")
         }
-        MusicProviderOption.AppleMusic -> pairs.any { (name, value) ->
-            name == "media-user-token" && value.isNotEmpty()
-        }
-        MusicProviderOption.Deezer -> pairs.any { (name, value) ->
-            name == "arl" && value.length >= 32 &&
-                value.all { ch -> ch in '0'..'9' || ch in 'a'..'f' || ch in 'A'..'F' }
-        }
-        else -> false
-    }
 }
 
 private suspend fun readYoutubePageContext(webView: WebView?): Pair<UInt, String?> {
@@ -200,37 +162,6 @@ private suspend fun readYoutubePageContext(webView: WebView?): Pair<UInt, String
             }
         }
     }
-}
-
-private data class SpotifyPkce(
-    val authUrl: String,
-    val state: String,
-    val verifier: String,
-)
-
-private fun buildSpotifyPkce(): SpotifyPkce {
-    val rng = SecureRandom()
-    fun randomUrlSafe(len: Int): String {
-        val buf = ByteArray(len)
-        rng.nextBytes(buf)
-        return Base64.encodeToString(buf, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
-    }
-    val state = randomUrlSafe(24)
-    val verifier = randomUrlSafe(32)
-    val digest = MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII))
-    val challenge = Base64.encodeToString(digest, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
-    val authUrl = Uri.parse("https://accounts.spotify.com/authorize")
-        .buildUpon()
-        .appendQueryParameter("response_type", "code")
-        .appendQueryParameter("client_id", SPOTIFY_CLIENT_ID)
-        .appendQueryParameter("redirect_uri", SPOTIFY_REDIRECT_URI)
-        .appendQueryParameter("scope", SPOTIFY_SCOPES)
-        .appendQueryParameter("state", state)
-        .appendQueryParameter("code_challenge_method", "S256")
-        .appendQueryParameter("code_challenge", challenge)
-        .build()
-        .toString()
-    return SpotifyPkce(authUrl = authUrl, state = state, verifier = verifier)
 }
 
 private fun randomSalt(length: Int = 12): String {
@@ -322,21 +253,14 @@ internal fun ProviderAuthScreen(
             HorizontalDivider(color = SonoraRowDivider, thickness = 1.dp)
 
             when (provider) {
-                MusicProviderOption.YouTubeMusic,
-                MusicProviderOption.AppleMusic,
-                MusicProviderOption.Deezer -> CookieWebSignInContent(
-                    provider = provider,
-                    spec = webCookieSpecFor(provider)!!,
+                MusicProviderOption.YouTubeMusic -> YoutubeWebSignInContent(
+                    spec = YOUTUBE_COOKIE_SPEC,
                     dataDir = dataDir,
                     onSuccess = onSuccess,
                     onDoneStateChanged = { enabled, onClick ->
                         youtubeDoneEnabled = enabled
                         youtubeDoneAction = onClick
                     },
-                )
-                MusicProviderOption.Spotify -> SpotifyOAuthWebContent(
-                    dataDir = dataDir,
-                    onSuccess = onSuccess,
                 )
                 MusicProviderOption.Tidal,
                 MusicProviderOption.Plex -> ChallengeWebSignInContent(
@@ -358,8 +282,7 @@ internal fun ProviderAuthScreen(
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun CookieWebSignInContent(
-    provider: MusicProviderOption,
+private fun YoutubeWebSignInContent(
     spec: WebCookieSpec,
     dataDir: String,
     onSuccess: () -> Unit,
@@ -367,49 +290,27 @@ private fun CookieWebSignInContent(
 ) {
     val strings = LocalAppStrings.current
     val scope = rememberCoroutineScope()
-    val isYouTube = provider == MusicProviderOption.YouTubeMusic
-    val captured = remember(provider) { AtomicBoolean(false) }
+    val captured = remember { AtomicBoolean(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var pageProgress by remember { mutableIntStateOf(0) }
     var isSaving by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var retriedLanding by remember(provider) { mutableStateOf(false) }
-    var hasSignedInCookies by remember(provider) { mutableStateOf(false) }
-    var youtubeChannelChoices by remember(provider) { mutableStateOf<List<YoutubeAccountOption>?>(null) }
-    var pendingYoutubeCookies by remember(provider) { mutableStateOf<String?>(null) }
+    var retriedLanding by remember { mutableStateOf(false) }
+    var hasSignedInCookies by remember { mutableStateOf(false) }
+    var youtubeChannelChoices by remember { mutableStateOf<List<YoutubeAccountOption>?>(null) }
+    var pendingYoutubeCookies by remember { mutableStateOf<String?>(null) }
 
     fun findProofCookies(currentUrl: String? = null, flush: Boolean = false): String? {
         val cm = runCatching { CookieManager.getInstance() }.getOrNull() ?: return null
         if (flush) runCatching { cm.flush() }
         val landingCookies = cm.getCookie(spec.landingUrl)
         val urlCookies = currentUrl?.takeIf { it.startsWith("https://") }?.let { cm.getCookie(it) }
-        val youtubeRootCookies = if (isYouTube) cm.getCookie("https://www.youtube.com/") else null
+        val youtubeRootCookies = cm.getCookie("https://www.youtube.com/")
         return when {
-            hasProofCookie(provider, landingCookies) -> landingCookies
-            hasProofCookie(provider, urlCookies) -> urlCookies
-            hasProofCookie(provider, youtubeRootCookies) -> youtubeRootCookies
+            hasYoutubeProofCookie(landingCookies) -> landingCookies
+            hasYoutubeProofCookie(urlCookies) -> urlCookies
+            hasYoutubeProofCookie(youtubeRootCookies) -> youtubeRootCookies
             else -> null
-        }
-    }
-
-    fun tryCaptureCookies(currentUrl: String? = null) {
-        if (isYouTube || captured.get()) return
-        val candidate = findProofCookies(currentUrl) ?: return
-        if (!captured.compareAndSet(false, true)) return
-        isSaving = true
-        errorMessage = null
-        scope.launch {
-            val res = withContext(Dispatchers.IO) {
-                saveCookieProviderSession(dataDir, provider.slug, candidate)
-            }
-            if (res.ok) {
-                clearSonoraWebViewData(webViewRef)
-                onSuccess()
-            } else {
-                captured.set(false)
-                isSaving = false
-                errorMessage = res.error
-            }
         }
     }
 
@@ -479,24 +380,18 @@ private fun CookieWebSignInContent(
         }
     }
 
-    LaunchedEffect(isYouTube, hasSignedInCookies, isSaving) {
-        if (isYouTube) {
-            onDoneStateChanged(hasSignedInCookies && !isSaving) { finishYouTubeSignIn() }
-        }
+    LaunchedEffect(hasSignedInCookies, isSaving) {
+        onDoneStateChanged(hasSignedInCookies && !isSaving) { finishYouTubeSignIn() }
     }
 
-    LaunchedEffect(provider) {
+    LaunchedEffect(Unit) {
         while (isActive && !captured.get()) {
             delay(500L)
-            if (isYouTube) {
-                hasSignedInCookies = findProofCookies(webViewRef?.url) != null
-            } else {
-                tryCaptureCookies(webViewRef?.url)
-            }
+            hasSignedInCookies = findProofCookies(webViewRef?.url) != null
         }
     }
 
-    DisposableEffect(provider) {
+    DisposableEffect(Unit) {
         onDispose {
             onDoneStateChanged(false, null)
             clearSonoraWebViewData(webViewRef)
@@ -525,7 +420,7 @@ private fun CookieWebSignInContent(
             )
         }
 
-        if (isYouTube && hasSignedInCookies && !isSaving) {
+        if (hasSignedInCookies && !isSaving) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -595,28 +490,24 @@ private fun CookieWebSignInContent(
                     }
                     webViewClient = object : WebViewClient() {
                         override fun onPageFinished(view: WebView?, url: String?) {
-                            if (isYouTube) {
-                                val signedInNow = findProofCookies(url) != null
-                                hasSignedInCookies = signedInNow
-                                // Recover skipped Google -> YouTube Music hand-off once (crates/webview/src/lib.rs).
-                                if (
-                                    !captured.get() &&
-                                    !signedInNow &&
-                                    !retriedLanding &&
-                                    url != null &&
-                                    runCatching { Uri.parse(url).host }.getOrNull() == spec.landingHost
-                                ) {
-                                    retriedLanding = true
-                                    view?.postDelayed({
-                                        val ready = findProofCookies(url) != null
-                                        hasSignedInCookies = ready
-                                        if (!captured.get() && !ready) {
-                                            view.loadUrl(spec.loginUrl)
-                                        }
-                                    }, 900L)
-                                }
-                            } else {
-                                tryCaptureCookies(url)
+                            val signedInNow = findProofCookies(url) != null
+                            hasSignedInCookies = signedInNow
+                            // Recover skipped Google -> YouTube Music hand-off once (crates/webview/src/lib.rs).
+                            if (
+                                !captured.get() &&
+                                !signedInNow &&
+                                !retriedLanding &&
+                                url != null &&
+                                runCatching { Uri.parse(url).host }.getOrNull() == spec.landingHost
+                            ) {
+                                retriedLanding = true
+                                view?.postDelayed({
+                                    val ready = findProofCookies(url) != null
+                                    hasSignedInCookies = ready
+                                    if (!captured.get() && !ready) {
+                                        view.loadUrl(spec.loginUrl)
+                                    }
+                                }, 900L)
                             }
                         }
                     }
@@ -722,126 +613,6 @@ private fun YoutubeChannelPickerDialog(
             }
         },
     )
-}
-
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-private fun SpotifyOAuthWebContent(
-    dataDir: String,
-    onSuccess: () -> Unit,
-) {
-    val strings = LocalAppStrings.current
-    val scope = rememberCoroutineScope()
-    val pkce = remember { buildSpotifyPkce() }
-    val handled = remember { AtomicBoolean(false) }
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
-    var pageProgress by remember { mutableIntStateOf(0) }
-    var isSaving by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-
-    DisposableEffect(Unit) {
-        onDispose { clearSonoraWebViewData(webViewRef) }
-    }
-
-    fun handleRedirect(uri: Uri): Boolean {
-        if (!uri.toString().startsWith(SPOTIFY_REDIRECT_URI)) return false
-        if (!handled.compareAndSet(false, true)) return true
-        val err = uri.getQueryParameter("error")
-        if (!err.isNullOrBlank()) {
-            handled.set(false)
-            errorMessage = err
-            return true
-        }
-        val state = uri.getQueryParameter("state")
-        val code = uri.getQueryParameter("code")
-        if (state != pkce.state || code.isNullOrBlank()) {
-            handled.set(false)
-            errorMessage = "Invalid Spotify OAuth callback"
-            return true
-        }
-        isSaving = true
-        errorMessage = null
-        scope.launch {
-            val res = withContext(Dispatchers.IO) {
-                exchangeSpotifyOauthCode(dataDir, code, SPOTIFY_REDIRECT_URI, pkce.verifier)
-            }
-            if (res.ok) {
-                clearSonoraWebViewData(webViewRef)
-                onSuccess()
-            } else {
-                handled.set(false)
-                isSaving = false
-                errorMessage = res.error
-            }
-        }
-        return true
-    }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        if (isSaving) {
-            LinearProgressIndicator(
-                modifier = Modifier.fillMaxWidth().height(2.dp),
-                color = SonoraTextPrimary,
-                trackColor = SonoraMuted,
-            )
-            Text(
-                text = strings.providerAuthCapturing,
-                fontSize = 12.sp,
-                color = SonoraTextSecondary,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-            )
-        } else if (pageProgress in 1..99) {
-            LinearProgressIndicator(
-                progress = { pageProgress / 100f },
-                modifier = Modifier.fillMaxWidth().height(2.dp),
-                color = SonoraTextPrimary,
-                trackColor = SonoraMuted,
-            )
-        }
-
-        errorMessage?.let { err ->
-            Text(
-                text = err,
-                fontSize = 12.sp,
-                color = Color(0xFFF87171),
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-            )
-        }
-
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                clearSonoraWebViewData()
-                WebView(ctx).apply {
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                    )
-                    CookieManager.getInstance().setAcceptCookie(true)
-                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.userAgentString = settings.userAgentString.replace("; wv)", ")")
-                    webChromeClient = object : WebChromeClient() {
-                        override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                            pageProgress = newProgress
-                        }
-                    }
-                    webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(
-                            view: WebView?,
-                            request: WebResourceRequest?,
-                        ): Boolean {
-                            val url = request?.url ?: return false
-                            return handleRedirect(url)
-                        }
-                    }
-                    webViewRef = this
-                    loadUrl(pkce.authUrl)
-                }
-            },
-        )
-    }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
