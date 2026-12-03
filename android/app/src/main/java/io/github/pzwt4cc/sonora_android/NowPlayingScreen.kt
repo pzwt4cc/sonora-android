@@ -410,6 +410,7 @@ internal fun NowPlayingScreen(
     onSeekTo: (Long) -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
+    onOpenQueue: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -719,6 +720,25 @@ internal fun NowPlayingScreen(
                             )
                         }
                     }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onOpenQueue,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_sonora_queue),
+                        contentDescription = LocalAppStrings.current.queueTitle,
+                        tint = SonoraTextSecondary,
+                        modifier = Modifier.size(19.dp),
+                    )
                 }
 
                 Box(

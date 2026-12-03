@@ -776,6 +776,7 @@ internal fun RemotePlaylistDetailView(
     bottomPadding: Dp,
     onBack: () -> Unit,
     onPlayTrack: (List<RemoteTrack>, Int) -> Unit,
+    onTrackMenuClick: ((RemoteTrack) -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     var tracks by remember(playlist.id) { mutableStateOf<List<RemoteTrack>>(emptyList()) }
@@ -940,6 +941,7 @@ internal fun RemotePlaylistDetailView(
                             isPlaying = isCurrent && isPlaying,
                             isResolving = resolvingTrackId == track.id,
                             onClick = { onPlayTrack(tracks, index) },
+                            onMenuClick = onTrackMenuClick?.let { handler -> { handler(track) } },
                         )
                         if (index < tracks.lastIndex) {
                             HorizontalDivider(
@@ -1121,6 +1123,8 @@ internal fun AddToPlaylistDialog(
     onDismiss: () -> Unit,
     onSelectPlaylist: (PlaylistRecord) -> Unit,
     onCreateNewClick: () -> Unit,
+    onPlayNext: (() -> Unit)? = null,
+    onAddToQueue: (() -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     val trackUri = track.contentUri.toString()
@@ -1153,6 +1157,20 @@ internal fun AddToPlaylistDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                if (onPlayNext != null) {
+                    DialogActionRow(
+                        iconRes = R.drawable.ic_sonora_queue,
+                        label = strings.playNextAction,
+                        onClick = onPlayNext,
+                    )
+                }
+                if (onAddToQueue != null) {
+                    DialogActionRow(
+                        iconRes = R.drawable.ic_sonora_plus,
+                        label = strings.addToQueueAction,
+                        onClick = onAddToQueue,
+                    )
+                }
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = SonoraSurface,

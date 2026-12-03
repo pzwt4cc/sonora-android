@@ -217,6 +217,15 @@ pub fn fetch_provider_playlist_tracks(
 }
 
 #[uniffi::export]
+pub fn fetch_up_next_tracks(
+    data_dir: String,
+    provider: String,
+    track_id: String,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    provider::fetch_up_next_tracks_impl(&data_dir, &provider, &track_id)
+}
+
+#[uniffi::export]
 pub fn search_provider_tracks(
     data_dir: String,
     provider: String,

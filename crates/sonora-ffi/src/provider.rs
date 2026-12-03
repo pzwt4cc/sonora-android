@@ -17,6 +17,7 @@ use crate::auth::{
 const YT_ORIGIN: &str = "https://music.youtube.com";
 const YT_WEB_ORIGIN: &str = "https://www.youtube.com";
 const YT_BROWSE_URL: &str = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false&alt=json";
+const YT_NEXT_URL: &str = "https://music.youtube.com/youtubei/v1/next?prettyPrint=false&alt=json";
 const YT_SEARCH_URL: &str = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false&alt=json";
 const YT_ACCOUNT_MENU_URL: &str = "https://music.youtube.com/youtubei/v1/account/account_menu?prettyPrint=false&alt=json";
 const YT_ACCOUNTS_LIST_URL: &str = "https://www.youtube.com/youtubei/v1/account/accounts_list?prettyPrint=false&alt=json";
@@ -197,6 +198,30 @@ pub(crate) fn fetch_provider_playlist_tracks_impl(
         _ => Err(SonoraError::UnsupportedProvider {
             provider: provider.to_string(),
         }),
+    }
+}
+
+pub(crate) fn fetch_up_next_tracks_impl(
+    data_dir: &str,
+    provider: &str,
+    track_id: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let tid = track_id.trim();
+    if tid.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(session) = load_session(data_dir, provider) else {
+        return Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        });
+    };
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    match (provider, session) {
+        ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
+            youtube_next_station(client, &cookies, authuser, page_id.as_deref(), tid)
+        }
+        // shortcut: YouTube Music up-next station only; add other providers when needed.
+        _ => Ok(Vec::new()),
     }
 }
 
@@ -1038,6 +1063,97 @@ fn parse_yt_responsive_playlist(r: &Value) -> Option<RemotePlaylist> {
         title,
         subtitle,
         track_count,
+        artwork_url,
+        provider: "youtube".to_string(),
+    })
+}
+
+fn youtube_next_station(
+    client: &reqwest::blocking::Client,
+    cookies: &str,
+    authuser: usize,
+    page_id: Option<&str>,
+    video_id: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let body = youtube_post(
+        client,
+        YT_NEXT_URL,
+        cookies,
+        authuser,
+        page_id,
+        json!({
+            "videoId": video_id,
+            "playlistId": format!("RDAMVM{video_id}"),
+            "enablePersistentPlaylistPanel": true,
+            "tunerSettingValue": "AUTOMIX_SETTING_NORMAL",
+        }),
+    )?;
+    Ok(parse_youtube_panel_tracks(&body, Some(video_id)))
+}
+
+fn parse_youtube_panel_tracks(root: &Value, exclude_video_id: Option<&str>) -> Vec<RemoteTrack> {
+    let mut renderers = Vec::new();
+    collect_objects_by_key(root, "playlistPanelVideoRenderer", &mut renderers);
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for renderer in renderers {
+        if let Some(track) = parse_yt_panel_track(renderer) {
+            if exclude_video_id.is_some_and(|ex| ex == track.id) {
+                continue;
+            }
+            if seen.insert(track.id.clone()) {
+                out.push(track);
+            }
+        }
+    }
+    out
+}
+
+fn parse_yt_panel_track(r: &Value) -> Option<RemoteTrack> {
+    let video_id = r
+        .get("videoId")
+        .and_then(Value::as_str)
+        .or_else(|| r.pointer("/navigationEndpoint/watchEndpoint/videoId").and_then(Value::as_str))?
+        .trim()
+        .to_string();
+    if video_id.is_empty() {
+        return None;
+    }
+    let title = extract_runs_text(r.pointer("/title/runs"));
+    if title.is_empty() {
+        return None;
+    }
+    let byline = extract_runs_text(
+        r.pointer("/shortBylineText/runs")
+            .or_else(|| r.pointer("/longBylineText/runs")),
+    );
+    let parts: Vec<&str> = byline
+        .split(['•', '·'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let artist = parts.first().copied().unwrap_or("YouTube Music").to_string();
+    let album = parts
+        .get(1)
+        .copied()
+        .filter(|s| parse_duration_label_ms(s).is_none() && !s.chars().all(|c| c.is_ascii_digit()))
+        .unwrap_or("")
+        .to_string();
+    let length_label = extract_runs_text(r.pointer("/lengthText/runs"));
+    let duration_ms = parse_duration_label_ms(&length_label).unwrap_or(0);
+    let artwork_url = r
+        .pointer("/thumbnail/thumbnails")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.last())
+        .and_then(|t| t.get("url"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    Some(RemoteTrack {
+        id: video_id,
+        title,
+        artist,
+        album,
+        duration_ms,
         artwork_url,
         provider: "youtube".to_string(),
     })
@@ -3241,5 +3357,58 @@ mod tests {
         assert_eq!(playlists[1].title, "Night Drive");
         assert_eq!(playlists[1].track_count, 24);
         assert_eq!(playlists[1].artwork_url.as_deref(), Some("https://img/pl"));
+    }
+
+    #[test]
+    fn parses_youtube_next_station_panel_tracks() {
+        let sample = json!({
+            "contents": {
+                "singleColumnMusicWatchNextResultsRenderer": {
+                    "tabbedRenderer": {
+                        "watchNextTabbedResultsRenderer": {
+                            "tabs": [{
+                                "tabRenderer": {
+                                    "content": {
+                                        "musicQueueRenderer": {
+                                            "content": {
+                                                "playlistPanelRenderer": {
+                                                    "contents": [
+                                                        {
+                                                            "playlistPanelVideoRenderer": {
+                                                                "videoId": "seed1",
+                                                                "title": { "runs": [{ "text": "Seed Song" }] },
+                                                                "shortBylineText": { "runs": [{ "text": "Seed Artist" }] },
+                                                                "lengthText": { "runs": [{ "text": "3:10" }] }
+                                                            }
+                                                        },
+                                                        {
+                                                            "playlistPanelVideoRenderer": {
+                                                                "videoId": "mix2",
+                                                                "title": { "runs": [{ "text": "Up Next Track" }] },
+                                                                "longBylineText": { "runs": [{ "text": "Artist A" }, { "text": " • " }, { "text": "Album B" }, { "text": " • " }, { "text": "2024" }] },
+                                                                "lengthText": { "runs": [{ "text": "4:05" }] },
+                                                                "thumbnail": { "thumbnails": [{ "url": "https://img/mix2" }] }
+                                                            }
+                                                        }
+                                                    ]
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }]
+                        }
+                    }
+                }
+            }
+        });
+        let tracks = parse_youtube_panel_tracks(&sample, Some("seed1"));
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].id, "mix2");
+        assert_eq!(tracks[0].title, "Up Next Track");
+        assert_eq!(tracks[0].artist, "Artist A");
+        assert_eq!(tracks[0].album, "Album B");
+        assert_eq!(tracks[0].duration_ms, 245_000);
+        assert_eq!(tracks[0].artwork_url.as_deref(), Some("https://img/mix2"));
     }
 }
