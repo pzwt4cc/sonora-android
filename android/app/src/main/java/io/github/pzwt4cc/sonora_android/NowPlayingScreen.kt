@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -51,9 +52,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -71,6 +74,7 @@ import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
@@ -79,7 +83,10 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -95,6 +102,7 @@ import kotlinx.coroutines.withContext
 import uniffi.sonora_ffi.LyricsData
 import uniffi.sonora_ffi.fetchLyrics
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -114,6 +122,20 @@ private sealed interface LyricsUiState {
     data class Loaded(val data: LyricsData) : LyricsUiState
     data object NotFound : LyricsUiState
 }
+
+private data class TimedWordSpan(
+    val startChar: Int,
+    val endChar: Int,
+    val startMs: Long,
+    val endMs: Long,
+)
+
+private data class ParsedInlineLine(
+    val displayText: String,
+    val spans: List<TimedWordSpan>,
+)
+
+private val INLINE_STAMP_REGEX = Regex("<(\\d{1,2}:\\d{2}(?:[.:,]\\d{1,3})?)>")
 
 private val ChevronDownIcon: ImageVector by lazy {
     vectorIcon("ChevronDown") {
@@ -235,6 +257,176 @@ private val RepeatOneIcon: ImageVector by lazy {
     }
 }
 
+private fun parseStampToMs(stamp: String): Long? {
+    val normalized = stamp.trim().replace(',', '.')
+    val parts = normalized.split(':')
+    val totalSecs = when (parts.size) {
+        2 -> {
+            val mins = parts[0].toLongOrNull() ?: return null
+            val secs = parts[1].toDoubleOrNull() ?: return null
+            mins * 60.0 + secs
+        }
+        3 -> {
+            val first = parts[0].toLongOrNull() ?: return null
+            val second = parts[1].toLongOrNull() ?: return null
+            if (parts[2].contains('.')) {
+                val secs = parts[2].toDoubleOrNull() ?: return null
+                first * 3600.0 + second * 60.0 + secs
+            } else {
+                val fracStr = parts[2]
+                if (fracStr.isEmpty() || !fracStr.all { it.isDigit() }) return null
+                val frac = "0.$fracStr".toDoubleOrNull() ?: return null
+                first * 60.0 + second + frac
+            }
+        }
+        else -> return null
+    }
+    if (!totalSecs.isFinite() || totalSecs < 0.0) return null
+    return (totalSecs * 1000.0).roundToInt().toLong()
+}
+
+private fun parseInlineTimedLine(raw: String, lineStartMs: Long, lineEndMs: Long): ParsedInlineLine? {
+    val matches = INLINE_STAMP_REGEX.findAll(raw).toList()
+    if (matches.isEmpty()) return null
+
+    val builder = StringBuilder(raw.length)
+    val rawSpans = ArrayList<Triple<IntRange, Long, Long?>>(matches.size)
+
+    var lastIndex = 0
+    var activeStampMs = lineStartMs
+    for (match in matches) {
+        if (match.range.first > lastIndex) {
+            val piece = raw.substring(lastIndex, match.range.first)
+            if (piece.isNotEmpty()) {
+                val startChar = builder.length
+                builder.append(piece)
+                val endChar = builder.length
+                rawSpans.add(Triple(startChar until endChar, activeStampMs, null))
+            }
+        }
+        activeStampMs = parseStampToMs(match.groupValues[1]) ?: activeStampMs
+        lastIndex = match.range.last + 1
+    }
+    if (lastIndex < raw.length) {
+        val piece = raw.substring(lastIndex)
+        if (piece.isNotEmpty()) {
+            val startChar = builder.length
+            builder.append(piece)
+            val endChar = builder.length
+            rawSpans.add(Triple(startChar until endChar, activeStampMs, null))
+        }
+    }
+
+    val cleanText = builder.toString().trim()
+    if (cleanText.isEmpty() || rawSpans.isEmpty()) return null
+
+    val leadingTrim = builder.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+    val spans = rawSpans.mapIndexedNotNull { idx, (range, startMs, _) ->
+        val start = (range.first - leadingTrim).coerceIn(0, cleanText.length)
+        val end = (range.last + 1 - leadingTrim).coerceIn(start, cleanText.length)
+        if (start >= end) return@mapIndexedNotNull null
+        val nextStartMs = rawSpans.getOrNull(idx + 1)?.second ?: lineEndMs
+        val effectiveEnd = nextStartMs.coerceAtLeast(startMs + 120L)
+        TimedWordSpan(
+            startChar = start,
+            endChar = end,
+            startMs = startMs,
+            endMs = effectiveEnd,
+        )
+    }
+
+    if (spans.isEmpty()) return null
+    return ParsedInlineLine(displayText = cleanText, spans = spans)
+}
+
+private fun computeWordWeightedCharCursor(text: String, lineProgress: Float): Float {
+    val len = text.length
+    if (len == 0) return 0f
+    if (lineProgress <= 0f) return 0f
+    if (lineProgress >= 1f) return len.toFloat() + 2f
+
+    // Build word intervals weighted by word length (+ slight base weight for short words)
+    // so highlight sweeps naturally across words regardless of line wrapping.
+    data class WordBox(val startChar: Int, val endChar: Int, val weight: Float)
+    val words = ArrayList<WordBox>()
+    var i = 0
+    while (i < len) {
+        while (i < len && text[i].isWhitespace()) i++
+        if (i >= len) break
+        val start = i
+        while (i < len && !text[i].isWhitespace()) i++
+        val wordLen = (i - start).coerceAtLeast(1)
+        words.add(WordBox(start, i, wordLen.toFloat() + 0.6f))
+    }
+
+    if (words.isEmpty()) return len.toFloat() * lineProgress
+
+    var totalWeight = 0f
+    for (w in words) totalWeight += w.weight
+    val targetWeight = (lineProgress * totalWeight).coerceIn(0f, totalWeight)
+
+    var accum = 0f
+    for (w in words) {
+        val nextAccum = accum + w.weight
+        if (targetWeight <= nextAccum) {
+            val wordFrac = ((targetWeight - accum) / w.weight).coerceIn(0f, 1f)
+            return w.startChar.toFloat() + wordFrac * (w.endChar - w.startChar).toFloat()
+        }
+        accum = nextAccum
+    }
+    return len.toFloat() + 2f
+}
+
+private fun computeInlineCharCursor(
+    parsed: ParsedInlineLine,
+    positionMs: Long,
+): Float {
+    val spans = parsed.spans
+    if (spans.isEmpty()) return 0f
+    if (positionMs <= spans.first().startMs) return 0f
+    val last = spans.last()
+    if (positionMs >= last.endMs) return parsed.displayText.length.toFloat() + 2f
+
+    for (span in spans) {
+        if (positionMs < span.startMs) {
+            return span.startChar.toFloat()
+        }
+        if (positionMs <= span.endMs) {
+            val dur = (span.endMs - span.startMs).coerceAtLeast(1L).toFloat()
+            val frac = ((positionMs - span.startMs).toFloat() / dur).coerceIn(0f, 1f)
+            return span.startChar.toFloat() + frac * (span.endChar - span.startChar).toFloat()
+        }
+    }
+    return parsed.displayText.length.toFloat() + 2f
+}
+
+private fun buildProgressiveLyricString(
+    text: String,
+    charCursor: Float,
+    brightColor: Color,
+    dimColor: Color,
+): AnnotatedString {
+    val len = text.length
+    if (len == 0) return AnnotatedString("")
+    val feather = 1.8f
+    val litCount = (charCursor - feather * 0.5f).toInt().coerceIn(0, len)
+    val dimStart = (charCursor + feather * 0.5f).roundToInt().coerceIn(litCount, len)
+
+    return buildAnnotatedString {
+        append(text)
+        if (litCount > 0) {
+            addStyle(SpanStyle(color = brightColor), 0, litCount)
+        }
+        for (idx in litCount until dimStart) {
+            val t = ((charCursor + feather * 0.5f - idx.toFloat()) / feather).coerceIn(0f, 1f)
+            addStyle(SpanStyle(color = lerp(dimColor, brightColor, t)), idx, idx + 1)
+        }
+        if (dimStart < len) {
+            addStyle(SpanStyle(color = dimColor), dimStart, len)
+        }
+    }
+}
+
 // Mirrors crates/ui/src/palette.rs + Theme::primary_of for dark surfaces.
 private fun extractCoverAccent(bitmap: Bitmap): Color? {
     val width = bitmap.width
@@ -270,7 +462,7 @@ private fun extractCoverAccent(bitmap: Bitmap): Color? {
         val delta = max - min
         if (delta == 0f) continue
 
-        val s = delta / (1f - kotlin.math.abs(2f * l - 1f))
+        val s = delta / (1f - abs(2f * l - 1f))
         if (s < 0.14f || l < 0.10f || l > 0.94f) continue
 
         val hNorm = when (max) {
@@ -370,6 +562,106 @@ internal fun NowPlayingScreen(
 
     val safeDuration = durationMs.coerceAtLeast(0L)
     val clampedPosition = positionMs.coerceIn(0L, safeDuration)
+
+    // Smooth 60fps interpolated position while lyrics are visible so word sweep never stutters on 250ms polls.
+    var smoothPositionMs by remember(state.mediaId) { mutableLongStateOf(clampedPosition) }
+    LaunchedEffect(state.mediaId, clampedPosition, isPlaying, showLyrics) {
+        if (!showLyrics || !isPlaying || isSeeking) {
+            smoothPositionMs = clampedPosition
+            return@LaunchedEffect
+        }
+        if (abs(clampedPosition - smoothPositionMs) > 180L) {
+            smoothPositionMs = clampedPosition
+        }
+        val anchorPos = smoothPositionMs
+        var startNanos = 0L
+        while (true) {
+            withFrameNanos { frameNanos ->
+                if (startNanos == 0L) {
+                    startNanos = frameNanos
+                }
+                val elapsedMs = (frameNanos - startNanos) / 1_000_000L
+                val next = anchorPos + elapsedMs
+                smoothPositionMs = if (safeDuration > 0L) next.coerceIn(0L, safeDuration) else next
+            }
+        }
+    }
+
+    // Adaptive compact controls animation when lyrics view is active.
+    val compactSpecDp = tween<androidx.compose.ui.unit.Dp>(
+        durationMillis = 300,
+        easing = FastOutSlowInEasing,
+    )
+    val compactSpecFloat = tween<Float>(
+        durationMillis = 300,
+        easing = FastOutSlowInEasing,
+    )
+
+    val topSpacerWeight by animateFloatAsState(
+        targetValue = if (showLyrics) 0.55f else 1.0f,
+        animationSpec = compactSpecFloat,
+        label = "topSpacerWeight",
+    )
+    val bottomSpacerWeight by animateFloatAsState(
+        targetValue = if (showLyrics) 0.08f else 0.75f,
+        animationSpec = compactSpecFloat,
+        label = "bottomSpacerWeight",
+    )
+    val coverToTitleGap by animateDpAsState(
+        targetValue = if (showLyrics) 12.dp else 22.dp,
+        animationSpec = compactSpecDp,
+        label = "coverToTitleGap",
+    )
+    val titleToScrubberGap by animateDpAsState(
+        targetValue = if (showLyrics) 10.dp else 16.dp,
+        animationSpec = compactSpecDp,
+        label = "titleToScrubberGap",
+    )
+    val scrubberToControlsGap by animateDpAsState(
+        targetValue = if (showLyrics) 8.dp else 18.dp,
+        animationSpec = compactSpecDp,
+        label = "scrubberToControlsGap",
+    )
+    val controlsBottomPadding by animateDpAsState(
+        targetValue = if (showLyrics) 2.dp else 14.dp,
+        animationSpec = compactSpecDp,
+        label = "controlsBottomPadding",
+    )
+    val playButtonSize by animateDpAsState(
+        targetValue = if (showLyrics) 42.dp else 56.dp,
+        animationSpec = compactSpecDp,
+        label = "playButtonSize",
+    )
+    val playIconSize by animateDpAsState(
+        targetValue = if (showLyrics) 20.dp else 26.dp,
+        animationSpec = compactSpecDp,
+        label = "playIconSize",
+    )
+    val skipButtonSize by animateDpAsState(
+        targetValue = if (showLyrics) 38.dp else 48.dp,
+        animationSpec = compactSpecDp,
+        label = "skipButtonSize",
+    )
+    val skipIconSize by animateDpAsState(
+        targetValue = if (showLyrics) 22.dp else 28.dp,
+        animationSpec = compactSpecDp,
+        label = "skipIconSize",
+    )
+    val auxButtonSize by animateDpAsState(
+        targetValue = if (showLyrics) 36.dp else 44.dp,
+        animationSpec = compactSpecDp,
+        label = "auxButtonSize",
+    )
+    val auxIconSize by animateDpAsState(
+        targetValue = if (showLyrics) 17.dp else 20.dp,
+        animationSpec = compactSpecDp,
+        label = "auxIconSize",
+    )
+    val controlsAlpha by animateFloatAsState(
+        targetValue = if (showLyrics) 0.85f else 1.0f,
+        animationSpec = compactSpecFloat,
+        label = "controlsAlpha",
+    )
 
     LaunchedEffect(state.mediaId, showLyrics) {
         if (!showLyrics) return@LaunchedEffect
@@ -583,7 +875,7 @@ internal fun NowPlayingScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.weight(1f))
+            Spacer(modifier = Modifier.weight(topSpacerWeight))
 
             // Single centered deck column guarantees title/artist, seek bar, and controls
             // align edge-to-edge with the square cover / lyrics viewport.
@@ -627,17 +919,23 @@ internal fun NowPlayingScreen(
                         } else {
                             LyricsDeck(
                                 state = lyricsState,
-                                positionMs = clampedPosition,
-                                onSeekTo = onSeekTo,
+                                positionMs = smoothPositionMs,
+                                totalDurationMs = safeDuration,
+                                onSeekTo = { targetMs ->
+                                    smoothPositionMs = targetMs
+                                    onSeekTo(targetMs)
+                                },
                             )
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(22.dp))
+                Spacer(modifier = Modifier.height(coverToTitleGap))
 
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .alpha(controlsAlpha),
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     Text(
@@ -657,156 +955,164 @@ internal fun NowPlayingScreen(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(titleToScrubberGap))
 
-                SonoraScrubber(
-                    fraction = sliderFraction.coerceIn(0f, 1f),
-                    enabled = safeDuration > 0L,
-                    isSeeking = isSeeking,
-                    accentColor = accentColor,
-                    onSeekStartOrUpdate = { value ->
-                        isSeeking = true
-                        sliderFraction = value
-                    },
-                    onSeekCommit = {
-                        if (safeDuration > 0L) {
-                            onSeekTo((sliderFraction * safeDuration).toLong())
-                        }
-                        isSeeking = false
-                    },
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = formatDuration(displayedPositionMs),
-                        style = TextStyle(
-                            fontSize = 12.sp,
-                            fontFeatureSettings = "tnum",
-                        ),
-                        color = SonoraTextSecondary,
-                    )
-                    Text(
-                        text = endClockText,
-                        style = TextStyle(
-                            fontSize = 12.sp,
-                            fontFeatureSettings = "tnum",
-                        ),
-                        color = SonoraTextSecondary,
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(18.dp))
-
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .alpha(controlsAlpha),
                 ) {
-                    IconButton(
-                        onClick = onToggleShuffle,
-                        modifier = Modifier.size(44.dp),
+                    SonoraScrubber(
+                        fraction = sliderFraction.coerceIn(0f, 1f),
+                        enabled = safeDuration > 0L,
+                        isSeeking = isSeeking,
+                        accentColor = accentColor,
+                        onSeekStartOrUpdate = { value ->
+                            isSeeking = true
+                            sliderFraction = value
+                        },
+                        onSeekCommit = {
+                            if (safeDuration > 0L) {
+                                val target = (sliderFraction * safeDuration).toLong()
+                                smoothPositionMs = target
+                                onSeekTo(target)
+                            }
+                            isSeeking = false
+                        },
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                imageVector = ShuffleIcon,
-                                contentDescription = "Shuffle",
-                                tint = if (shuffleEnabled) accentColor else SonoraTextSecondary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            if (shuffleEnabled) {
-                                Spacer(modifier = Modifier.height(3.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .size(4.dp)
-                                        .clip(CircleShape)
-                                        .background(accentColor),
+                        Text(
+                            text = formatDuration(displayedPositionMs),
+                            style = TextStyle(
+                                fontSize = 12.sp,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = SonoraTextSecondary,
+                        )
+                        Text(
+                            text = endClockText,
+                            style = TextStyle(
+                                fontSize = 12.sp,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = SonoraTextSecondary,
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(scrubberToControlsGap))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = controlsBottomPadding),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        IconButton(
+                            onClick = onToggleShuffle,
+                            modifier = Modifier.size(auxButtonSize),
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(
+                                    imageVector = ShuffleIcon,
+                                    contentDescription = "Shuffle",
+                                    tint = if (shuffleEnabled) accentColor else SonoraTextSecondary,
+                                    modifier = Modifier.size(auxIconSize),
                                 )
+                                if (shuffleEnabled) {
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .size(4.dp)
+                                            .clip(CircleShape)
+                                            .background(accentColor),
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    IconButton(
-                        onClick = onPrevious,
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Icon(
-                            imageVector = SkipPreviousIcon,
-                            contentDescription = "Previous track",
-                            tint = SonoraTextPrimary,
-                            modifier = Modifier.size(28.dp),
-                        )
-                    }
-
-                    // Frosted ghost play/pause control matching fullscreen transport in views/shared/transport.rs.
-                    Box(
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.08f))
-                            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = onTogglePlayPause,
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = if (isPlaying) PauseIcon else PlayIcon,
-                            contentDescription = if (isPlaying) "Pause" else "Play",
-                            tint = SonoraTextPrimary,
-                            modifier = Modifier.size(26.dp),
-                        )
-                    }
-
-                    IconButton(
-                        onClick = onNext,
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Icon(
-                            imageVector = SkipNextIcon,
-                            contentDescription = "Next track",
-                            tint = SonoraTextPrimary,
-                            modifier = Modifier.size(28.dp),
-                        )
-                    }
-
-                    val repeatActive = repeatMode != Player.REPEAT_MODE_OFF
-                    IconButton(
-                        onClick = onCycleRepeat,
-                        modifier = Modifier.size(44.dp),
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        IconButton(
+                            onClick = onPrevious,
+                            modifier = Modifier.size(skipButtonSize),
+                        ) {
                             Icon(
-                                imageVector = if (repeatMode == Player.REPEAT_MODE_ONE) {
-                                    RepeatOneIcon
-                                } else {
-                                    RepeatIcon
-                                },
-                                contentDescription = "Repeat",
-                                tint = if (repeatActive) accentColor else SonoraTextSecondary,
-                                modifier = Modifier.size(20.dp),
+                                imageVector = SkipPreviousIcon,
+                                contentDescription = "Previous track",
+                                tint = SonoraTextPrimary,
+                                modifier = Modifier.size(skipIconSize),
                             )
-                            if (repeatActive) {
-                                Spacer(modifier = Modifier.height(3.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .size(4.dp)
-                                        .clip(CircleShape)
-                                        .background(accentColor),
+                        }
+
+                        // Frosted ghost play/pause control matching fullscreen transport in views/shared/transport.rs.
+                        Box(
+                            modifier = Modifier
+                                .size(playButtonSize)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = onTogglePlayPause,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = if (isPlaying) PauseIcon else PlayIcon,
+                                contentDescription = if (isPlaying) "Pause" else "Play",
+                                tint = SonoraTextPrimary,
+                                modifier = Modifier.size(playIconSize),
+                            )
+                        }
+
+                        IconButton(
+                            onClick = onNext,
+                            modifier = Modifier.size(skipButtonSize),
+                        ) {
+                            Icon(
+                                imageVector = SkipNextIcon,
+                                contentDescription = "Next track",
+                                tint = SonoraTextPrimary,
+                                modifier = Modifier.size(skipIconSize),
+                            )
+                        }
+
+                        val repeatActive = repeatMode != Player.REPEAT_MODE_OFF
+                        IconButton(
+                            onClick = onCycleRepeat,
+                            modifier = Modifier.size(auxButtonSize),
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(
+                                    imageVector = if (repeatMode == Player.REPEAT_MODE_ONE) {
+                                        RepeatOneIcon
+                                    } else {
+                                        RepeatIcon
+                                    },
+                                    contentDescription = "Repeat",
+                                    tint = if (repeatActive) accentColor else SonoraTextSecondary,
+                                    modifier = Modifier.size(auxIconSize),
                                 )
+                                if (repeatActive) {
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .size(4.dp)
+                                            .clip(CircleShape)
+                                            .background(accentColor),
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.weight(0.75f))
+            Spacer(modifier = Modifier.weight(bottomSpacerWeight))
         }
     }
 }
@@ -815,6 +1121,7 @@ internal fun NowPlayingScreen(
 private fun LyricsDeck(
     state: LyricsUiState,
     positionMs: Long,
+    totalDurationMs: Long,
     onSeekTo: (Long) -> Unit,
 ) {
     when (state) {
@@ -854,7 +1161,7 @@ private fun LyricsDeck(
                 } else {
                     var found = -1
                     for (i in data.lines.indices) {
-                        if (data.lines[i].timeMs.toLong() <= positionMs + 150L) {
+                        if (data.lines[i].timeMs.toLong() <= positionMs) {
                             found = i
                         } else {
                             break
@@ -894,47 +1201,97 @@ private fun LyricsDeck(
             ) {
                 itemsIndexed(data.lines) { index, line ->
                     val isActive = data.isSynced && index == activeIndex
-                    val targetColor = when {
-                        !data.isSynced -> SonoraTextPrimary.copy(alpha = 0.84f)
-                        isActive -> SonoraTextPrimary
-                        else -> SonoraTextMuted.copy(alpha = 0.48f)
-                    }
-                    val lineColor by animateColorAsState(
-                        targetValue = targetColor,
-                        animationSpec = tween(durationMillis = 220),
-                        label = "lyricLineColor",
-                    )
                     val lineScale by animateFloatAsState(
                         targetValue = if (isActive) 1.05f else 1.0f,
                         animationSpec = tween(durationMillis = 220),
                         label = "lyricLineScale",
                     )
-                    Text(
-                        text = line.text,
-                        fontSize = 18.sp,
-                        lineHeight = 25.sp,
-                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
-                        color = lineColor,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .graphicsLayer {
-                                scaleX = lineScale
-                                scaleY = lineScale
-                                transformOrigin = TransformOrigin(0f, 0.5f)
-                            }
-                            .then(
-                                if (data.isSynced) {
-                                    Modifier.clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                    ) {
-                                        onSeekTo(line.timeMs.toLong())
-                                    }
-                                } else {
-                                    Modifier
-                                },
-                            ),
-                    )
+
+                    val lineStartMs = line.timeMs.toLong()
+                    val nextLineStartMs = if (index + 1 < data.lines.size) {
+                        data.lines[index + 1].timeMs.toLong()
+                    } else if (totalDurationMs > lineStartMs) {
+                        totalDurationMs
+                    } else {
+                        lineStartMs + 4500L
+                    }
+
+                    val inlineParsed = remember(line.text, lineStartMs, nextLineStartMs) {
+                        parseInlineTimedLine(line.text, lineStartMs, nextLineStartMs)
+                    }
+                    val cleanDisplayText = inlineParsed?.displayText ?: line.text
+
+                    val modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            scaleX = lineScale
+                            scaleY = lineScale
+                            transformOrigin = TransformOrigin(0f, 0.5f)
+                        }
+                        .then(
+                            if (data.isSynced) {
+                                Modifier.clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) {
+                                    onSeekTo(lineStartMs)
+                                }
+                            } else {
+                                Modifier
+                            },
+                        )
+
+                    if (isActive) {
+                        val brightColor = SonoraTextPrimary
+                        val dimColor = SonoraTextPrimary.copy(alpha = 0.38f)
+
+                        val charCursor = if (inlineParsed != null) {
+                            computeInlineCharCursor(inlineParsed, positionMs)
+                        } else {
+                            val rawGapMs = (nextLineStartMs - lineStartMs).coerceAtLeast(350L)
+                            // Cap singing window during long instrumental solos so words sweep naturally.
+                            val maxSingMs = (cleanDisplayText.length * 125L).coerceIn(2800L, 7500L)
+                            val effectiveSingMs = rawGapMs.coerceAtMost(maxSingMs)
+                            val lineProgress = ((positionMs - lineStartMs).toFloat() / effectiveSingMs.toFloat())
+                                .coerceIn(0f, 1f)
+                            computeWordWeightedCharCursor(cleanDisplayText, lineProgress)
+                        }
+
+                        val styledText = buildProgressiveLyricString(
+                            text = cleanDisplayText,
+                            charCursor = charCursor,
+                            brightColor = brightColor,
+                            dimColor = dimColor,
+                        )
+
+                        Text(
+                            text = styledText,
+                            fontSize = 18.sp,
+                            lineHeight = 25.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = modifier,
+                        )
+                    } else {
+                        val inactiveTarget = when {
+                            !data.isSynced -> SonoraTextPrimary.copy(alpha = 0.84f)
+                            activeIndex >= 0 && index < activeIndex -> SonoraTextMuted.copy(alpha = 0.42f)
+                            else -> SonoraTextMuted.copy(alpha = 0.48f)
+                        }
+                        val lineColor by animateColorAsState(
+                            targetValue = inactiveTarget,
+                            animationSpec = tween(durationMillis = 220),
+                            label = "lyricLineColor",
+                        )
+
+                        Text(
+                            text = cleanDisplayText,
+                            fontSize = 18.sp,
+                            lineHeight = 25.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = lineColor,
+                            modifier = modifier,
+                        )
+                    }
                 }
             }
         }
