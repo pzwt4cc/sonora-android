@@ -299,6 +299,7 @@ internal fun SettingsScreen(
                     val selected = tab == selectedTab
                     Row(
                         modifier = Modifier
+                            .weight(1f)
                             .clip(RoundedCornerShape(6.dp))
                             .background(if (selected) SonoraMuted else Color.Transparent)
                             .then(
@@ -313,9 +314,9 @@ internal fun SettingsScreen(
                                 },
                             )
                             .clickable { selectedTab = tab }
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                            .padding(horizontal = 8.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                     ) {
                         Icon(
                             painter = painterResource(tab.iconRes()),
@@ -325,10 +326,11 @@ internal fun SettingsScreen(
                         )
                         Text(
                             text = tab.title(strings),
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                             color = if (selected) SonoraTextPrimary else SonoraTextSecondary,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }

@@ -90,8 +90,8 @@ internal fun SonoraBottomBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             listOf(
                 Triple(MainSection.Home, R.drawable.ic_sonora_home, strings.navHome),
@@ -101,30 +101,30 @@ internal fun SonoraBottomBar(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(8.dp))
                         .background(if (selected) SonoraMuted else Color.Transparent)
                         .border(
                             width = 1.dp,
                             color = if (selected) Color.White.copy(alpha = 0.08f) else Color.Transparent,
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(8.dp),
                         )
                         .clickable { onSelectSection(section) }
-                        .padding(vertical = 7.dp),
+                        .padding(horizontal = 8.dp, vertical = 7.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Icon(
                             painter = painterResource(iconRes),
                             contentDescription = null,
                             tint = if (selected) SonoraTextPrimary else SonoraTextSecondary,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(15.dp),
                         )
                         Text(
                             text = label,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                             color = if (selected) SonoraTextPrimary else SonoraTextSecondary,
                             maxLines = 1,

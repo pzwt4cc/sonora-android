@@ -1084,10 +1084,10 @@ private fun SonoraLibraryScreen() {
             val showBottomNav = activeDetail == null
             val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             val listBottomPadding = when {
-                showBottomNav && nowPlaying != null -> navBarInset + 64.dp + 82.dp
-                showBottomNav -> navBarInset + 64.dp + 12.dp
-                nowPlaying != null -> navBarInset + 82.dp + 12.dp
-                else -> navBarInset + 20.dp
+                showBottomNav && nowPlaying != null -> navBarInset + 40.dp + 60.dp
+                showBottomNav -> navBarInset + 40.dp + 10.dp
+                nowPlaying != null -> navBarInset + 60.dp + 12.dp
+                else -> navBarInset + 16.dp
             }
             val detail = activeDetail
             val detailAlbum = (detail as? LibraryDetail.Album)?.let { d -> albums.find { it.key == d.key } }
@@ -1515,7 +1515,12 @@ private fun SonoraLibraryScreen() {
                     exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
                     modifier = Modifier
                         .then(if (showBottomNav) Modifier else Modifier.navigationBarsPadding())
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(
+                            start = 10.dp,
+                            end = 10.dp,
+                            top = 4.dp,
+                            bottom = if (showBottomNav) 6.dp else 8.dp,
+                        ),
                 ) {
                     nowPlaying?.let { current ->
                         val progress = if (durationMs > 0L) {
@@ -2577,14 +2582,14 @@ private fun MiniPlayer(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onOpenNowPlaying)
-                    .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                    .padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 AlbumArt(
                     uri = state.artworkUri,
-                    modifier = Modifier.size(40.dp),
+                    modifier = Modifier.size(36.dp),
                     cornerRadius = 6.dp,
-                    iconSize = 18.dp,
+                    iconSize = 16.dp,
                     isActive = false,
                 )
 
@@ -2604,7 +2609,7 @@ private fun MiniPlayer(
                     )
                     Text(
                         text = state.artist,
-                        fontSize = 12.sp,
+                        fontSize = 11.5.sp,
                         color = SonoraTextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -2613,25 +2618,25 @@ private fun MiniPlayer(
 
                 IconButton(
                     onClick = onTogglePlayPause,
-                    modifier = Modifier.size(38.dp),
+                    modifier = Modifier.size(34.dp),
                 ) {
                     Icon(
                         painter = painterResource(if (isPlaying) R.drawable.ic_sonora_pause else R.drawable.ic_sonora_play),
                         contentDescription = if (isPlaying) "Pause" else "Play",
                         tint = SonoraTextPrimary,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
 
                 IconButton(
                     onClick = onNext,
-                    modifier = Modifier.size(38.dp),
+                    modifier = Modifier.size(34.dp),
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_sonora_next),
                         contentDescription = "Next track",
                         tint = SonoraTextPrimary,
-                        modifier = Modifier.size(19.dp),
+                        modifier = Modifier.size(17.dp),
                     )
                 }
             }
