@@ -73,13 +73,10 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.PathFillType
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -142,125 +139,6 @@ private data class ParsedInlineLine(
 
 private val INLINE_STAMP_REGEX = Regex("<(\\d{1,2}:\\d{2}(?:[.:,]\\d{1,3})?)>")
 
-private val ChevronDownIcon: ImageVector by lazy {
-    vectorIcon("ChevronDown") {
-        path(fill = SolidColor(Color.White), pathFillType = PathFillType.NonZero) {
-            moveTo(7.41f, 8.59f)
-            lineTo(12f, 13.17f)
-            lineTo(16.59f, 8.59f)
-            lineTo(18f, 10f)
-            lineTo(12f, 16f)
-            lineTo(6f, 10f)
-            close()
-        }
-    }
-}
-
-private val SkipPreviousIcon: ImageVector by lazy {
-    vectorIcon("SkipPrevious") {
-        path(fill = SolidColor(Color.White), pathFillType = PathFillType.NonZero) {
-            moveTo(6f, 6f)
-            horizontalLineTo(8f)
-            verticalLineTo(18f)
-            horizontalLineTo(6f)
-            close()
-            moveTo(9.5f, 12f)
-            lineTo(18f, 18f)
-            verticalLineTo(6f)
-            close()
-        }
-    }
-}
-
-private val ShuffleIcon: ImageVector by lazy {
-    vectorIcon("Shuffle") {
-        path(fill = SolidColor(Color.White), pathFillType = PathFillType.NonZero) {
-            moveTo(10.59f, 9.17f)
-            lineTo(5.41f, 4f)
-            lineTo(4f, 5.41f)
-            lineTo(9.17f, 10.58f)
-            close()
-            moveTo(14.5f, 4f)
-            lineTo(16.54f, 6.04f)
-            lineTo(4f, 18.59f)
-            lineTo(5.41f, 20f)
-            lineTo(17.96f, 7.46f)
-            lineTo(20f, 9.5f)
-            verticalLineTo(4f)
-            close()
-            moveTo(14.83f, 13.41f)
-            lineTo(13.42f, 14.82f)
-            lineTo(16.55f, 17.95f)
-            lineTo(14.5f, 20f)
-            horizontalLineTo(20f)
-            verticalLineTo(14.5f)
-            lineTo(17.96f, 16.54f)
-            close()
-        }
-    }
-}
-
-private val RepeatIcon: ImageVector by lazy {
-    vectorIcon("Repeat") {
-        path(fill = SolidColor(Color.White), pathFillType = PathFillType.NonZero) {
-            moveTo(7f, 7f)
-            horizontalLineTo(17f)
-            verticalLineTo(10f)
-            lineTo(21f, 6f)
-            lineTo(17f, 2f)
-            verticalLineTo(5f)
-            horizontalLineTo(5f)
-            verticalLineTo(11f)
-            horizontalLineTo(7f)
-            close()
-            moveTo(17f, 17f)
-            horizontalLineTo(7f)
-            verticalLineTo(14f)
-            lineTo(3f, 18f)
-            lineTo(7f, 22f)
-            verticalLineTo(19f)
-            horizontalLineTo(19f)
-            verticalLineTo(13f)
-            horizontalLineTo(17f)
-            close()
-        }
-    }
-}
-
-private val RepeatOneIcon: ImageVector by lazy {
-    vectorIcon("RepeatOne") {
-        path(fill = SolidColor(Color.White), pathFillType = PathFillType.NonZero) {
-            moveTo(7f, 7f)
-            horizontalLineTo(17f)
-            verticalLineTo(10f)
-            lineTo(21f, 6f)
-            lineTo(17f, 2f)
-            verticalLineTo(5f)
-            horizontalLineTo(5f)
-            verticalLineTo(11f)
-            horizontalLineTo(7f)
-            close()
-            moveTo(17f, 17f)
-            horizontalLineTo(7f)
-            verticalLineTo(14f)
-            lineTo(3f, 18f)
-            lineTo(7f, 22f)
-            verticalLineTo(19f)
-            horizontalLineTo(19f)
-            verticalLineTo(13f)
-            horizontalLineTo(17f)
-            close()
-            moveTo(13f, 15f)
-            verticalLineTo(9f)
-            horizontalLineTo(12f)
-            lineTo(10f, 10f)
-            verticalLineTo(11f)
-            horizontalLineTo(11.5f)
-            verticalLineTo(15f)
-            close()
-        }
-    }
-}
 
 private fun parseStampToMs(stamp: String): Long? {
     val normalized = stamp.trim().replace(',', '.')
@@ -809,7 +687,7 @@ internal fun NowPlayingScreen(
                     modifier = Modifier.size(40.dp),
                 ) {
                     Icon(
-                        imageVector = ChevronDownIcon,
+                        painter = painterResource(R.drawable.ic_sonora_chevron_down),
                         contentDescription = "Collapse player",
                         tint = SonoraTextSecondary,
                         modifier = Modifier.size(24.dp),
@@ -867,7 +745,7 @@ internal fun NowPlayingScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = LyricsIcon,
+                        painter = painterResource(R.drawable.ic_sonora_lyrics),
                         contentDescription = if (showLyrics) "Show artwork" else "Show lyrics",
                         tint = lerp(SonoraTextSecondary, accentColor, lyricsProgress),
                         modifier = Modifier.size(20.dp),
@@ -1033,7 +911,7 @@ internal fun NowPlayingScreen(
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(
-                                    imageVector = ShuffleIcon,
+                                    painter = painterResource(R.drawable.ic_sonora_shuffle),
                                     contentDescription = "Shuffle",
                                     tint = if (shuffleEnabled) accentColor else SonoraTextSecondary,
                                     modifier = Modifier.size(auxIconSize),
@@ -1055,7 +933,7 @@ internal fun NowPlayingScreen(
                             modifier = Modifier.size(skipButtonSize),
                         ) {
                             Icon(
-                                imageVector = SkipPreviousIcon,
+                                painter = painterResource(R.drawable.ic_sonora_prev),
                                 contentDescription = "Previous track",
                                 tint = SonoraTextPrimary,
                                 modifier = Modifier.size(skipIconSize),
@@ -1077,7 +955,7 @@ internal fun NowPlayingScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = if (isPlaying) PauseIcon else PlayIcon,
+                                painter = painterResource(if (isPlaying) R.drawable.ic_sonora_pause else R.drawable.ic_sonora_play),
                                 contentDescription = if (isPlaying) "Pause" else "Play",
                                 tint = SonoraTextPrimary,
                                 modifier = Modifier.size(playIconSize),
@@ -1089,7 +967,7 @@ internal fun NowPlayingScreen(
                             modifier = Modifier.size(skipButtonSize),
                         ) {
                             Icon(
-                                imageVector = SkipNextIcon,
+                                painter = painterResource(R.drawable.ic_sonora_next),
                                 contentDescription = "Next track",
                                 tint = SonoraTextPrimary,
                                 modifier = Modifier.size(skipIconSize),
@@ -1103,11 +981,13 @@ internal fun NowPlayingScreen(
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(
-                                    imageVector = if (repeatMode == Player.REPEAT_MODE_ONE) {
-                                        RepeatOneIcon
-                                    } else {
-                                        RepeatIcon
-                                    },
+                                    painter = painterResource(
+                                        if (repeatMode == Player.REPEAT_MODE_ONE) {
+                                            R.drawable.ic_sonora_repeat_one
+                                        } else {
+                                            R.drawable.ic_sonora_repeat
+                                        },
+                                    ),
                                     contentDescription = "Repeat",
                                     tint = if (repeatActive) accentColor else SonoraTextSecondary,
                                     modifier = Modifier.size(auxIconSize),
@@ -1299,7 +1179,7 @@ private fun LyricsDeck(
                             computeInlineCharCursor(inlineParsed, positionMs)
                         } else {
                             val rawGapMs = (nextLineStartMs - lineStartMs).coerceAtLeast(400L)
-                            val estimatedSingDurationMs = (cleanDisplayText.length * 65L).coerceIn(1200L, 5500L)
+                            val estimatedSingDurationMs = (cleanDisplayText.length * 85L).coerceIn(1200L, 6500L)
                             val effectiveSingMs = minOf(estimatedSingDurationMs, rawGapMs)
                             val lineProgress = ((positionMs - lineStartMs).toFloat() / effectiveSingMs.toFloat())
                                 .coerceIn(0f, 1f)

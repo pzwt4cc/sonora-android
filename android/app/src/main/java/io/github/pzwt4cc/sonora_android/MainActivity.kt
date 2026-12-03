@@ -67,10 +67,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -120,173 +118,6 @@ private val SonoraDarkScheme = darkColorScheme(
     outline = SonoraBorder,
 )
 
-internal fun vectorIcon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
-    ImageVector.Builder(
-        name = name,
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f,
-    ).apply(block).build()
-
-internal val PlayIcon: ImageVector by lazy {
-    vectorIcon("Play") {
-        path(fill = SolidColor(Color.White), pathFillType = PathFillType.NonZero) {
-            moveTo(8f, 5f)
-            verticalLineTo(19f)
-            lineTo(19f, 12f)
-            close()
-        }
-    }
-}
-
-internal val PauseIcon: ImageVector by lazy {
-    vectorIcon("Pause") {
-        path(fill = SolidColor(Color.White), pathFillType = PathFillType.NonZero) {
-            moveTo(7f, 5f)
-            horizontalLineTo(10.5f)
-            verticalLineTo(19f)
-            horizontalLineTo(7f)
-            close()
-            moveTo(13.5f, 5f)
-            horizontalLineTo(17f)
-            verticalLineTo(19f)
-            horizontalLineTo(13.5f)
-            close()
-        }
-    }
-}
-
-internal val SkipNextIcon: ImageVector by lazy {
-    vectorIcon("SkipNext") {
-        path(fill = SolidColor(Color.White), pathFillType = PathFillType.NonZero) {
-            moveTo(6f, 18f)
-            lineTo(14.5f, 12f)
-            lineTo(6f, 6f)
-            close()
-            moveTo(16f, 6f)
-            horizontalLineTo(18f)
-            verticalLineTo(18f)
-            horizontalLineTo(16f)
-            close()
-        }
-    }
-}
-
-internal val MusicNoteIcon: ImageVector by lazy {
-    vectorIcon("MusicNote") {
-        path(fill = SolidColor(Color.White), pathFillType = PathFillType.NonZero) {
-            moveTo(12f, 3f)
-            verticalLineTo(13.55f)
-            curveTo(11.41f, 13.21f, 10.73f, 13f, 10f, 13f)
-            curveTo(7.79f, 13f, 6f, 14.79f, 6f, 17f)
-            reflectiveCurveTo(7.79f, 21f, 10f, 21f)
-            reflectiveCurveTo(14f, 19.21f, 14f, 17f)
-            verticalLineTo(7f)
-            horizontalLineTo(18f)
-            verticalLineTo(3f)
-            close()
-        }
-    }
-}
-
-internal val SettingsIcon: ImageVector by lazy {
-    vectorIcon("Settings") {
-        path(fill = SolidColor(Color.White), pathFillType = PathFillType.NonZero) {
-            moveTo(19.14f, 12.94f)
-            curveTo(19.18f, 12.64f, 19.2f, 12.33f, 19.2f, 12f)
-            reflectiveCurveTo(19.18f, 11.36f, 19.14f, 11.06f)
-            lineTo(21.16f, 9.48f)
-            curveTo(21.34f, 9.34f, 21.39f, 9.07f, 21.28f, 8.87f)
-            lineTo(19.36f, 5.55f)
-            curveTo(19.24f, 5.33f, 18.99f, 5.26f, 18.77f, 5.33f)
-            lineTo(16.38f, 6.29f)
-            curveTo(15.88f, 5.91f, 15.35f, 5.59f, 14.76f, 5.35f)
-            lineTo(14.4f, 2.81f)
-            curveTo(14.36f, 2.57f, 14.16f, 2.4f, 13.92f, 2.4f)
-            horizontalLineTo(10.08f)
-            curveTo(9.84f, 2.4f, 9.64f, 2.57f, 9.6f, 2.81f)
-            lineTo(9.24f, 5.35f)
-            curveTo(8.65f, 5.59f, 8.12f, 5.92f, 7.62f, 6.29f)
-            lineTo(5.23f, 5.33f)
-            curveTo(5.01f, 5.25f, 4.76f, 5.33f, 4.64f, 5.55f)
-            lineTo(2.72f, 8.87f)
-            curveTo(2.61f, 9.08f, 2.66f, 9.34f, 2.84f, 9.48f)
-            lineTo(4.86f, 11.06f)
-            curveTo(4.82f, 11.36f, 4.8f, 11.69f, 4.8f, 12f)
-            reflectiveCurveTo(4.82f, 12.64f, 4.86f, 12.94f)
-            lineTo(2.84f, 14.52f)
-            curveTo(2.66f, 14.66f, 2.61f, 14.93f, 2.72f, 15.13f)
-            lineTo(4.64f, 18.45f)
-            curveTo(4.76f, 18.67f, 5.01f, 18.74f, 5.23f, 18.67f)
-            lineTo(7.62f, 17.71f)
-            curveTo(8.12f, 18.09f, 8.65f, 18.41f, 9.24f, 18.65f)
-            lineTo(9.6f, 21.19f)
-            curveTo(9.64f, 21.43f, 9.84f, 21.6f, 10.08f, 21.6f)
-            horizontalLineTo(13.92f)
-            curveTo(14.16f, 21.6f, 14.36f, 21.43f, 14.4f, 21.19f)
-            lineTo(14.76f, 18.65f)
-            curveTo(15.35f, 18.41f, 15.88f, 18.09f, 16.38f, 17.71f)
-            lineTo(18.77f, 18.67f)
-            curveTo(18.99f, 18.75f, 19.24f, 18.67f, 19.36f, 18.45f)
-            lineTo(21.28f, 15.13f)
-            curveTo(21.39f, 14.91f, 21.34f, 14.66f, 21.16f, 14.52f)
-            close()
-            moveTo(12f, 15.6f)
-            curveTo(10.01f, 15.6f, 8.4f, 13.99f, 8.4f, 12f)
-            reflectiveCurveTo(10.01f, 8.4f, 12f, 8.4f)
-            reflectiveCurveTo(15.6f, 10.01f, 15.6f, 12f)
-            reflectiveCurveTo(13.99f, 15.6f, 12f, 15.6f)
-            close()
-        }
-    }
-}
-
-private val SearchIcon: ImageVector by lazy {
-    vectorIcon("Search") {
-        path(fill = SolidColor(Color.White), pathFillType = PathFillType.NonZero) {
-            moveTo(15.5f, 14f)
-            horizontalLineTo(14.71f)
-            lineTo(14.43f, 13.73f)
-            curveTo(15.41f, 12.59f, 16f, 11.11f, 16f, 9.5f)
-            curveTo(16f, 5.91f, 13.09f, 3f, 9.5f, 3f)
-            reflectiveCurveTo(3f, 5.91f, 3f, 9.5f)
-            reflectiveCurveTo(5.91f, 16f, 9.5f, 16f)
-            curveTo(11.11f, 16f, 12.59f, 15.41f, 13.73f, 14.43f)
-            lineTo(14f, 14.71f)
-            verticalLineTo(15.5f)
-            lineTo(19f, 20.49f)
-            lineTo(20.49f, 19f)
-            close()
-            moveTo(9.5f, 14f)
-            curveTo(7.01f, 14f, 5f, 11.99f, 5f, 9.5f)
-            reflectiveCurveTo(7.01f, 5f, 9.5f, 5f)
-            reflectiveCurveTo(14f, 7.01f, 14f, 9.5f)
-            reflectiveCurveTo(11.99f, 14f, 9.5f, 14f)
-            close()
-        }
-    }
-}
-
-private val CloseIcon: ImageVector by lazy {
-    vectorIcon("Close") {
-        path(fill = SolidColor(Color.White), pathFillType = PathFillType.NonZero) {
-            moveTo(19f, 6.41f)
-            lineTo(17.59f, 5f)
-            lineTo(12f, 10.59f)
-            lineTo(6.41f, 5f)
-            lineTo(5f, 6.41f)
-            lineTo(10.59f, 12f)
-            lineTo(5f, 17.59f)
-            lineTo(6.41f, 19f)
-            lineTo(12f, 13.41f)
-            lineTo(17.59f, 19f)
-            lineTo(19f, 17.59f)
-            lineTo(13.41f, 12f)
-            close()
-        }
-    }
-}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -773,7 +604,7 @@ private fun LibraryTopBar(
                 modifier = Modifier.size(36.dp),
             ) {
                 Icon(
-                    imageVector = SettingsIcon,
+                    painter = painterResource(R.drawable.ic_sonora_settings),
                     contentDescription = "Settings",
                     tint = SonoraTextSecondary,
                     modifier = Modifier.size(20.dp),
@@ -797,7 +628,7 @@ private fun LibraryTopBar(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(
-                    imageVector = SearchIcon,
+                    painter = painterResource(R.drawable.ic_sonora_search),
                     contentDescription = null,
                     tint = SonoraTextMuted,
                     modifier = Modifier.size(16.dp),
@@ -831,7 +662,7 @@ private fun LibraryTopBar(
                         modifier = Modifier.size(24.dp),
                     ) {
                         Icon(
-                            imageVector = CloseIcon,
+                            painter = painterResource(R.drawable.ic_sonora_close),
                             contentDescription = "Clear search",
                             tint = SonoraTextSecondary,
                             modifier = Modifier.size(14.dp),
@@ -1017,7 +848,7 @@ private fun MiniPlayer(
                     modifier = Modifier.size(38.dp),
                 ) {
                     Icon(
-                        imageVector = if (isPlaying) PauseIcon else PlayIcon,
+                        painter = painterResource(if (isPlaying) R.drawable.ic_sonora_pause else R.drawable.ic_sonora_play),
                         contentDescription = if (isPlaying) "Pause" else "Play",
                         tint = SonoraTextPrimary,
                         modifier = Modifier.size(20.dp),
@@ -1029,7 +860,7 @@ private fun MiniPlayer(
                     modifier = Modifier.size(38.dp),
                 ) {
                     Icon(
-                        imageVector = SkipNextIcon,
+                        painter = painterResource(R.drawable.ic_sonora_next),
                         contentDescription = "Next track",
                         tint = SonoraTextPrimary,
                         modifier = Modifier.size(19.dp),
@@ -1057,7 +888,7 @@ internal fun AlbumArt(
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            imageVector = MusicNoteIcon,
+            painter = painterResource(R.drawable.ic_sonora_music_note),
             contentDescription = null,
             tint = if (isActive) SonoraTextPrimary.copy(alpha = 0.7f) else SonoraTextMuted.copy(alpha = 0.6f),
             modifier = Modifier.size(iconSize),

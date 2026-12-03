@@ -42,11 +42,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.annotation.DrawableRes
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathFillType
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -112,152 +110,13 @@ private enum class SettingsTabItem(val title: String) {
     About("About"),
 }
 
-private val ChevronLeftIcon: ImageVector by lazy {
-    vectorIcon("ChevronLeft") {
-        path(fill = SolidColor(Color.White), pathFillType = PathFillType.NonZero) {
-            moveTo(15.41f, 7.41f)
-            lineTo(14f, 6f)
-            lineTo(8f, 12f)
-            lineTo(14f, 18f)
-            lineTo(15.41f, 16.59f)
-            lineTo(10.83f, 12f)
-            close()
-        }
-    }
-}
-
-private val PaletteIcon: ImageVector by lazy {
-    vectorIcon("Palette") {
-        path(fill = SolidColor(Color.White), pathFillType = PathFillType.NonZero) {
-            moveTo(12f, 3f)
-            curveTo(7.03f, 3f, 3f, 6.58f, 3f, 11f)
-            curveTo(3f, 15.42f, 7.03f, 19f, 12f, 19f)
-            horizontalLineTo(13.5f)
-            curveTo(14.33f, 19f, 15f, 19.67f, 15f, 20.5f)
-            curveTo(15f, 20.89f, 15.15f, 21.25f, 15.41f, 21.52f)
-            curveTo(15.68f, 21.79f, 16.05f, 21.95f, 16.5f, 21.95f)
-            curveTo(19.54f, 21.95f, 21f, 18.88f, 21f, 13f)
-            curveTo(21f, 7.48f, 16.97f, 3f, 12f, 3f)
-            close()
-            moveTo(7.5f, 11.5f)
-            curveTo(6.67f, 11.5f, 6f, 10.83f, 6f, 10f)
-            reflectiveCurveTo(6.67f, 8.5f, 7.5f, 8.5f)
-            reflectiveCurveTo(9f, 9.17f, 9f, 10f)
-            reflectiveCurveTo(8.33f, 11.5f, 7.5f, 11.5f)
-            close()
-            moveTo(10.5f, 7.5f)
-            curveTo(9.67f, 7.5f, 9f, 6.83f, 9f, 6f)
-            reflectiveCurveTo(9.67f, 4.5f, 10.5f, 4.5f)
-            reflectiveCurveTo(12f, 5.17f, 12f, 6f)
-            reflectiveCurveTo(11.33f, 7.5f, 10.5f, 7.5f)
-            close()
-            moveTo(15.5f, 7.5f)
-            curveTo(14.67f, 7.5f, 14f, 6.83f, 14f, 6f)
-            reflectiveCurveTo(14.67f, 4.5f, 15.5f, 4.5f)
-            reflectiveCurveTo(17f, 5.17f, 17f, 6f)
-            reflectiveCurveTo(16.33f, 7.5f, 15.5f, 7.5f)
-            close()
-            moveTo(17.5f, 11.5f)
-            curveTo(16.67f, 11.5f, 16f, 10.83f, 16f, 10f)
-            reflectiveCurveTo(16.67f, 8.5f, 17.5f, 8.5f)
-            reflectiveCurveTo(19f, 9.17f, 19f, 10f)
-            reflectiveCurveTo(18.33f, 11.5f, 17.5f, 11.5f)
-            close()
-        }
-    }
-}
-
-internal val LyricsIcon: ImageVector by lazy {
-    vectorIcon("Lyrics") {
-        path(fill = SolidColor(Color.White), pathFillType = PathFillType.NonZero) {
-            moveTo(12f, 14f)
-            curveTo(13.66f, 14f, 15f, 12.66f, 15f, 11f)
-            verticalLineTo(5f)
-            curveTo(15f, 3.34f, 13.66f, 2f, 12f, 2f)
-            reflectiveCurveTo(9f, 3.34f, 9f, 5f)
-            verticalLineTo(11f)
-            curveTo(9f, 12.66f, 10.34f, 14f, 12f, 14f)
-            close()
-            moveTo(17f, 11f)
-            curveTo(17f, 13.76f, 14.76f, 16f, 12f, 16f)
-            reflectiveCurveTo(7f, 13.76f, 7f, 11f)
-            horizontalLineTo(5f)
-            curveTo(5f, 14.53f, 7.61f, 17.43f, 11f, 17.92f)
-            verticalLineTo(21f)
-            horizontalLineTo(13f)
-            verticalLineTo(17.92f)
-            curveTo(16.39f, 17.43f, 19f, 14.53f, 19f, 11f)
-            close()
-        }
-    }
-}
-
-private val InfoOutlineIcon: ImageVector by lazy {
-    vectorIcon("InfoOutline") {
-        path(fill = SolidColor(Color.White), pathFillType = PathFillType.NonZero) {
-            moveTo(11f, 7f)
-            horizontalLineTo(13f)
-            verticalLineTo(9f)
-            horizontalLineTo(11f)
-            close()
-            moveTo(11f, 11f)
-            horizontalLineTo(13f)
-            verticalLineTo(17f)
-            horizontalLineTo(11f)
-            close()
-            moveTo(12f, 2f)
-            curveTo(6.48f, 2f, 2f, 6.48f, 2f, 12f)
-            reflectiveCurveTo(6.48f, 22f, 12f, 22f)
-            reflectiveCurveTo(22f, 17.52f, 22f, 12f)
-            reflectiveCurveTo(17.52f, 2f, 12f, 2f)
-            close()
-            moveTo(12f, 20f)
-            curveTo(7.59f, 20f, 4f, 16.41f, 4f, 12f)
-            reflectiveCurveTo(7.59f, 4f, 12f, 4f)
-            reflectiveCurveTo(20f, 7.59f, 20f, 12f)
-            reflectiveCurveTo(16.41f, 20f, 12f, 20f)
-            close()
-        }
-    }
-}
-
-private val ExternalLinkIcon: ImageVector by lazy {
-    vectorIcon("ExternalLink") {
-        path(fill = SolidColor(Color.White), pathFillType = PathFillType.NonZero) {
-            moveTo(14f, 3f)
-            verticalLineTo(5f)
-            horizontalLineTo(17.59f)
-            lineTo(7.76f, 14.83f)
-            lineTo(9.17f, 16.24f)
-            lineTo(19f, 6.41f)
-            verticalLineTo(10f)
-            horizontalLineTo(21f)
-            verticalLineTo(3f)
-            close()
-            moveTo(19f, 19f)
-            horizontalLineTo(5f)
-            verticalLineTo(5f)
-            horizontalLineTo(12f)
-            verticalLineTo(3f)
-            horizontalLineTo(5f)
-            curveTo(3.9f, 3f, 3f, 3.9f, 3f, 5f)
-            verticalLineTo(19f)
-            curveTo(3f, 20.1f, 3.9f, 21f, 5f, 21f)
-            horizontalLineTo(19f)
-            curveTo(20.1f, 21f, 21f, 20.1f, 21f, 19f)
-            verticalLineTo(12f)
-            horizontalLineTo(19f)
-            close()
-        }
-    }
-}
-
-private fun SettingsTabItem.icon(): ImageVector = when (this) {
-    SettingsTabItem.General -> SettingsIcon
-    SettingsTabItem.Appearance -> PaletteIcon
-    SettingsTabItem.Playback -> PlayIcon
-    SettingsTabItem.Lyrics -> LyricsIcon
-    SettingsTabItem.About -> InfoOutlineIcon
+@DrawableRes
+private fun SettingsTabItem.iconRes(): Int = when (this) {
+    SettingsTabItem.General -> R.drawable.ic_sonora_settings
+    SettingsTabItem.Appearance -> R.drawable.ic_sonora_palette
+    SettingsTabItem.Playback -> R.drawable.ic_sonora_play
+    SettingsTabItem.Lyrics -> R.drawable.ic_sonora_lyrics
+    SettingsTabItem.About -> R.drawable.ic_sonora_info
 }
 
 @Composable
@@ -310,7 +169,7 @@ internal fun SettingsScreen(
                     modifier = Modifier.size(38.dp),
                 ) {
                     Icon(
-                        imageVector = ChevronLeftIcon,
+                        painter = painterResource(R.drawable.ic_sonora_chevron_left),
                         contentDescription = "Back",
                         tint = SonoraTextPrimary,
                         modifier = Modifier.size(22.dp),
@@ -361,7 +220,7 @@ internal fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Icon(
-                            imageVector = tab.icon(),
+                            painter = painterResource(tab.iconRes()),
                             contentDescription = null,
                             tint = if (selected) SonoraTextPrimary else SonoraTextSecondary,
                             modifier = Modifier.size(15.dp),
@@ -502,7 +361,7 @@ internal fun SettingsScreen(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
-                                    imageVector = MusicNoteIcon,
+                                    painter = painterResource(R.drawable.ic_sonora_music_note),
                                     contentDescription = "Sonora",
                                     tint = SonoraTextPrimary,
                                     modifier = Modifier.size(28.dp),
@@ -776,7 +635,7 @@ private fun SettingsLinkRow(
             )
         }
         Icon(
-            imageVector = ExternalLinkIcon,
+            painter = painterResource(R.drawable.ic_sonora_external_link),
             contentDescription = null,
             tint = SonoraTextSecondary,
             modifier = Modifier.size(16.dp),
