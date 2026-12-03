@@ -54,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -83,17 +84,18 @@ import androidx.media3.session.SessionToken
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import uniffi.sonora_ffi.checkStorage
 import uniffi.sonora_ffi.coreVersion
 
-private val SonoraBg = Color(0xFF0B0B0D)
-private val SonoraSurface = Color(0xFF141418)
-private val SonoraSurfaceElevated = Color(0xFF1C1C22)
-private val SonoraBorder = Color(0xFF26262E)
-private val SonoraTextPrimary = Color(0xFFF3F3F6)
-private val SonoraTextSecondary = Color(0xFF8E8E99)
-private val SonoraAccent = Color(0xFFE63946)
+internal val SonoraBg = Color(0xFF0B0B0D)
+internal val SonoraSurface = Color(0xFF141418)
+internal val SonoraSurfaceElevated = Color(0xFF1C1C22)
+internal val SonoraBorder = Color(0xFF26262E)
+internal val SonoraTextPrimary = Color(0xFFF3F3F6)
+internal val SonoraTextSecondary = Color(0xFF8E8E99)
+internal val SonoraAccent = Color(0xFFE63946)
 
 private val SonoraDarkScheme = darkColorScheme(
     background = SonoraBg,
@@ -107,14 +109,7 @@ private val SonoraDarkScheme = darkColorScheme(
     outline = SonoraBorder,
 )
 
-private data class NowPlayingState(
-    val mediaId: String,
-    val title: String,
-    val artist: String,
-    val artworkUri: Uri?,
-)
-
-private fun vectorIcon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
+internal fun vectorIcon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
     ImageVector.Builder(
         name = name,
         defaultWidth = 24.dp,
@@ -123,7 +118,7 @@ private fun vectorIcon(name: String, block: ImageVector.Builder.() -> Unit): Ima
         viewportHeight = 24f,
     ).apply(block).build()
 
-private val PlayIcon: ImageVector by lazy {
+internal val PlayIcon: ImageVector by lazy {
     vectorIcon("Play") {
         path(fill = SolidColor(Color.White), pathFillType = PathFillType.NonZero) {
             moveTo(8f, 5f)
@@ -134,7 +129,7 @@ private val PlayIcon: ImageVector by lazy {
     }
 }
 
-private val PauseIcon: ImageVector by lazy {
+internal val PauseIcon: ImageVector by lazy {
     vectorIcon("Pause") {
         path(fill = SolidColor(Color.White), pathFillType = PathFillType.NonZero) {
             moveTo(7f, 5f)
@@ -151,7 +146,7 @@ private val PauseIcon: ImageVector by lazy {
     }
 }
 
-private val SkipNextIcon: ImageVector by lazy {
+internal val SkipNextIcon: ImageVector by lazy {
     vectorIcon("SkipNext") {
         path(fill = SolidColor(Color.White), pathFillType = PathFillType.NonZero) {
             moveTo(6f, 18f)
@@ -305,10 +300,11 @@ private fun MediaItem.toNowPlaying(): NowPlayingState =
         mediaId = mediaId,
         title = mediaMetadata.title?.toString().orEmpty().ifBlank { "Unknown Title" },
         artist = mediaMetadata.artist?.toString().orEmpty().ifBlank { "Unknown Artist" },
+        album = mediaMetadata.albumTitle?.toString().orEmpty(),
         artworkUri = mediaMetadata.artworkUri,
     )
 
-private fun formatDuration(durationMs: Long): String {
+internal fun formatDuration(durationMs: Long): String {
     val totalSeconds = (durationMs / 1000L).coerceAtLeast(0L)
     val hours = totalSeconds / 3600L
     val minutes = (totalSeconds % 3600L) / 60L
@@ -329,6 +325,7 @@ private fun SonoraLibraryScreen() {
     var version by remember { mutableStateOf("Loading...") }
     var storageStatus by remember { mutableStateOf("Checking...") }
     var showInfoDialog by remember { mutableStateOf(false) }
+    var showNowPlaying by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
 
     var hasAudioPermission by remember {
@@ -341,6 +338,10 @@ private fun SonoraLibraryScreen() {
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
     var nowPlaying by remember { mutableStateOf<NowPlayingState?>(null) }
+    var positionMs by remember { mutableLongStateOf(0L) }
+    var durationMs by remember { mutableLongStateOf(0L) }
+    var shuffleEnabled by remember { mutableStateOf(false) }
+    var repeatMode by remember { mutableStateOf(Player.REPEAT_MODE_OFF) }
 
     val filteredTracks = remember(tracks, searchQuery) {
         val query = searchQuery.trim()
@@ -388,13 +389,54 @@ private fun SonoraLibraryScreen() {
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
         var attachedController: MediaController? = null
+
+        fun syncPlaybackState(mc: MediaController) {
+            isPlaying = mc.isPlaying
+            nowPlaying = mc.currentMediaItem?.toNowPlaying()
+            positionMs = mc.currentPosition.coerceAtLeast(0L)
+            durationMs = mc.duration.takeIf { it > 0L } ?: 0L
+            shuffleEnabled = mc.shuffleModeEnabled
+            repeatMode = mc.repeatMode
+        }
+
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+                attachedController?.let { mc ->
+                    positionMs = mc.currentPosition.coerceAtLeast(0L)
+                    durationMs = mc.duration.takeIf { it > 0L } ?: 0L
+                }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                attachedController?.let { mc ->
+                    durationMs = mc.duration.takeIf { it > 0L } ?: 0L
+                    positionMs = mc.currentPosition.coerceAtLeast(0L)
+                }
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 nowPlaying = mediaItem?.toNowPlaying()
+                attachedController?.let { mc ->
+                    positionMs = mc.currentPosition.coerceAtLeast(0L)
+                    durationMs = mc.duration.takeIf { it > 0L } ?: 0L
+                }
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int,
+            ) {
+                positionMs = newPosition.positionMs.coerceAtLeast(0L)
+            }
+
+            override fun onShuffleModeEnabledChanged(enabled: Boolean) {
+                shuffleEnabled = enabled
+            }
+
+            override fun onRepeatModeChanged(mode: Int) {
+                repeatMode = mode
             }
         }
 
@@ -403,8 +445,7 @@ private fun SonoraLibraryScreen() {
                 runCatching { future.get() }.onSuccess { mediaController ->
                     attachedController = mediaController
                     controller = mediaController
-                    isPlaying = mediaController.isPlaying
-                    nowPlaying = mediaController.currentMediaItem?.toNowPlaying()
+                    syncPlaybackState(mediaController)
                     mediaController.addListener(listener)
                 }
             },
@@ -415,6 +456,25 @@ private fun SonoraLibraryScreen() {
             attachedController?.removeListener(listener)
             controller = null
             MediaController.releaseFuture(future)
+        }
+    }
+
+    LaunchedEffect(controller, isPlaying, showNowPlaying) {
+        val mc = controller ?: return@LaunchedEffect
+        if (showNowPlaying || isPlaying) {
+            positionMs = mc.currentPosition.coerceAtLeast(0L)
+            durationMs = mc.duration.takeIf { it > 0L } ?: 0L
+        }
+        while (showNowPlaying && isPlaying) {
+            delay(250L)
+            positionMs = mc.currentPosition.coerceAtLeast(0L)
+            durationMs = mc.duration.takeIf { it > 0L } ?: 0L
+        }
+    }
+
+    LaunchedEffect(nowPlaying) {
+        if (nowPlaying == null) {
+            showNowPlaying = false
         }
     }
 
@@ -431,75 +491,121 @@ private fun SonoraLibraryScreen() {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(SonoraBg)
-            .statusBarsPadding(),
+            .background(SonoraBg),
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            LibraryTopBar(
-                searchQuery = searchQuery,
-                onSearchQueryChange = { searchQuery = it },
-                trackCount = tracks.size,
-                hasPermission = hasAudioPermission,
-                onInfoClick = { showInfoDialog = true },
-            )
-
-            if (!hasAudioPermission) {
-                PermissionCard(
-                    onGrantClick = { permissionLauncher.launch(permission) },
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding(),
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                LibraryTopBar(
+                    searchQuery = searchQuery,
+                    onSearchQueryChange = { searchQuery = it },
+                    trackCount = tracks.size,
+                    hasPermission = hasAudioPermission,
+                    onInfoClick = { showInfoDialog = true },
                 )
-            } else if (filteredTracks.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(bottom = if (nowPlaying != null) 96.dp else 24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = if (tracks.isEmpty()) "No local audio files found" else "No matching tracks",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = SonoraTextSecondary,
+
+                if (!hasAudioPermission) {
+                    PermissionCard(
+                        onGrantClick = { permissionLauncher.launch(permission) },
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        top = 4.dp,
-                        bottom = if (nowPlaying != null) 96.dp else 24.dp,
-                    ),
-                ) {
-                    items(filteredTracks, key = { it.id }) { track ->
-                        val isCurrent = nowPlaying?.mediaId == track.id.toString()
-                        TrackRow(
-                            track = track,
-                            isCurrent = isCurrent,
-                            isPlaying = isCurrent && isPlaying,
-                            onClick = { playTrack(track) },
+                } else if (filteredTracks.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(bottom = if (nowPlaying != null) 96.dp else 24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (tracks.isEmpty()) "No local audio files found" else "No matching tracks",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SonoraTextSecondary,
                         )
                     }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            top = 4.dp,
+                            bottom = if (nowPlaying != null) 96.dp else 24.dp,
+                        ),
+                    ) {
+                        items(filteredTracks, key = { it.id }) { track ->
+                            val isCurrent = nowPlaying?.mediaId == track.id.toString()
+                            TrackRow(
+                                track = track,
+                                isCurrent = isCurrent,
+                                isPlaying = isCurrent && isPlaying,
+                                onClick = { playTrack(track) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = nowPlaying != null,
+                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                nowPlaying?.let { current ->
+                    MiniPlayer(
+                        state = current,
+                        isPlaying = isPlaying,
+                        onOpenNowPlaying = { showNowPlaying = true },
+                        onTogglePlayPause = {
+                            val mc = controller ?: return@MiniPlayer
+                            if (mc.isPlaying) mc.pause() else mc.play()
+                        },
+                        onNext = { controller?.seekToNextMediaItem() },
+                    )
                 }
             }
         }
 
         AnimatedVisibility(
-            visible = nowPlaying != null,
+            visible = showNowPlaying && nowPlaying != null,
             enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
             exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
         ) {
             nowPlaying?.let { current ->
-                MiniPlayer(
+                NowPlayingScreen(
                     state = current,
                     isPlaying = isPlaying,
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    shuffleEnabled = shuffleEnabled,
+                    repeatMode = repeatMode,
+                    onDismiss = { showNowPlaying = false },
                     onTogglePlayPause = {
-                        val mc = controller ?: return@MiniPlayer
+                        val mc = controller ?: return@NowPlayingScreen
                         if (mc.isPlaying) mc.pause() else mc.play()
                     },
+                    onPrevious = { controller?.seekToPreviousMediaItem() },
                     onNext = { controller?.seekToNextMediaItem() },
+                    onSeekTo = { targetMs ->
+                        controller?.seekTo(targetMs)
+                        positionMs = targetMs
+                    },
+                    onToggleShuffle = {
+                        val mc = controller ?: return@NowPlayingScreen
+                        mc.shuffleModeEnabled = !mc.shuffleModeEnabled
+                    },
+                    onCycleRepeat = {
+                        val mc = controller ?: return@NowPlayingScreen
+                        mc.repeatMode = when (mc.repeatMode) {
+                            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                            else -> Player.REPEAT_MODE_OFF
+                        }
+                    },
                 )
             }
         }
@@ -644,8 +750,9 @@ private fun TrackRow(
     ) {
         AlbumArt(
             uri = track.albumArtUri,
-            size = 48.dp,
+            modifier = Modifier.size(48.dp),
             cornerRadius = 8.dp,
+            iconSize = 22.dp,
             isActive = isCurrent,
         )
 
@@ -697,11 +804,15 @@ private fun TrackRow(
 private fun MiniPlayer(
     state: NowPlayingState,
     isPlaying: Boolean,
+    onOpenNowPlaying: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
 ) {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onOpenNowPlaying),
         shape = RoundedCornerShape(14.dp),
         color = SonoraSurfaceElevated,
         border = BorderStroke(1.dp, SonoraBorder),
@@ -715,8 +826,9 @@ private fun MiniPlayer(
         ) {
             AlbumArt(
                 uri = state.artworkUri,
-                size = 44.dp,
+                modifier = Modifier.size(44.dp),
                 cornerRadius = 8.dp,
+                iconSize = 20.dp,
                 isActive = false,
             )
 
@@ -765,17 +877,17 @@ private fun MiniPlayer(
 }
 
 @Composable
-private fun AlbumArt(
+internal fun AlbumArt(
     uri: Uri?,
-    size: Dp,
+    modifier: Modifier,
     cornerRadius: Dp,
+    iconSize: Dp,
     isActive: Boolean,
 ) {
     val context = LocalContext.current
     val shape = RoundedCornerShape(cornerRadius)
     Box(
-        modifier = Modifier
-            .size(size)
+        modifier = modifier
             .clip(shape)
             .background(SonoraSurface),
         contentAlignment = Alignment.Center,
@@ -784,7 +896,7 @@ private fun AlbumArt(
             imageVector = MusicNoteIcon,
             contentDescription = null,
             tint = if (isActive) SonoraAccent.copy(alpha = 0.8f) else SonoraTextSecondary.copy(alpha = 0.5f),
-            modifier = Modifier.size(size * 0.45f),
+            modifier = Modifier.size(iconSize),
         )
         if (uri != null) {
             AsyncImage(
