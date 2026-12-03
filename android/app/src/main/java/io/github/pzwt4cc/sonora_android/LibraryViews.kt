@@ -1,0 +1,1018 @@
+package io.github.pzwt4cc.sonora_android
+
+import android.net.Uri
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import uniffi.sonora_ffi.PlaylistRecord
+
+internal enum class LibraryTab(val title: String) {
+    Tracks("Треки"),
+    Albums("Альбомы"),
+    Artists("Исполнители"),
+    Playlists("Плейлисты"),
+}
+
+internal sealed interface LibraryDetail {
+    data class Album(val key: String) : LibraryDetail
+    data class Artist(val key: String) : LibraryDetail
+    data class Playlist(val id: String) : LibraryDetail
+}
+
+internal data class LibraryAlbum(
+    val key: String,
+    val title: String,
+    val artist: String,
+    val artworkUri: Uri,
+    val tracks: List<LocalTrack>,
+)
+
+internal data class LibraryArtist(
+    val key: String,
+    val name: String,
+    val albumCount: Int,
+    val tracks: List<LocalTrack>,
+)
+
+internal fun buildAlbums(tracks: List<LocalTrack>): List<LibraryAlbum> =
+    tracks
+        .groupBy { it.albumArtUri.toString() }
+        .map { (key, group) ->
+            val first = group.first()
+            val primaryArtist = group
+                .groupingBy { it.artist }
+                .eachCount()
+                .maxByOrNull { it.value }
+                ?.key
+                ?: first.artist
+            LibraryAlbum(
+                key = key,
+                title = first.album,
+                artist = primaryArtist,
+                artworkUri = first.albumArtUri,
+                tracks = group,
+            )
+        }
+        .sortedBy { it.title.lowercase() }
+
+internal fun buildArtists(tracks: List<LocalTrack>): List<LibraryArtist> =
+    tracks
+        .groupBy { it.artist.trim().lowercase() }
+        .map { (key, group) ->
+            LibraryArtist(
+                key = key,
+                name = group.first().artist,
+                albumCount = group.mapTo(HashSet()) { it.albumArtUri.toString() }.size,
+                tracks = group,
+            )
+        }
+        .sortedBy { it.name.lowercase() }
+
+internal fun resolvePlaylistTracks(
+    playlist: PlaylistRecord,
+    trackByUri: Map<String, LocalTrack>,
+    trackById: Map<String, LocalTrack>,
+): List<LocalTrack> = playlist.trackIds.mapNotNull { tid ->
+    trackByUri[tid] ?: trackById[tid]
+}
+
+private fun pluralRu(count: Int, one: String, few: String, many: String): String {
+    val mod100 = count % 100
+    val mod10 = count % 10
+    return when {
+        mod100 in 11..14 -> "$count $many"
+        mod10 == 1 -> "$count $one"
+        mod10 in 2..4 -> "$count $few"
+        else -> "$count $many"
+    }
+}
+
+@Composable
+internal fun LibraryTabStrip(
+    selectedTab: LibraryTab,
+    onSelectTab: (LibraryTab) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        LibraryTab.entries.forEach { tab ->
+            val selected = tab == selectedTab
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = if (selected) SonoraTextPrimary else SonoraPopover,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (selected) SonoraTextPrimary else SonoraBorder,
+                ),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onSelectTab(tab) },
+            ) {
+                Text(
+                    text = tab.title,
+                    fontSize = 13.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (selected) SonoraBg else SonoraTextSecondary,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AlbumsGrid(
+    albums: List<LibraryAlbum>,
+    bottomPadding: Dp,
+    onAlbumClick: (LibraryAlbum) -> Unit,
+) {
+    if (albums.isEmpty()) {
+        EmptyLibraryMessage("Альбомы не найдены", bottomPadding)
+        return
+    }
+
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(2),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 14.dp,
+            end = 14.dp,
+            top = 14.dp,
+            bottom = bottomPadding,
+        ),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        items(albums, key = { it.key }) { album ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onAlbumClick(album) },
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .border(1.dp, SonoraBorder, RoundedCornerShape(8.dp)),
+                ) {
+                    AlbumArt(
+                        uri = album.artworkUri,
+                        modifier = Modifier.fillMaxSize(),
+                        cornerRadius = 8.dp,
+                        iconSize = 36.dp,
+                        isActive = false,
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = album.title,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = SonoraTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = album.artist,
+                        fontSize = 12.sp,
+                        color = SonoraTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ArtistsList(
+    artists: List<LibraryArtist>,
+    bottomPadding: Dp,
+    onArtistClick: (LibraryArtist) -> Unit,
+) {
+    if (artists.isEmpty()) {
+        EmptyLibraryMessage("Исполнители не найдены", bottomPadding)
+        return
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = bottomPadding),
+    ) {
+        itemsIndexed(artists, key = { _, artist -> artist.key }) { index, artist ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onArtistClick(artist) }
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(SonoraSurface)
+                        .border(1.dp, SonoraBorder, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = artist.name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SonoraTextPrimary,
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = artist.name,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = SonoraTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val albumsLabel = pluralRu(artist.albumCount, "альбом", "альбома", "альбомов")
+                    val tracksLabel = pluralRu(artist.tracks.size, "трек", "трека", "треков")
+                    Text(
+                        text = "$albumsLabel · $tracksLabel",
+                        fontSize = 12.sp,
+                        color = SonoraTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Icon(
+                    painter = painterResource(R.drawable.ic_sonora_chevron_right),
+                    contentDescription = null,
+                    tint = SonoraTextMuted,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            if (index < artists.lastIndex) {
+                HorizontalDivider(
+                    color = SonoraRowDivider,
+                    thickness = 0.5.dp,
+                    modifier = Modifier.padding(horizontal = 14.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PlaylistsTab(
+    playlists: List<PlaylistRecord>,
+    trackByUri: Map<String, LocalTrack>,
+    trackById: Map<String, LocalTrack>,
+    bottomPadding: Dp,
+    onCreateClick: () -> Unit,
+    onPlaylistClick: (PlaylistRecord) -> Unit,
+    onDeleteClick: (PlaylistRecord) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding),
+    ) {
+        item(key = "create_playlist_btn") {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = SonoraPopover,
+                border = BorderStroke(1.dp, SonoraBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp)
+                    .padding(bottom = 12.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onCreateClick),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_sonora_plus),
+                        contentDescription = null,
+                        tint = SonoraTextPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = "Новый плейлист",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = SonoraTextPrimary,
+                    )
+                }
+            }
+        }
+
+        if (playlists.isEmpty()) {
+            item(key = "empty_playlists") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 48.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Пока нет плейлистов",
+                        fontSize = 14.sp,
+                        color = SonoraTextSecondary,
+                    )
+                }
+            }
+        } else {
+            itemsIndexed(playlists, key = { _, item -> item.id }) { index, playlist ->
+                val resolved = resolvePlaylistTracks(playlist, trackByUri, trackById)
+                val coverUri = resolved.firstOrNull()?.albumArtUri
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onPlaylistClick(playlist) }
+                        .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .border(1.dp, SonoraBorder, RoundedCornerShape(6.dp)),
+                    ) {
+                        AlbumArt(
+                            uri = coverUri,
+                            modifier = Modifier.fillMaxSize(),
+                            cornerRadius = 6.dp,
+                            iconSize = 18.dp,
+                            isActive = false,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = playlist.name,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = SonoraTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = pluralRu(resolved.size, "трек", "трека", "треков"),
+                            fontSize = 12.sp,
+                            color = SonoraTextSecondary,
+                        )
+                    }
+                    IconButton(
+                        onClick = { onDeleteClick(playlist) },
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_sonora_trash),
+                            contentDescription = "Удалить плейлист",
+                            tint = SonoraTextMuted,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+                if (index < playlists.lastIndex) {
+                    HorizontalDivider(
+                        color = SonoraRowDivider,
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AlbumDetailView(
+    album: LibraryAlbum,
+    nowPlayingId: String?,
+    isPlaying: Boolean,
+    showTrackNumbers: Boolean,
+    bottomPadding: Dp,
+    onBack: () -> Unit,
+    onPlayAll: () -> Unit,
+    onTrackClick: (Int) -> Unit,
+    onTrackMenuClick: (LocalTrack) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        DetailTopBar(title = "Альбом", onBack = onBack)
+        HorizontalDivider(color = SonoraRowDivider, thickness = 1.dp)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = bottomPadding),
+        ) {
+            item(key = "album_header") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(112.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .border(1.dp, SonoraBorder, RoundedCornerShape(8.dp)),
+                    ) {
+                        AlbumArt(
+                            uri = album.artworkUri,
+                            modifier = Modifier.fillMaxSize(),
+                            cornerRadius = 8.dp,
+                            iconSize = 36.dp,
+                            isActive = false,
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = album.title,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SonoraTextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "${album.artist} · ${pluralRu(album.tracks.size, "трек", "трека", "треков")}",
+                            fontSize = 13.sp,
+                            color = SonoraTextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        PlayAllButton(onClick = onPlayAll)
+                    }
+                }
+                HorizontalDivider(color = SonoraRowDivider, thickness = 0.5.dp)
+            }
+
+            itemsIndexed(album.tracks, key = { _, track -> track.id }) { index, track ->
+                val isCurrent = nowPlayingId == track.id.toString()
+                TrackRow(
+                    index = index + 1,
+                    track = track,
+                    showIndex = showTrackNumbers,
+                    isCurrent = isCurrent,
+                    isPlaying = isCurrent && isPlaying,
+                    onClick = { onTrackClick(index) },
+                    onMenuClick = { onTrackMenuClick(track) },
+                )
+                if (index < album.tracks.lastIndex) {
+                    HorizontalDivider(
+                        color = SonoraRowDivider,
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ArtistDetailView(
+    artist: LibraryArtist,
+    nowPlayingId: String?,
+    isPlaying: Boolean,
+    showTrackNumbers: Boolean,
+    bottomPadding: Dp,
+    onBack: () -> Unit,
+    onPlayAll: () -> Unit,
+    onTrackClick: (Int) -> Unit,
+    onTrackMenuClick: (LocalTrack) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        DetailTopBar(title = "Исполнитель", onBack = onBack)
+        HorizontalDivider(color = SonoraRowDivider, thickness = 1.dp)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = bottomPadding),
+        ) {
+            item(key = "artist_header") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = artist.name,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SonoraTextPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val albumsLabel = pluralRu(artist.albumCount, "альбом", "альбома", "альбомов")
+                    val tracksLabel = pluralRu(artist.tracks.size, "трек", "трека", "треков")
+                    Text(
+                        text = "$albumsLabel · $tracksLabel",
+                        fontSize = 13.sp,
+                        color = SonoraTextSecondary,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    PlayAllButton(onClick = onPlayAll)
+                }
+                HorizontalDivider(color = SonoraRowDivider, thickness = 0.5.dp)
+            }
+
+            itemsIndexed(artist.tracks, key = { _, track -> track.id }) { index, track ->
+                val isCurrent = nowPlayingId == track.id.toString()
+                TrackRow(
+                    index = index + 1,
+                    track = track,
+                    subtitle = track.album,
+                    showIndex = showTrackNumbers,
+                    isCurrent = isCurrent,
+                    isPlaying = isCurrent && isPlaying,
+                    onClick = { onTrackClick(index) },
+                    onMenuClick = { onTrackMenuClick(track) },
+                )
+                if (index < artist.tracks.lastIndex) {
+                    HorizontalDivider(
+                        color = SonoraRowDivider,
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PlaylistDetailView(
+    playlist: PlaylistRecord,
+    tracks: List<LocalTrack>,
+    nowPlayingId: String?,
+    isPlaying: Boolean,
+    showTrackNumbers: Boolean,
+    bottomPadding: Dp,
+    onBack: () -> Unit,
+    onPlayAll: () -> Unit,
+    onDeletePlaylist: () -> Unit,
+    onTrackClick: (Int) -> Unit,
+    onRemoveTrack: (LocalTrack) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        DetailTopBar(
+            title = "Плейлист",
+            onBack = onBack,
+            trailingAction = {
+                IconButton(
+                    onClick = onDeletePlaylist,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_sonora_trash),
+                        contentDescription = "Удалить плейлист",
+                        tint = SonoraTextSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            },
+        )
+        HorizontalDivider(color = SonoraRowDivider, thickness = 1.dp)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = bottomPadding),
+        ) {
+            item(key = "playlist_header") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(92.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .border(1.dp, SonoraBorder, RoundedCornerShape(8.dp)),
+                    ) {
+                        AlbumArt(
+                            uri = tracks.firstOrNull()?.albumArtUri,
+                            modifier = Modifier.fillMaxSize(),
+                            cornerRadius = 8.dp,
+                            iconSize = 30.dp,
+                            isActive = false,
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = playlist.name,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SonoraTextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = pluralRu(tracks.size, "трек", "трека", "треков"),
+                            fontSize = 13.sp,
+                            color = SonoraTextSecondary,
+                        )
+                        if (tracks.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            PlayAllButton(onClick = onPlayAll)
+                        }
+                    }
+                }
+                HorizontalDivider(color = SonoraRowDivider, thickness = 0.5.dp)
+            }
+
+            if (tracks.isEmpty()) {
+                item(key = "playlist_empty") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 48.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "Добавьте треки через кнопку «...» у любой композиции",
+                            fontSize = 13.sp,
+                            color = SonoraTextSecondary,
+                        )
+                    }
+                }
+            } else {
+                itemsIndexed(tracks, key = { idx, track -> "${track.id}_$idx" }) { index, track ->
+                    val isCurrent = nowPlayingId == track.id.toString()
+                    TrackRow(
+                        index = index + 1,
+                        track = track,
+                        showIndex = showTrackNumbers,
+                        isCurrent = isCurrent,
+                        isPlaying = isCurrent && isPlaying,
+                        onClick = { onTrackClick(index) },
+                        trailingIconRes = R.drawable.ic_sonora_close,
+                        trailingContentDescription = "Убрать из плейлиста",
+                        onMenuClick = { onRemoveTrack(track) },
+                    )
+                    if (index < tracks.lastIndex) {
+                        HorizontalDivider(
+                            color = SonoraRowDivider,
+                            thickness = 0.5.dp,
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailTopBar(
+    title: String,
+    onBack: () -> Unit,
+    trailingAction: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 6.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(
+            onClick = onBack,
+            modifier = Modifier.size(38.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_sonora_chevron_left),
+                contentDescription = "Назад",
+                tint = SonoraTextPrimary,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(
+            text = title,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = SonoraTextPrimary,
+            modifier = Modifier.weight(1f),
+        )
+        trailingAction?.invoke()
+    }
+}
+
+@Composable
+private fun PlayAllButton(onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = SonoraTextPrimary,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_sonora_play),
+                contentDescription = null,
+                tint = SonoraBg,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = "Воспроизвести всё",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = SonoraBg,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmptyLibraryMessage(text: String, bottomPadding: Dp) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(bottom = bottomPadding),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            fontSize = 14.sp,
+            color = SonoraTextSecondary,
+        )
+    }
+}
+
+@Composable
+internal fun CreatePlaylistDialog(
+    onDismiss: () -> Unit,
+    onCreate: (String) -> Unit,
+) {
+    var name by remember { mutableStateOf("") }
+    val valid = name.trim().isNotEmpty()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SonoraPopover,
+        titleContentColor = SonoraTextPrimary,
+        textContentColor = SonoraTextSecondary,
+        shape = RoundedCornerShape(12.dp),
+        title = {
+            Text(
+                text = "Новый плейлист",
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        },
+        text = {
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = SonoraSurface,
+                border = BorderStroke(1.dp, SonoraBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (name.isEmpty()) {
+                        Text(
+                            text = "Название плейлиста",
+                            fontSize = 14.sp,
+                            color = SonoraTextMuted,
+                        )
+                    }
+                    BasicTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            color = SonoraTextPrimary,
+                            fontSize = 14.sp,
+                        ),
+                        cursorBrush = SolidColor(SonoraTextPrimary),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = valid,
+                onClick = { onCreate(name.trim()) },
+            ) {
+                Text(
+                    text = "Создать",
+                    color = if (valid) SonoraTextPrimary else SonoraTextMuted,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Отмена", color = SonoraTextSecondary)
+            }
+        },
+    )
+}
+
+@Composable
+internal fun AddToPlaylistDialog(
+    track: LocalTrack,
+    playlists: List<PlaylistRecord>,
+    onDismiss: () -> Unit,
+    onSelectPlaylist: (PlaylistRecord) -> Unit,
+    onCreateNewClick: () -> Unit,
+) {
+    val trackUri = track.contentUri.toString()
+    val trackIdStr = track.id.toString()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SonoraPopover,
+        titleContentColor = SonoraTextPrimary,
+        textContentColor = SonoraTextSecondary,
+        shape = RoundedCornerShape(12.dp),
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Добавить в плейлист",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "${track.title} — ${track.artist}",
+                    fontSize = 12.sp,
+                    color = SonoraTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = SonoraSurface,
+                    border = BorderStroke(1.dp, SonoraBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onCreateNewClick),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_sonora_plus),
+                            contentDescription = null,
+                            tint = SonoraTextPrimary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "Создать новый плейлист",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = SonoraTextPrimary,
+                        )
+                    }
+                }
+
+                if (playlists.isEmpty()) {
+                    Text(
+                        text = "Плейлистов пока нет",
+                        fontSize = 13.sp,
+                        color = SonoraTextMuted,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                } else {
+                    playlists.forEach { playlist ->
+                        val alreadyAdded = playlist.trackIds.any { it == trackUri || it == trackIdStr }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = SonoraBg,
+                            border = BorderStroke(1.dp, SonoraBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onSelectPlaylist(playlist) },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = playlist.name,
+                                    fontSize = 14.sp,
+                                    color = SonoraTextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = if (alreadyAdded) {
+                                        "Добавлен"
+                                    } else {
+                                        pluralRu(playlist.trackIds.size, "трек", "трека", "треков")
+                                    },
+                                    fontSize = 12.sp,
+                                    color = if (alreadyAdded) SonoraTextPrimary else SonoraTextMuted,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Закрыть", color = SonoraTextSecondary)
+            }
+        },
+    )
+}

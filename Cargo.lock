@@ -7524,6 +7524,7 @@ name = "sonora-ffi"
 version = "0.51.1"
 dependencies = [
  "reqwest 0.13.5",
+ "rusqlite",
  "rustls",
  "serde",
  "serde_json",
