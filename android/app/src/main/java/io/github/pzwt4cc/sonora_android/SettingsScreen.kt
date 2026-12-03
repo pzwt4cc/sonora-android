@@ -5,6 +5,11 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -37,9 +42,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,6 +60,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.sonora_ffi.ProviderSessionSummary
+import uniffi.sonora_ffi.deleteProviderSession
+import uniffi.sonora_ffi.getSignedInProviders
 
 private const val PREFS_NAME = "sonora_settings"
 private const val KEY_HIDE_SHORT = "hide_short_tracks"
@@ -185,13 +198,35 @@ internal fun SettingsScreen(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val dataDir = remember(context) { context.filesDir.absolutePath }
     val strings = LocalAppStrings.current
     var selectedTab by rememberSaveable { mutableStateOf(SettingsTabItem.General) }
+    var signedInProviders by remember { mutableStateOf<Map<String, ProviderSessionSummary>>(emptyMap()) }
+    var authTargetProvider by remember { mutableStateOf<MusicProviderOption?>(null) }
+
     val appVersion = remember(context) {
         runCatching {
             @Suppress("DEPRECATION")
             context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.51.1"
         }.getOrDefault("0.51.1")
+    }
+
+    fun reloadSessions() {
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching { getSignedInProviders(dataDir).associateBy { it.provider } }
+                    .getOrDefault(emptyMap())
+            }
+            signedInProviders = loaded
+        }
+    }
+
+    LaunchedEffect(dataDir) {
+        signedInProviders = withContext(Dispatchers.IO) {
+            runCatching { getSignedInProviders(dataDir).associateBy { it.provider } }
+                .getOrDefault(emptyMap())
+        }
     }
 
     fun openUrl(url: String) {
@@ -317,9 +352,22 @@ internal fun SettingsScreen(
                         SettingsGroup(title = strings.providerGroup) {
                             ProviderListSection(
                                 selectedProvider = activeProvider,
+                                signedInProviders = signedInProviders,
                                 strings = strings,
                                 onSelectProvider = { option ->
                                     onSettingsChange(settings.copy(musicProvider = option.slug))
+                                },
+                                onSignInProvider = { option ->
+                                    authTargetProvider = option
+                                },
+                                onSignOutProvider = { option ->
+                                    clearSonoraWebViewData()
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) {
+                                            runCatching { deleteProviderSession(dataDir, option.slug) }
+                                        }
+                                        reloadSessions()
+                                    }
                                 },
                             )
                         }
@@ -519,6 +567,26 @@ internal fun SettingsScreen(
                 }
             }
         }
+
+        AnimatedVisibility(
+            visible = authTargetProvider != null,
+            enter = slideInVertically(initialOffsetY = { it / 6 }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it / 6 }) + fadeOut(),
+        ) {
+            authTargetProvider?.let { target ->
+                ProviderAuthScreen(
+                    provider = target,
+                    dataDir = dataDir,
+                    onSuccess = {
+                        authTargetProvider = null
+                        reloadSessions()
+                    },
+                    onCancel = {
+                        authTargetProvider = null
+                    },
+                )
+            }
+        }
     }
 }
 
@@ -572,23 +640,34 @@ private fun LanguageSelectorSection(
 @Composable
 private fun ProviderListSection(
     selectedProvider: MusicProviderOption,
+    signedInProviders: Map<String, ProviderSessionSummary>,
     strings: AppStrings,
     onSelectProvider: (MusicProviderOption) -> Unit,
+    onSignInProvider: (MusicProviderOption) -> Unit,
+    onSignOutProvider: (MusicProviderOption) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         MusicProviderOption.entries.forEachIndexed { index, option ->
             val selected = option == selectedProvider
+            val session = signedInProviders[option.slug]
             val iconRes = if (option == MusicProviderOption.Offline) {
                 R.drawable.ic_sonora_music_note
             } else {
                 R.drawable.ic_sonora_external_link
             }
-            val subtitle = if (selected) {
-                strings.providerActiveStatus
-            } else if (option == MusicProviderOption.Offline) {
-                strings.providerOfflineDesc
-            } else {
-                strings.providerOnlineDesc
+            val subtitle = when {
+                selected && session != null -> listOfNotNull(
+                    strings.providerActiveStatus,
+                    strings.providerSignedInStatus,
+                    session.accountLabel,
+                ).joinToString(" · ")
+                selected -> strings.providerActiveStatus
+                session != null -> listOfNotNull(
+                    strings.providerSignedInStatus,
+                    session.accountLabel,
+                ).joinToString(" · ")
+                option == MusicProviderOption.Offline -> strings.providerOfflineDesc
+                else -> strings.providerOnlineDesc
             }
 
             Row(
@@ -631,7 +710,11 @@ private fun ProviderListSection(
                     Text(
                         text = subtitle,
                         fontSize = 12.sp,
-                        color = if (selected) SonoraTextPrimary.copy(alpha = 0.78f) else SonoraTextMuted,
+                        color = if (selected || session != null) {
+                            SonoraTextPrimary.copy(alpha = 0.78f)
+                        } else {
+                            SonoraTextMuted
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -665,22 +748,74 @@ private fun ProviderListSection(
         }
 
         if (selectedProvider != MusicProviderOption.Offline) {
+            val activeSession = signedInProviders[selectedProvider.slug]
             SettingsDivider()
-            Surface(
-                shape = RoundedCornerShape(7.dp),
-                color = SonoraSurface,
-                border = BorderStroke(1.dp, SonoraBorder),
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    text = strings.providerSelectedNotice(selectedProvider.label(strings)),
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    color = SonoraTextSecondary,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = if (activeSession != null) {
+                            strings.providerSignedInStatus
+                        } else {
+                            strings.providerSignedOutStatus
+                        },
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = SonoraTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = activeSession?.accountLabel ?: selectedProvider.displayName,
+                        fontSize = 12.sp,
+                        color = SonoraTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                if (activeSession != null) {
+                    Surface(
+                        shape = RoundedCornerShape(7.dp),
+                        color = SonoraSurface,
+                        border = BorderStroke(1.dp, SonoraBorder),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(7.dp))
+                            .clickable { onSignOutProvider(selectedProvider) },
+                    ) {
+                        Text(
+                            text = strings.signOutAction,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = SonoraTextPrimary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(7.dp),
+                        color = SonoraTextPrimary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(7.dp))
+                            .clickable { onSignInProvider(selectedProvider) },
+                    ) {
+                        Text(
+                            text = strings.signInAction,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SonoraBg,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
+                }
             }
         }
     }

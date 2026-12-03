@@ -1,0 +1,1086 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use rusqlite::{OptionalExtension as _, params};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+const SESSION_KEY_PREFIX: &str = "provider_session:";
+const PLEX_CLIENT_ID_KEY: &str = "plex_client_id";
+
+const YOUTUBE_PROOF: &[&str] = &["SAPISID", "__Secure-3PAPISID"];
+const APPLE_PROOF: &str = "media-user-token";
+
+const SPOTIFY_CLIENT_ID: &str = "65b708073fc0480ea92a077233ca87bd";
+const SPOTIFY_TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
+
+const TIDAL_DEVICE_URL: &str = "https://auth.tidal.com/v1/oauth2/device_authorization";
+const TIDAL_TOKEN_URL: &str = "https://auth.tidal.com/v1/oauth2/token";
+const TIDAL_DEVICE_CLIENT_ID: &str = "fX2JxdmntZWK0ixT";
+const TIDAL_DEVICE_CLIENT_SECRET: &str = "1Nn9AfDAjxrgJFJbKNWLeAyKGVGmINuXPPLHVXAvxAg=";
+const TIDAL_APP_CLIENT_ID: &str = "6BDSRdpK9hqEBTgU";
+const TIDAL_APP_CLIENT_SECRET: &str = "xeuPmY7nbpZ9IIbLAcQ93shka1VNheUAqN6IcszjTG8=";
+const TIDAL_SCOPE: &str = "r_usr w_usr w_sub";
+
+const PLEX_API: &str = "https://plex.tv/api/v2";
+const PLEX_AUTH_URL: &str = "https://app.plex.tv/auth";
+const PLEX_PRODUCT: &str = "Sonora";
+
+const JELLYFIN_CLIENT: &str = "Sonora";
+
+static SEQ: AtomicU64 = AtomicU64::new(1);
+static HTTP_CLIENT: OnceLock<Option<reqwest::blocking::Client>> = OnceLock::new();
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ProviderSessionSummary {
+    pub provider: String,
+    pub account_label: Option<String>,
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct AuthStartChallenge {
+    pub ok: bool,
+    pub auth_url: String,
+    pub code: String,
+    pub poll_id: String,
+    pub interval_secs: u64,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct AuthActionResult {
+    pub ok: bool,
+    pub pending: bool,
+    pub account_label: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum StoredSession {
+    Youtube {
+        cookies: String,
+    },
+    Apple {
+        user_token: String,
+    },
+    Deezer {
+        arl: String,
+    },
+    Spotify {
+        access_token: String,
+        refresh_token: String,
+        expires_at: u64,
+    },
+    Tidal {
+        access_token: String,
+        refresh_token: String,
+        expires_at: u64,
+        user_id: String,
+        country_code: String,
+        lane: String,
+    },
+    Plex {
+        token: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        username: Option<String>,
+    },
+    Jellyfin {
+        server: String,
+        user_id: String,
+        username: String,
+        token: String,
+        device_id: String,
+    },
+    Subsonic {
+        server: String,
+        username: String,
+        token: String,
+        salt: String,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct StoredRecord {
+    updated_at: i64,
+    session: StoredSession,
+}
+
+impl StoredSession {
+    fn account_label(&self) -> Option<String> {
+        match self {
+            Self::Plex { username, .. } => username.clone().filter(|s| !s.is_empty()),
+            Self::Jellyfin { username, .. } => (!username.is_empty()).then(|| username.clone()),
+            Self::Subsonic { username, .. } => (!username.is_empty()).then(|| username.clone()),
+            _ => None,
+        }
+    }
+}
+
+fn ok_result(account_label: Option<String>) -> AuthActionResult {
+    AuthActionResult {
+        ok: true,
+        pending: false,
+        account_label,
+        error: None,
+    }
+}
+
+fn pending_result() -> AuthActionResult {
+    AuthActionResult {
+        ok: false,
+        pending: true,
+        account_label: None,
+        error: None,
+    }
+}
+
+fn err_result(msg: impl Into<String>) -> AuthActionResult {
+    AuthActionResult {
+        ok: false,
+        pending: false,
+        account_label: None,
+        error: Some(msg.into()),
+    }
+}
+
+fn now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn random_hex_128() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed) as u128;
+    let hi = (nanos as u64)
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        .rotate_left(17)
+        ^ (seq as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    let lo = ((nanos >> 64) as u64)
+        .wrapping_add(seq as u64)
+        .wrapping_mul(0x94D0_49BB_1331_11EB)
+        .rotate_right(13);
+    format!("{hi:016x}{lo:016x}")
+}
+
+fn http_client() -> Result<&'static reqwest::blocking::Client, String> {
+    HTTP_CLIENT
+        .get_or_init(|| {
+            let _ = rustls::crypto::ring::default_provider().install_default();
+            let mut roots = rustls::RootCertStore::empty();
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::ring::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .ok()?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+            tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+
+            reqwest::blocking::Client::builder()
+                .use_preconfigured_tls(tls)
+                .timeout(Duration::from_secs(20))
+                .build()
+                .ok()
+        })
+        .as_ref()
+        .ok_or_else(|| "cannot build HTTP client".to_string())
+}
+
+fn session_key(provider: &str) -> String {
+    format!("{SESSION_KEY_PREFIX}{provider}")
+}
+
+fn save_session(data_dir: &str, provider: &str, session: StoredSession) -> Result<(), String> {
+    let conn = crate::open_database(data_dir)?;
+    let record = StoredRecord {
+        updated_at: now_secs(),
+        session,
+    };
+    let json = serde_json::to_string(&record).map_err(|e| format!("serialize error: {e}"))?;
+    conn.execute(
+        "INSERT INTO app_state (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![session_key(provider), json],
+    )
+    .map_err(|e| format!("SQLite write error: {e}"))?;
+    Ok(())
+}
+
+pub(crate) fn get_signed_in_providers_impl(data_dir: &str) -> Vec<ProviderSessionSummary> {
+    let Ok(conn) = crate::open_database(data_dir) else {
+        return Vec::new();
+    };
+    let Ok(mut stmt) =
+        conn.prepare("SELECT key, value FROM app_state WHERE key LIKE ?1 ORDER BY key ASC")
+    else {
+        return Vec::new();
+    };
+    let pattern = format!("{SESSION_KEY_PREFIX}%");
+    let Ok(rows) = stmt.query_map(params![pattern], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    }) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for row in rows.flatten() {
+        let (key, val) = row;
+        let Some(provider) = key.strip_prefix(SESSION_KEY_PREFIX) else {
+            continue;
+        };
+        let Ok(record) = serde_json::from_str::<StoredRecord>(&val) else {
+            continue;
+        };
+        out.push(ProviderSessionSummary {
+            provider: provider.to_string(),
+            account_label: record.session.account_label(),
+            updated_at: record.updated_at,
+        });
+    }
+    out
+}
+
+pub(crate) fn has_provider_session_impl(data_dir: &str, provider: &str) -> bool {
+    let Ok(conn) = crate::open_database(data_dir) else {
+        return false;
+    };
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT value FROM app_state WHERE key = ?1",
+            params![session_key(provider)],
+            |row| row.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    raw.and_then(|json| serde_json::from_str::<StoredRecord>(&json).ok())
+        .is_some()
+}
+
+pub(crate) fn delete_provider_session_impl(data_dir: &str, provider: &str) -> bool {
+    let Ok(conn) = crate::open_database(data_dir) else {
+        return false;
+    };
+    conn.execute(
+        "DELETE FROM app_state WHERE key = ?1",
+        params![session_key(provider)],
+    )
+    .is_ok()
+}
+
+/// Mirrors `crates/youtube/src/auth.rs`: normalizes a `Cookie` header to `name=value` pairs
+/// joined by `; ` and rejects headers without non-empty `SAPISID` or `__Secure-3PAPISID`.
+fn extract_youtube_cookies(input: &str) -> Result<String, String> {
+    let pairs: Vec<&str> = input
+        .split(';')
+        .map(str::trim)
+        .filter(|pair| pair.contains('=') && !pair.contains(char::is_whitespace))
+        .collect();
+    let signed_in = pairs
+        .iter()
+        .filter_map(|pair| pair.split_once('='))
+        .any(|(name, value)| !value.is_empty() && YOUTUBE_PROOF.contains(&name));
+    if !signed_in {
+        return Err("missing SAPISID or __Secure-3PAPISID cookie".to_string());
+    }
+    Ok(pairs.join("; "))
+}
+
+/// Mirrors `crates/apple/src/auth.rs`: extracts ONLY the `media-user-token` cookie value.
+fn extract_apple_user_token(input: &str) -> Result<String, String> {
+    let input = input.trim();
+    if input.contains(';') {
+        let found = input
+            .split(';')
+            .map(str::trim)
+            .filter_map(|pair| pair.split_once('='))
+            .map(|(name, value)| (name.trim(), value.trim()))
+            .find(|(name, _)| *name == APPLE_PROOF)
+            .map(|(_, value)| value);
+        return match found {
+            Some(token) if !token.is_empty() => Ok(token.to_string()),
+            _ => Err("missing media-user-token cookie".to_string()),
+        };
+    }
+    let token = match input.split_once('=') {
+        Some((name, value)) if name.trim() == APPLE_PROOF => value.trim(),
+        _ => input,
+    };
+    if token.is_empty() {
+        return Err("empty media-user-token".to_string());
+    }
+    Ok(token.to_string())
+}
+
+/// Mirrors `crates/deezer/src/auth.rs`: extracts ONLY the `arl` hex cookie (>= 32 chars).
+fn extract_deezer_arl(input: &str) -> Result<String, String> {
+    let valid = |v: &str| v.len() >= 32 && v.bytes().all(|b| b.is_ascii_hexdigit());
+    let trimmed = input.trim();
+    for pair in trimmed.split(';') {
+        let pair = pair.trim();
+        if let Some((name, value)) = pair.split_once('=')
+            && name.trim() == "arl"
+        {
+            let value = value.trim();
+            if valid(value) {
+                return Ok(value.to_string());
+            }
+            return Err("invalid deezer arl cookie".to_string());
+        }
+    }
+    if valid(trimmed) {
+        return Ok(trimmed.to_string());
+    }
+    Err("missing deezer arl cookie".to_string())
+}
+
+pub(crate) fn save_cookie_provider_session_impl(
+    data_dir: &str,
+    provider: &str,
+    raw_cookies: &str,
+) -> AuthActionResult {
+    let session = match provider {
+        "youtube" => match extract_youtube_cookies(raw_cookies) {
+            Ok(cookies) => StoredSession::Youtube { cookies },
+            Err(e) => return err_result(e),
+        },
+        "apple" => match extract_apple_user_token(raw_cookies) {
+            Ok(user_token) => StoredSession::Apple { user_token },
+            Err(e) => return err_result(e),
+        },
+        "deezer" => match extract_deezer_arl(raw_cookies) {
+            Ok(arl) => StoredSession::Deezer { arl },
+            Err(e) => return err_result(e),
+        },
+        _ => return err_result(format!("unsupported cookie provider: {provider}")),
+    };
+    let label = session.account_label();
+    match save_session(data_dir, provider, session) {
+        Ok(()) => ok_result(label),
+        Err(e) => err_result(e),
+    }
+}
+
+pub(crate) fn exchange_spotify_oauth_code_impl(
+    data_dir: &str,
+    code: &str,
+    redirect_uri: &str,
+    code_verifier: &str,
+) -> AuthActionResult {
+    let client = match http_client() {
+        Ok(c) => c,
+        Err(e) => return err_result(e),
+    };
+    let resp = match client
+        .post(SPOTIFY_TOKEN_URL)
+        .form(&[
+            ("grant_type", "authorization_code"),
+            ("client_id", SPOTIFY_CLIENT_ID),
+            ("redirect_uri", redirect_uri),
+            ("code", code),
+            ("code_verifier", code_verifier),
+        ])
+        .send()
+    {
+        Ok(r) => r,
+        Err(e) => return err_result(format!("cannot reach Spotify Accounts: {e}")),
+    };
+    if !resp.status().is_success() {
+        return err_result(format!(
+            "Spotify rejected token exchange ({})",
+            resp.status()
+        ));
+    }
+    let body: Value = match resp.json() {
+        Ok(v) => v,
+        Err(e) => return err_result(format!("invalid Spotify token response: {e}")),
+    };
+    let Some(access_token) = body
+        .get("access_token")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+    else {
+        return err_result("Spotify answer had no access_token");
+    };
+    let Some(refresh_token) = body
+        .get("refresh_token")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+    else {
+        return err_result("Spotify answer had no refresh_token");
+    };
+    let expires_in = body
+        .get("expires_in")
+        .and_then(Value::as_u64)
+        .unwrap_or(3600);
+    let expires_at = (now_secs().max(0) as u64).saturating_add(expires_in);
+    let session = StoredSession::Spotify {
+        access_token,
+        refresh_token,
+        expires_at,
+    };
+    match save_session(data_dir, "spotify", session) {
+        Ok(()) => ok_result(None),
+        Err(e) => err_result(e),
+    }
+}
+
+pub(crate) fn start_tidal_device_auth_impl() -> AuthStartChallenge {
+    let client = match http_client() {
+        Ok(c) => c,
+        Err(e) => {
+            return AuthStartChallenge {
+                ok: false,
+                auth_url: String::new(),
+                code: String::new(),
+                poll_id: String::new(),
+                interval_secs: 5,
+                error: Some(e),
+            };
+        }
+    };
+    let resp = match client
+        .post(TIDAL_DEVICE_URL)
+        .form(&[
+            ("client_id", TIDAL_DEVICE_CLIENT_ID),
+            ("scope", TIDAL_SCOPE),
+        ])
+        .send()
+    {
+        Ok(r) => r,
+        Err(e) => {
+            return AuthStartChallenge {
+                ok: false,
+                auth_url: String::new(),
+                code: String::new(),
+                poll_id: String::new(),
+                interval_secs: 5,
+                error: Some(format!("cannot reach TIDAL: {e}")),
+            };
+        }
+    };
+    if !resp.status().is_success() {
+        return AuthStartChallenge {
+            ok: false,
+            auth_url: String::new(),
+            code: String::new(),
+            poll_id: String::new(),
+            interval_secs: 5,
+            error: Some(format!("TIDAL refused device sign-in ({})", resp.status())),
+        };
+    }
+    let body: Value = match resp.json() {
+        Ok(v) => v,
+        Err(e) => {
+            return AuthStartChallenge {
+                ok: false,
+                auth_url: String::new(),
+                code: String::new(),
+                poll_id: String::new(),
+                interval_secs: 5,
+                error: Some(format!("invalid TIDAL device response: {e}")),
+            };
+        }
+    };
+    let device_code = body
+        .get("deviceCode")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let user_code = body
+        .get("userCode")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let raw_url = body
+        .get("verificationUriComplete")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("link.tidal.com/{user_code}"));
+    let auth_url = if raw_url.starts_with("http") {
+        raw_url
+    } else {
+        format!("https://{raw_url}")
+    };
+    let interval_secs = body
+        .get("interval")
+        .and_then(Value::as_u64)
+        .unwrap_or(5)
+        .max(1);
+    if device_code.is_empty() || user_code.is_empty() {
+        return AuthStartChallenge {
+            ok: false,
+            auth_url: String::new(),
+            code: String::new(),
+            poll_id: String::new(),
+            interval_secs: 5,
+            error: Some("incomplete TIDAL device challenge".to_string()),
+        };
+    }
+    AuthStartChallenge {
+        ok: true,
+        auth_url,
+        code: user_code,
+        poll_id: device_code,
+        interval_secs,
+        error: None,
+    }
+}
+
+pub(crate) fn poll_tidal_device_auth_impl(data_dir: &str, device_code: &str) -> AuthActionResult {
+    let client = match http_client() {
+        Ok(c) => c,
+        Err(e) => return err_result(e),
+    };
+    let resp = match client
+        .post(TIDAL_TOKEN_URL)
+        .form(&[
+            ("client_id", TIDAL_DEVICE_CLIENT_ID),
+            ("client_secret", TIDAL_DEVICE_CLIENT_SECRET),
+            ("device_code", device_code),
+            ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+            ("scope", TIDAL_SCOPE),
+        ])
+        .send()
+    {
+        Ok(r) => r,
+        Err(_) => return pending_result(),
+    };
+    if resp.status().is_success() {
+        let body: Value = match resp.json() {
+            Ok(v) => v,
+            Err(e) => return err_result(format!("cannot read TIDAL token: {e}")),
+        };
+        let mut access_token = body
+            .get("access_token")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let mut refresh_token = body
+            .get("refresh_token")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let mut expires_in = body
+            .get("expires_in")
+            .and_then(Value::as_u64)
+            .unwrap_or(3600);
+        let user_id = body
+            .get("user")
+            .and_then(|u| u.get("userId"))
+            .and_then(Value::as_u64)
+            .or_else(|| body.get("user_id").and_then(Value::as_u64))
+            .map(|id| id.to_string())
+            .unwrap_or_default();
+        let country_code = body
+            .get("user")
+            .and_then(|u| u.get("countryCode"))
+            .and_then(Value::as_str)
+            .unwrap_or("US")
+            .to_string();
+        if access_token.is_empty() || refresh_token.is_empty() {
+            return err_result("TIDAL token response missing tokens");
+        }
+        // Mirror Sonora crates/tidal/src/auth.rs: try upgrading refresh token to app client for FLAC.
+        let mut lane = "device".to_string();
+        if let Ok(upgrade_resp) = client
+            .post(TIDAL_TOKEN_URL)
+            .form(&[
+                ("client_id", TIDAL_APP_CLIENT_ID),
+                ("client_secret", TIDAL_APP_CLIENT_SECRET),
+                ("refresh_token", refresh_token.as_str()),
+                ("grant_type", "refresh_token"),
+                ("scope", TIDAL_SCOPE),
+            ])
+            .send()
+            && upgrade_resp.status().is_success()
+            && let Ok(upgraded) = upgrade_resp.json::<Value>()
+            && let Some(new_access) = upgraded.get("access_token").and_then(Value::as_str)
+            && !new_access.is_empty()
+        {
+            access_token = new_access.to_string();
+            if let Some(new_refresh) = upgraded.get("refresh_token").and_then(Value::as_str)
+                && !new_refresh.is_empty()
+            {
+                refresh_token = new_refresh.to_string();
+            }
+            if let Some(exp) = upgraded.get("expires_in").and_then(Value::as_u64) {
+                expires_in = exp;
+            }
+            lane = "app".to_string();
+        }
+        let expires_at = (now_secs().max(0) as u64).saturating_add(expires_in);
+        let session = StoredSession::Tidal {
+            access_token,
+            refresh_token,
+            expires_at,
+            user_id,
+            country_code,
+            lane,
+        };
+        return match save_session(data_dir, "tidal", session) {
+            Ok(()) => ok_result(None),
+            Err(e) => err_result(e),
+        };
+    }
+    let body: Value = resp.json().unwrap_or(Value::Null);
+    let err = body.get("error").and_then(Value::as_str).unwrap_or("");
+    match err {
+        "authorization_pending" | "slow_down" | "" => pending_result(),
+        "expired_token" | "access_denied" => err_result(format!("TIDAL authorization {err}")),
+        other => err_result(format!("TIDAL sign-in refused: {other}")),
+    }
+}
+
+fn plex_client_id(data_dir: &str) -> Result<String, String> {
+    let conn = crate::open_database(data_dir)?;
+    if let Ok(Some(existing)) = conn
+        .query_row(
+            "SELECT value FROM app_state WHERE key = ?1",
+            params![PLEX_CLIENT_ID_KEY],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        && !existing.trim().is_empty()
+    {
+        return Ok(existing);
+    }
+    let created = random_hex_128();
+    conn.execute(
+        "INSERT INTO app_state (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![PLEX_CLIENT_ID_KEY, &created],
+    )
+    .map_err(|e| format!("cannot store plex client_id: {e}"))?;
+    Ok(created)
+}
+
+pub(crate) fn start_plex_pin_auth_impl(data_dir: &str) -> AuthStartChallenge {
+    let client_id = match plex_client_id(data_dir) {
+        Ok(id) => id,
+        Err(e) => {
+            return AuthStartChallenge {
+                ok: false,
+                auth_url: String::new(),
+                code: String::new(),
+                poll_id: String::new(),
+                interval_secs: 2,
+                error: Some(e),
+            };
+        }
+    };
+    let client = match http_client() {
+        Ok(c) => c,
+        Err(e) => {
+            return AuthStartChallenge {
+                ok: false,
+                auth_url: String::new(),
+                code: String::new(),
+                poll_id: String::new(),
+                interval_secs: 2,
+                error: Some(e),
+            };
+        }
+    };
+    let resp = match client
+        .post(format!("{PLEX_API}/pins"))
+        .header("Accept", "application/json")
+        .header("X-Plex-Client-Identifier", &client_id)
+        .header("X-Plex-Product", PLEX_PRODUCT)
+        .header("X-Plex-Version", env!("CARGO_PKG_VERSION"))
+        .header("X-Plex-Platform", "Android")
+        .header("X-Plex-Device", PLEX_PRODUCT)
+        .header("X-Plex-Device-Name", "Sonora Android")
+        .form(&[("strong", "true")])
+        .send()
+    {
+        Ok(r) => r,
+        Err(e) => {
+            return AuthStartChallenge {
+                ok: false,
+                auth_url: String::new(),
+                code: String::new(),
+                poll_id: String::new(),
+                interval_secs: 2,
+                error: Some(format!("cannot reach plex.tv: {e}")),
+            };
+        }
+    };
+    if !resp.status().is_success() {
+        return AuthStartChallenge {
+            ok: false,
+            auth_url: String::new(),
+            code: String::new(),
+            poll_id: String::new(),
+            interval_secs: 2,
+            error: Some(format!("plex.tv refused pin ({})", resp.status())),
+        };
+    }
+    let body: Value = match resp.json() {
+        Ok(v) => v,
+        Err(e) => {
+            return AuthStartChallenge {
+                ok: false,
+                auth_url: String::new(),
+                code: String::new(),
+                poll_id: String::new(),
+                interval_secs: 2,
+                error: Some(format!("invalid plex.tv pin response: {e}")),
+            };
+        }
+    };
+    let pin_id = body
+        .get("id")
+        .and_then(Value::as_u64)
+        .map(|id| id.to_string())
+        .unwrap_or_default();
+    let code = body
+        .get("code")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    if pin_id.is_empty() || code.is_empty() {
+        return AuthStartChallenge {
+            ok: false,
+            auth_url: String::new(),
+            code: String::new(),
+            poll_id: String::new(),
+            interval_secs: 2,
+            error: Some("incomplete plex.tv pin response".to_string()),
+        };
+    }
+    let auth_url = format!(
+        "{PLEX_AUTH_URL}#?clientID={client_id}&code={code}&context%5Bdevice%5D%5Bproduct%5D={PLEX_PRODUCT}"
+    );
+    AuthStartChallenge {
+        ok: true,
+        auth_url,
+        code,
+        poll_id: pin_id,
+        interval_secs: 2,
+        error: None,
+    }
+}
+
+pub(crate) fn poll_plex_pin_auth_impl(
+    data_dir: &str,
+    pin_id: &str,
+    code: &str,
+) -> AuthActionResult {
+    let client_id = match plex_client_id(data_dir) {
+        Ok(id) => id,
+        Err(e) => return err_result(e),
+    };
+    let client = match http_client() {
+        Ok(c) => c,
+        Err(e) => return err_result(e),
+    };
+    let resp = match client
+        .get(format!("{PLEX_API}/pins/{pin_id}"))
+        .header("Accept", "application/json")
+        .header("X-Plex-Client-Identifier", &client_id)
+        .header("X-Plex-Product", PLEX_PRODUCT)
+        .header("X-Plex-Version", env!("CARGO_PKG_VERSION"))
+        .header("X-Plex-Platform", "Android")
+        .query(&[("code", code)])
+        .send()
+    {
+        Ok(r) => r,
+        Err(_) => return pending_result(),
+    };
+    if !resp.status().is_success() {
+        return pending_result();
+    }
+    let body: Value = match resp.json() {
+        Ok(v) => v,
+        Err(_) => return pending_result(),
+    };
+    let Some(token) = body
+        .get("authToken")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+    else {
+        return pending_result();
+    };
+    let username = client
+        .get(format!("{PLEX_API}/user"))
+        .header("Accept", "application/json")
+        .header("X-Plex-Client-Identifier", &client_id)
+        .header("X-Plex-Token", &token)
+        .send()
+        .ok()
+        .and_then(|r| r.json::<Value>().ok())
+        .and_then(|u| {
+            u.get("username")
+                .or_else(|| u.get("title"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        });
+    let session = StoredSession::Plex { token, username };
+    let label = session.account_label();
+    match save_session(data_dir, "plex", session) {
+        Ok(()) => ok_result(label),
+        Err(e) => err_result(e),
+    }
+}
+
+pub(crate) fn normalize_server_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err("server URL is empty".to_string());
+    }
+    if trimmed.contains("://") {
+        Ok(trimmed.to_string())
+    } else {
+        Ok(format!("http://{trimmed}"))
+    }
+}
+
+fn jellyfin_auth_header(device_id: &str) -> String {
+    format!(
+        "MediaBrowser Client=\"{JELLYFIN_CLIENT}\", Device=\"Sonora%20Android\", DeviceId=\"{device_id}\", Version=\"{}\"",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+pub(crate) fn sign_in_jellyfin_impl(
+    data_dir: &str,
+    server_raw: &str,
+    username: &str,
+    password: &str,
+) -> AuthActionResult {
+    let server = match normalize_server_url(server_raw) {
+        Ok(s) => s,
+        Err(e) => return err_result(e),
+    };
+    let user_trimmed = username.trim();
+    if user_trimmed.is_empty() {
+        return err_result("username is empty");
+    }
+    let client = match http_client() {
+        Ok(c) => c,
+        Err(e) => return err_result(e),
+    };
+    let device_id = format!("sonora-{}", &random_hex_128()[..16]);
+    let payload = serde_json::json!({
+        "Username": user_trimmed,
+        "Pw": password,
+    });
+    let resp = match client
+        .post(format!("{server}/Users/AuthenticateByName"))
+        .header("Authorization", jellyfin_auth_header(&device_id))
+        .header("X-Emby-Authorization", jellyfin_auth_header(&device_id))
+        .json(&payload)
+        .send()
+    {
+        Ok(r) => r,
+        Err(e) => return err_result(format!("cannot reach Jellyfin server: {e}")),
+    };
+    if !resp.status().is_success() {
+        return err_result(format!("Jellyfin rejected credentials ({})", resp.status()));
+    }
+    let body: Value = match resp.json() {
+        Ok(v) => v,
+        Err(e) => return err_result(format!("invalid Jellyfin response: {e}")),
+    };
+    let Some(token) = body
+        .get("AccessToken")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+    else {
+        return err_result("Jellyfin response missing AccessToken");
+    };
+    let user_id = body
+        .get("User")
+        .and_then(|u| u.get("Id"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let resolved_user = body
+        .get("User")
+        .and_then(|u| u.get("Name"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(user_trimmed)
+        .to_string();
+    if user_id.is_empty() {
+        return err_result("Jellyfin response missing User Id");
+    }
+    let session = StoredSession::Jellyfin {
+        server,
+        user_id,
+        username: resolved_user,
+        token,
+        device_id,
+    };
+    let label = session.account_label();
+    match save_session(data_dir, "jellyfin", session) {
+        Ok(()) => ok_result(label),
+        Err(e) => err_result(e),
+    }
+}
+
+pub(crate) fn sign_in_subsonic_impl(
+    data_dir: &str,
+    server_raw: &str,
+    username: &str,
+    token: &str,
+    salt: &str,
+) -> AuthActionResult {
+    let server = match normalize_server_url(server_raw) {
+        Ok(s) => s,
+        Err(e) => return err_result(e),
+    };
+    let user_trimmed = username.trim();
+    if user_trimmed.is_empty() {
+        return err_result("username is empty");
+    }
+    if token.is_empty() || salt.is_empty() {
+        return err_result("empty Subsonic token or salt");
+    }
+    let client = match http_client() {
+        Ok(c) => c,
+        Err(e) => return err_result(e),
+    };
+    let resp = match client
+        .get(format!("{server}/rest/ping.view"))
+        .query(&[
+            ("u", user_trimmed),
+            ("t", token),
+            ("s", salt),
+            ("v", "1.16.1"),
+            ("c", "sonora"),
+            ("f", "json"),
+        ])
+        .send()
+    {
+        Ok(r) => r,
+        Err(e) => return err_result(format!("cannot reach Subsonic server: {e}")),
+    };
+    if !resp.status().is_success() {
+        return err_result(format!("Subsonic ping failed ({})", resp.status()));
+    }
+    let body: Value = match resp.json() {
+        Ok(v) => v,
+        Err(e) => return err_result(format!("invalid Subsonic response: {e}")),
+    };
+    let status = body
+        .get("subsonic-response")
+        .and_then(|r| r.get("status"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if status != "ok" {
+        let msg = body
+            .get("subsonic-response")
+            .and_then(|r| r.get("error"))
+            .and_then(|e| e.get("message"))
+            .and_then(Value::as_str)
+            .unwrap_or("authentication failed");
+        return err_result(msg.to_string());
+    }
+    let session = StoredSession::Subsonic {
+        server,
+        username: user_trimmed.to_string(),
+        token: token.to_string(),
+        salt: salt.to_string(),
+    };
+    let label = session.account_label();
+    match save_session(data_dir, "subsonic", session) {
+        Ok(()) => ok_result(label),
+        Err(e) => err_result(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn youtube_cookie_extraction_and_validation() {
+        let ok = extract_youtube_cookies("VISITOR=1;  SAPISID=abc123; PREF=f1 ").unwrap();
+        assert_eq!(ok, "VISITOR=1; SAPISID=abc123; PREF=f1");
+        assert!(extract_youtube_cookies("__Secure-3PAPISID=tok").is_ok());
+        assert!(extract_youtube_cookies("VISITOR=1; SAPISID=").is_err());
+        assert!(extract_youtube_cookies("VISITOR=1; PREF=f1").is_err());
+    }
+
+    #[test]
+    fn apple_extracts_only_media_user_token() {
+        let tok = extract_apple_user_token("geo=US; media-user-token=Token+/==; foo=bar").unwrap();
+        assert_eq!(tok, "Token+/==");
+        assert!(extract_apple_user_token("geo=US; media-user-token=   ").is_err());
+    }
+
+    #[test]
+    fn deezer_extracts_only_valid_arl() {
+        let valid_arl = "0123456789abcdef0123456789abcdef";
+        let extracted =
+            extract_deezer_arl(&format!("dzr_uniq_id=1; arl={valid_arl}; sid=2")).unwrap();
+        assert_eq!(extracted, valid_arl);
+        assert!(extract_deezer_arl("arl=short").is_err());
+        assert!(extract_deezer_arl("sid=123").is_err());
+    }
+
+    #[test]
+    fn sqlite_session_roundtrip_stores_minimal_payload() {
+        let dir = std::env::temp_dir().join(format!("sonora_ffi_auth_test_{}", random_hex_128()));
+        let dir_str = dir.to_string_lossy().to_string();
+
+        let res = save_cookie_provider_session_impl(
+            &dir_str,
+            "apple",
+            "geo=US; media-user-token=SecretToken123; tracker=dropme",
+        );
+        assert!(res.ok);
+        assert!(has_provider_session_impl(&dir_str, "apple"));
+
+        let list = get_signed_in_providers_impl(&dir_str);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].provider, "apple");
+
+        // Verify raw SQLite value contains ONLY media-user-token and not extra cookies.
+        let conn = crate::open_database(&dir_str).unwrap();
+        let stored: String = conn
+            .query_row(
+                "SELECT value FROM app_state WHERE key = 'provider_session:apple'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(stored.contains("SecretToken123"));
+        assert!(!stored.contains("tracker"));
+        assert!(!stored.contains("geo=US"));
+
+        assert!(delete_provider_session_impl(&dir_str, "apple"));
+        assert!(!has_provider_session_impl(&dir_str, "apple"));
+        assert!(get_signed_in_providers_impl(&dir_str).is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn server_url_normalization() {
+        assert_eq!(
+            normalize_server_url(" music.local:4533/ ").unwrap(),
+            "http://music.local:4533"
+        );
+        assert_eq!(
+            normalize_server_url("https://jf.example.org/").unwrap(),
+            "https://jf.example.org"
+        );
+        assert!(normalize_server_url("   ").is_err());
+    }
+}

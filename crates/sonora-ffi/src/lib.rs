@@ -1,9 +1,11 @@
+mod auth;
 mod lyrics;
 mod playlists;
 
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
+pub use auth::{AuthActionResult, AuthStartChallenge, ProviderSessionSummary};
 pub use lyrics::{LyricsData, LyricsLine};
 pub use playlists::PlaylistRecord;
 
@@ -90,4 +92,79 @@ pub fn add_track_to_playlist(data_dir: String, playlist_id: String, track_id: St
 #[uniffi::export]
 pub fn remove_track_from_playlist(data_dir: String, playlist_id: String, track_id: String) -> bool {
     playlists::remove_track_from_playlist_impl(&data_dir, &playlist_id, &track_id)
+}
+
+#[uniffi::export]
+pub fn get_signed_in_providers(data_dir: String) -> Vec<ProviderSessionSummary> {
+    auth::get_signed_in_providers_impl(&data_dir)
+}
+
+#[uniffi::export]
+pub fn has_provider_session(data_dir: String, provider: String) -> bool {
+    auth::has_provider_session_impl(&data_dir, &provider)
+}
+
+#[uniffi::export]
+pub fn delete_provider_session(data_dir: String, provider: String) -> bool {
+    auth::delete_provider_session_impl(&data_dir, &provider)
+}
+
+#[uniffi::export]
+pub fn save_cookie_provider_session(
+    data_dir: String,
+    provider: String,
+    raw_cookies: String,
+) -> AuthActionResult {
+    auth::save_cookie_provider_session_impl(&data_dir, &provider, &raw_cookies)
+}
+
+#[uniffi::export]
+pub fn exchange_spotify_oauth_code(
+    data_dir: String,
+    code: String,
+    redirect_uri: String,
+    code_verifier: String,
+) -> AuthActionResult {
+    auth::exchange_spotify_oauth_code_impl(&data_dir, &code, &redirect_uri, &code_verifier)
+}
+
+#[uniffi::export]
+pub fn start_tidal_device_auth() -> AuthStartChallenge {
+    auth::start_tidal_device_auth_impl()
+}
+
+#[uniffi::export]
+pub fn poll_tidal_device_auth(data_dir: String, device_code: String) -> AuthActionResult {
+    auth::poll_tidal_device_auth_impl(&data_dir, &device_code)
+}
+
+#[uniffi::export]
+pub fn start_plex_pin_auth(data_dir: String) -> AuthStartChallenge {
+    auth::start_plex_pin_auth_impl(&data_dir)
+}
+
+#[uniffi::export]
+pub fn poll_plex_pin_auth(data_dir: String, pin_id: String, code: String) -> AuthActionResult {
+    auth::poll_plex_pin_auth_impl(&data_dir, &pin_id, &code)
+}
+
+#[uniffi::export]
+pub fn sign_in_jellyfin(
+    data_dir: String,
+    server: String,
+    username: String,
+    password: String,
+) -> AuthActionResult {
+    auth::sign_in_jellyfin_impl(&data_dir, &server, &username, &password)
+}
+
+#[uniffi::export]
+pub fn sign_in_subsonic(
+    data_dir: String,
+    server: String,
+    username: String,
+    token: String,
+    salt: String,
+) -> AuthActionResult {
+    auth::sign_in_subsonic_impl(&data_dir, &server, &username, &token, &salt)
 }
