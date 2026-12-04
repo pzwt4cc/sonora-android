@@ -2,11 +2,15 @@ package io.github.pzwt4cc.sonora_android.ui
 
 import io.github.pzwt4cc.sonora_android.R
 import io.github.pzwt4cc.sonora_android.data.AppUpdateStatus
+import io.github.pzwt4cc.sonora_android.data.OfflineDownloadsStore
 import io.github.pzwt4cc.sonora_android.i18n.AppLanguage
 import io.github.pzwt4cc.sonora_android.i18n.AppStrings
 import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
 import io.github.pzwt4cc.sonora_android.i18n.EqStrings
+import io.github.pzwt4cc.sonora_android.i18n.Stage2Strings
 import io.github.pzwt4cc.sonora_android.i18n.eqStringsFor
+import io.github.pzwt4cc.sonora_android.i18n.stage2StringsFor
+import io.github.pzwt4cc.sonora_android.player.SonoraMediaCache
 
 import android.content.Context
 import android.content.Intent
@@ -52,6 +56,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -60,6 +66,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -101,6 +108,13 @@ private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
 private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
 private const val KEY_VISUALIZER_STYLE = "visualizer_style"
 private const val KEY_NORMALIZE_LOUDNESS = "normalize_loudness"
+private const val KEY_SPONSORBLOCK = "sponsorblock"
+private const val KEY_STREAM_QUALITY = "stream_quality"
+private const val KEY_SUBSONIC_FORMAT = "subsonic_format"
+private const val KEY_SUBSONIC_BITRATE = "subsonic_bitrate"
+private const val KEY_KEEP_TRACKS = "keep_tracks"
+private const val KEY_CACHE_GB = "cache_gb"
+private const val KEY_OFFLINE_MODE = "offline_mode"
 
 internal const val PROVIDER_OFFLINE = "offline"
 
@@ -179,6 +193,13 @@ internal data class SonoraSettingsState(
     val autoCheckUpdates: Boolean = true,
     val visualizerStyle: String = VisualizerStyleOption.None.id,
     val normalizeLoudness: Boolean = false,
+    val sponsorblock: Boolean = false,
+    val streamQuality: String = "hi-res",
+    val subsonicFormat: String = "",
+    val subsonicBitrate: Int = 0,
+    val keepTracks: Boolean = true,
+    val cacheGb: Int = 2,
+    val offlineMode: Boolean = false,
 )
 
 internal object SonoraPrefs {
@@ -211,6 +232,13 @@ internal object SonoraPrefs {
             autoCheckUpdates = prefs.getBoolean(KEY_AUTO_CHECK_UPDATES, true),
             visualizerStyle = VisualizerStyleOption.fromId(prefs.getString(KEY_VISUALIZER_STYLE, VisualizerStyleOption.None.id)).id,
             normalizeLoudness = prefs.getBoolean(KEY_NORMALIZE_LOUDNESS, false),
+            sponsorblock = prefs.getBoolean(KEY_SPONSORBLOCK, false),
+            streamQuality = normalizeQualityId(prefs.getString(KEY_STREAM_QUALITY, "hi-res")),
+            subsonicFormat = normalizeTranscodeFormat(prefs.getString(KEY_SUBSONIC_FORMAT, "")),
+            subsonicBitrate = normalizeTranscodeBitrate(prefs.getInt(KEY_SUBSONIC_BITRATE, 0)),
+            keepTracks = prefs.getBoolean(KEY_KEEP_TRACKS, true),
+            cacheGb = prefs.getInt(KEY_CACHE_GB, 2).coerceIn(1, 64),
+            offlineMode = prefs.getBoolean(KEY_OFFLINE_MODE, false),
         )
     }
 
@@ -232,6 +260,13 @@ internal object SonoraPrefs {
             .putBoolean(KEY_AUTO_CHECK_UPDATES, state.autoCheckUpdates)
             .putString(KEY_VISUALIZER_STYLE, state.visualizerStyle)
             .putBoolean(KEY_NORMALIZE_LOUDNESS, state.normalizeLoudness)
+            .putBoolean(KEY_SPONSORBLOCK, state.sponsorblock)
+            .putString(KEY_STREAM_QUALITY, state.streamQuality)
+            .putString(KEY_SUBSONIC_FORMAT, state.subsonicFormat)
+            .putInt(KEY_SUBSONIC_BITRATE, state.subsonicBitrate)
+            .putBoolean(KEY_KEEP_TRACKS, state.keepTracks)
+            .putInt(KEY_CACHE_GB, state.cacheGb.coerceIn(1, 64))
+            .putBoolean(KEY_OFFLINE_MODE, state.offlineMode)
             .apply()
     }
 }
@@ -276,16 +311,26 @@ internal fun SettingsScreen(
     onSessionsChanged: () -> Unit = {},
     eqEnabled: Boolean = false,
     onOpenEqualizer: () -> Unit = {},
+    onClearCache: () -> Unit = {},
+    onRemoveAllDownloads: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val dataDir = remember(context) { context.filesDir.absolutePath }
     val strings = LocalAppStrings.current
     val eqStrings = remember(strings.localeTag) { eqStringsFor(strings.localeTag) }
+    val s2 = remember(strings.localeTag) { stage2StringsFor(strings.localeTag) }
     var selectedTab by rememberSaveable { mutableStateOf(SettingsTabItem.General) }
     var signedInProviders by remember { mutableStateOf<Map<String, ProviderSessionSummary>>(emptyMap()) }
     var authTargetProvider by remember { mutableStateOf<MusicProviderOption?>(null) }
     var showVisualizerPicker by remember { mutableStateOf(false) }
+    var showQualityPicker by remember { mutableStateOf(false) }
+    var showFormatPicker by remember { mutableStateOf(false) }
+    var showBitratePicker by remember { mutableStateOf(false) }
+    var confirmRemoveDownloads by remember { mutableStateOf(false) }
+    var cacheUsedBytes by remember { mutableStateOf<Long?>(null) }
+    var downloadsUsedBytes by remember { mutableStateOf<Long?>(null) }
+    var usageRefreshNonce by remember { mutableIntStateOf(0) }
 
     fun reloadSessions() {
         scope.launch {
@@ -302,6 +347,16 @@ internal fun SettingsScreen(
         signedInProviders = withContext(Dispatchers.IO) {
             runCatching { getSignedInProviders(dataDir).associateBy { it.provider } }
                 .getOrDefault(emptyMap())
+        }
+    }
+
+    LaunchedEffect(selectedTab, usageRefreshNonce, settings.keepTracks, settings.cacheGb) {
+        if (selectedTab == SettingsTabItem.Playback) {
+            val (cBytes, dBytes) = withContext(Dispatchers.IO) {
+                SonoraMediaCache.usedBytes(context, settings.cacheGb) to OfflineDownloadsStore.totalBytes(context)
+            }
+            cacheUsedBytes = cBytes
+            downloadsUsedBytes = dBytes
         }
     }
 
@@ -540,6 +595,7 @@ internal fun SettingsScreen(
                     }
 
                     SettingsTabItem.Playback -> {
+                        val activeProvider = MusicProviderOption.fromSlug(settings.musicProvider)
                         SettingsGroup(title = strings.playingGroup) {
                             SettingsSwitchRow(
                                 title = strings.pauseOnDisconnect,
@@ -549,6 +605,17 @@ internal fun SettingsScreen(
                                     onSettingsChange(settings.copy(pauseOnNoisy = it))
                                 },
                             )
+                            if (activeProvider == MusicProviderOption.YouTubeMusic) {
+                                SettingsDivider()
+                                SettingsSwitchRow(
+                                    title = s2.sponsorblock,
+                                    subtitle = s2.sponsorblockDetail,
+                                    checked = settings.sponsorblock,
+                                    onCheckedChange = {
+                                        onSettingsChange(settings.copy(sponsorblock = it))
+                                    },
+                                )
+                            }
                             SettingsDivider()
                             SettingsSwitchRow(
                                 title = strings.keepScreenAwake,
@@ -559,6 +626,7 @@ internal fun SettingsScreen(
                                 },
                             )
                         }
+
                         SettingsGroup(title = eqStrings.sound) {
                             SettingsEqualizerRow(
                                 title = eqStrings.title,
@@ -574,6 +642,92 @@ internal fun SettingsScreen(
                                 onCheckedChange = {
                                     onSettingsChange(settings.copy(normalizeLoudness = it))
                                 },
+                            )
+                        }
+
+                        if (activeProvider == MusicProviderOption.YouTubeMusic || activeProvider == MusicProviderOption.Tidal) {
+                            SettingsGroup(title = s2.streamQuality) {
+                                SettingsActionRow(
+                                    title = s2.streamQuality,
+                                    subtitle = s2.streamQualityDetail,
+                                    actionLabel = streamQualityLabel(settings.streamQuality, activeProvider, s2),
+                                    onClick = { showQualityPicker = true },
+                                )
+                            }
+                        }
+
+                        if (activeProvider == MusicProviderOption.Subsonic || activeProvider == MusicProviderOption.Jellyfin) {
+                            SettingsGroup(title = s2.groupStreaming) {
+                                SettingsActionRow(
+                                    title = s2.streamFormat,
+                                    subtitle = s2.streamFormatDetail,
+                                    actionLabel = streamFormatLabel(settings.subsonicFormat, s2),
+                                    onClick = { showFormatPicker = true },
+                                )
+                                SettingsDivider()
+                                SettingsActionRow(
+                                    title = s2.streamBitrate,
+                                    subtitle = s2.streamBitrateDetail,
+                                    actionLabel = streamBitrateLabel(settings.subsonicBitrate, s2),
+                                    onClick = { showBitratePicker = true },
+                                )
+                            }
+                        }
+
+                        SettingsGroup(title = s2.groupCache) {
+                            SettingsSwitchRow(
+                                title = s2.keepTracks,
+                                subtitle = s2.keepTracksDetail,
+                                checked = settings.keepTracks,
+                                onCheckedChange = {
+                                    onSettingsChange(settings.copy(keepTracks = it))
+                                    usageRefreshNonce++
+                                },
+                            )
+                            if (settings.keepTracks) {
+                                SettingsDivider()
+                                CacheSizeSliderRow(
+                                    title = s2.cacheSize,
+                                    subtitle = s2.cacheSizeDetail,
+                                    valueGb = settings.cacheGb,
+                                    valueLabel = s2.formatGb(settings.cacheGb.toString()),
+                                    onValueChange = { gb ->
+                                        onSettingsChange(settings.copy(cacheGb = gb))
+                                    },
+                                )
+                            }
+                            SettingsDivider()
+                            val cacheUsedLabel = cacheUsedBytes?.let(s2::formatSizeBytes) ?: s2.sizeMeasuring
+                            SettingsActionRow(
+                                title = s2.spaceUsed,
+                                subtitle = "$cacheUsedLabel · ${s2.cacheUsedDetail}",
+                                actionLabel = s2.cacheClear,
+                                enabled = (cacheUsedBytes ?: 0L) > 0L,
+                                onClick = {
+                                    onClearCache()
+                                    cacheUsedBytes = 0L
+                                    usageRefreshNonce++
+                                },
+                            )
+                        }
+
+                        SettingsGroup(title = s2.groupDownloads) {
+                            SettingsSwitchRow(
+                                title = s2.offlineMode,
+                                subtitle = s2.offlineModeDetail,
+                                checked = settings.offlineMode,
+                                onCheckedChange = {
+                                    onSettingsChange(settings.copy(offlineMode = it))
+                                },
+                            )
+                            SettingsDivider()
+                            val downloadsUsedLabel = downloadsUsedBytes?.let(s2::formatSizeBytes) ?: s2.sizeMeasuring
+                            SettingsActionRow(
+                                title = s2.spaceUsed,
+                                subtitle = "$downloadsUsedLabel · ${s2.downloadsUsedDetail}",
+                                actionLabel = s2.downloadsRemove,
+                                enabled = (downloadsUsedBytes ?: 0L) > 0L,
+                                onClick = { confirmRemoveDownloads = true },
                             )
                         }
                     }
@@ -765,6 +919,110 @@ internal fun SettingsScreen(
             confirmButton = {
                 TextButton(onClick = { showVisualizerPicker = false }) {
                     Text(strings.closeAction, color = SonoraTextPrimary)
+                }
+            },
+        )
+    }
+
+    if (showQualityPicker) {
+        val activeProvider = MusicProviderOption.fromSlug(settings.musicProvider)
+        val qualityOptions = qualityOptionsFor(activeProvider, s2)
+        val effective = effectiveQualityId(settings.streamQuality, activeProvider)
+        RadioOptionDialog(
+            title = s2.streamQuality,
+            options = qualityOptions.map { (id, label) -> Triple(id, label, null as String?) },
+            selectedId = effective,
+            closeLabel = strings.closeAction,
+            onSelect = { id ->
+                showQualityPicker = false
+                onSettingsChange(settings.copy(streamQuality = id))
+            },
+            onDismiss = { showQualityPicker = false },
+        )
+    }
+
+    if (showFormatPicker) {
+        val formatOptions = listOf(
+            Triple("", s2.formatOriginal, null as String?),
+            Triple("mp3", s2.formatMp3, null),
+            Triple("opus", s2.formatOpus, null),
+            Triple("aac", s2.formatAac, null),
+        )
+        RadioOptionDialog(
+            title = s2.streamFormat,
+            options = formatOptions,
+            selectedId = settings.subsonicFormat,
+            closeLabel = strings.closeAction,
+            onSelect = { id ->
+                showFormatPicker = false
+                onSettingsChange(settings.copy(subsonicFormat = id))
+            },
+            onDismiss = { showFormatPicker = false },
+        )
+    }
+
+    if (showBitratePicker) {
+        val bitrates = listOf(0, 320, 256, 192, 160, 128, 96, 64)
+        val options = bitrates.map { rate ->
+            val label = streamBitrateLabel(rate, s2)
+            val detail = if (rate == 0) {
+                s2.bitrateUnlimitedDetail
+            } else {
+                s2.formatHourlyMb((rate * 3600) / 8000)
+            }
+            Triple(rate.toString(), label, detail)
+        }
+        RadioOptionDialog(
+            title = s2.streamBitrate,
+            options = options,
+            selectedId = settings.subsonicBitrate.toString(),
+            closeLabel = strings.closeAction,
+            onSelect = { id ->
+                showBitratePicker = false
+                onSettingsChange(settings.copy(subsonicBitrate = normalizeTranscodeBitrate(id.toIntOrNull() ?: 0)))
+            },
+            onDismiss = { showBitratePicker = false },
+        )
+    }
+
+    if (confirmRemoveDownloads) {
+        AlertDialog(
+            onDismissRequest = { confirmRemoveDownloads = false },
+            containerColor = SonoraPopover,
+            title = {
+                Text(
+                    text = s2.confirmRemoveDownloadsTitle,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = SonoraTextPrimary,
+                )
+            },
+            text = {
+                Text(
+                    text = s2.confirmRemoveDownloadsDetail,
+                    fontSize = 13.sp,
+                    color = SonoraTextSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmRemoveDownloads = false
+                        onRemoveAllDownloads()
+                        downloadsUsedBytes = 0L
+                        usageRefreshNonce++
+                    },
+                ) {
+                    Text(
+                        text = s2.confirmContinue,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SonoraTextPrimary,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRemoveDownloads = false }) {
+                    Text(strings.cancelAction, color = SonoraTextSecondary)
                 }
             },
         )
@@ -1317,12 +1575,13 @@ private fun SettingsActionRow(
     title: String,
     subtitle: String,
     actionLabel: String,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1354,11 +1613,224 @@ private fun SettingsActionRow(
                 text = actionLabel,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
-                color = SonoraTextPrimary,
+                color = if (enabled) SonoraTextPrimary else SonoraTextMuted,
             )
         }
     }
 }
+
+@Composable
+private fun CacheSizeSliderRow(
+    title: String,
+    subtitle: String,
+    valueGb: Int,
+    valueLabel: String,
+    onValueChange: (Int) -> Unit,
+) {
+    var sliderValue by remember(valueGb) { mutableStateOf(valueGb.toFloat()) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = SonoraTextPrimary,
+                )
+                Text(
+                    text = subtitle,
+                    fontSize = 12.sp,
+                    color = SonoraTextSecondary,
+                )
+            }
+            Text(
+                text = valueLabel,
+                style = TextStyle(
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = SonoraTextPrimary,
+            )
+        }
+        Slider(
+            value = sliderValue,
+            onValueChange = { sliderValue = it },
+            onValueChangeFinished = {
+                onValueChange(sliderValue.toInt().coerceIn(1, 64))
+            },
+            valueRange = 1f..64f,
+            colors = SliderDefaults.colors(
+                thumbColor = SonoraTextPrimary,
+                activeTrackColor = SonoraProgressBar,
+                inactiveTrackColor = SonoraMuted,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun RadioOptionDialog(
+    title: String,
+    options: List<Triple<String, String, String?>>,
+    selectedId: String,
+    closeLabel: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SonoraPopover,
+        title = {
+            Text(
+                text = title,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = SonoraTextPrimary,
+            )
+        },
+        text = {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(options, key = { it.first }) { (id, label, detail) ->
+                    val selected = id == selectedId
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (selected) SonoraMuted else SonoraSurface)
+                            .border(1.dp, SonoraBorder, RoundedCornerShape(8.dp))
+                            .clickable { onSelect(id) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 14.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) SonoraTextPrimary else SonoraTextSecondary,
+                            )
+                            if (!detail.isNullOrBlank()) {
+                                Text(
+                                    text = detail,
+                                    fontSize = 12.sp,
+                                    color = SonoraTextMuted,
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clip(CircleShape)
+                                .border(
+                                    width = 1.5.dp,
+                                    color = if (selected) SonoraTextPrimary else Color.White.copy(alpha = 0.25f),
+                                    shape = CircleShape,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (selected) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(SonoraTextPrimary),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(closeLabel, color = SonoraTextPrimary)
+            }
+        },
+    )
+}
+
+private fun normalizeQualityId(raw: String?): String = when (raw) {
+    "hi-res", "lossless", "high", "normal", "low" -> raw
+    else -> "hi-res"
+}
+
+private fun normalizeTranscodeFormat(raw: String?): String = when (raw) {
+    "mp3", "opus", "aac" -> raw
+    else -> ""
+}
+
+private fun normalizeTranscodeBitrate(raw: Int): Int = when (raw) {
+    0, 320, 256, 192, 160, 128, 96, 64 -> raw
+    else -> 0
+}
+
+private fun effectiveQualityId(id: String, provider: MusicProviderOption): String = when (provider) {
+    MusicProviderOption.YouTubeMusic -> when (id) {
+        "hi-res", "lossless", "high" -> "high"
+        "normal" -> "normal"
+        "low" -> "low"
+        else -> "high"
+    }
+    else -> normalizeQualityId(id)
+}
+
+private fun qualityOptionsFor(provider: MusicProviderOption, s2: Stage2Strings): List<Pair<String, String>> =
+    when (provider) {
+        MusicProviderOption.YouTubeMusic -> listOf(
+            "high" to s2.qualityHigh,
+            "normal" to s2.qualityNormal,
+            "low" to s2.qualityLow,
+        )
+        else -> listOf(
+            "hi-res" to s2.qualityHiRes,
+            "lossless" to s2.qualityLossless,
+            "high" to s2.qualityHigh,
+            "normal" to s2.qualityNormal,
+            "low" to s2.qualityLow,
+        )
+    }
+
+private fun streamQualityLabel(id: String, provider: MusicProviderOption, s2: Stage2Strings): String =
+    when (effectiveQualityId(id, provider)) {
+        "hi-res" -> s2.qualityHiRes
+        "lossless" -> s2.qualityLossless
+        "high" -> s2.qualityHigh
+        "normal" -> s2.qualityNormal
+        else -> s2.qualityLow
+    }
+
+private fun streamFormatLabel(format: String, s2: Stage2Strings): String = when (format) {
+    "mp3" -> s2.formatMp3
+    "opus" -> s2.formatOpus
+    "aac" -> s2.formatAac
+    else -> s2.formatOriginal
+}
+
+private fun streamBitrateLabel(bitrate: Int, s2: Stage2Strings): String =
+    if (bitrate <= 0) s2.bitrateUnlimited else s2.formatKbps(bitrate)
+
 
 @Composable
 private fun SettingsEqualizerRow(

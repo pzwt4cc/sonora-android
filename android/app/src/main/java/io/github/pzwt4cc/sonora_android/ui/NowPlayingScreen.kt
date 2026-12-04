@@ -449,6 +449,7 @@ internal fun NowPlayingScreen(
     onOpenEqualizer: () -> Unit = {},
     dataDir: String = "",
     visualizerStyle: String = VisualizerStyleOption.None.id,
+    skipRanges: List<Pair<Float, Float>> = emptyList(),
     onArtistClick: (() -> Unit)? = null,
     onAlbumClick: (() -> Unit)? = null,
 ) {
@@ -1155,6 +1156,7 @@ internal fun NowPlayingScreen(
                         enabled = safeDuration > 0L,
                         isSeeking = isSeeking,
                         accentColor = accentColor,
+                        skipRanges = skipRanges,
                         onSeekStartOrUpdate = { value ->
                             isSeeking = true
                             sliderFraction = value
@@ -1608,6 +1610,7 @@ private fun SonoraScrubber(
     enabled: Boolean,
     isSeeking: Boolean,
     accentColor: Color,
+    skipRanges: List<Pair<Float, Float>> = emptyList(),
     onSeekStartOrUpdate: (Float) -> Unit,
     onSeekCommit: () -> Unit,
 ) {
@@ -1660,6 +1663,22 @@ private fun SonoraScrubber(
                 size = Size(size.width, h),
                 cornerRadius = corner,
             )
+            for ((rawStart, rawEnd) in skipRanges) {
+                val startFrac = rawStart.coerceIn(0f, 1f)
+                val endFrac = rawEnd.coerceIn(startFrac, 1f)
+                if (endFrac > startFrac) {
+                    val x = size.width * startFrac
+                    val w = (size.width * (endFrac - startFrac)).coerceAtLeast(h).coerceAtMost(size.width - x)
+                    if (w > 0f) {
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = 0.48f),
+                            topLeft = Offset(x, y),
+                            size = Size(w, h),
+                            cornerRadius = corner,
+                        )
+                    }
+                }
+            }
             val fillWidth = (size.width * fraction).coerceIn(0f, size.width)
             if (fillWidth > 0f) {
                 drawRoundRect(

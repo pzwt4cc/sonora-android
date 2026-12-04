@@ -3,6 +3,7 @@ package io.github.pzwt4cc.sonora_android.ui
 import io.github.pzwt4cc.sonora_android.R
 import io.github.pzwt4cc.sonora_android.data.LocalTrack
 import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
+import io.github.pzwt4cc.sonora_android.i18n.stage2StringsFor
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -461,14 +462,19 @@ internal fun QueueOverlay(
 @Composable
 internal fun RemoteTrackActionsDialog(
     track: RemoteTrack,
+    isDownloaded: Boolean = false,
+    isDownloading: Boolean = false,
     onDismiss: () -> Unit,
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
+    onDownload: (() -> Unit)? = null,
+    onRemoveDownload: (() -> Unit)? = null,
     onStartRadio: (() -> Unit)?,
     onGoToArtist: (() -> Unit)? = null,
     onGoToAlbum: (() -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
+    val s2 = remember(strings.localeTag) { stage2StringsFor(strings.localeTag) }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
@@ -506,6 +512,25 @@ internal fun RemoteTrackActionsDialog(
                     label = strings.addToQueueAction,
                     onClick = onAddToQueue,
                 )
+                if (isDownloading) {
+                    DialogActionRow(
+                        iconRes = R.drawable.ic_sonora_download,
+                        label = s2.downloadingLabel,
+                        onClick = {},
+                    )
+                } else if (isDownloaded && onRemoveDownload != null) {
+                    DialogActionRow(
+                        iconRes = R.drawable.ic_sonora_trash,
+                        label = s2.menuRemoveDownload,
+                        onClick = onRemoveDownload,
+                    )
+                } else if (onDownload != null) {
+                    DialogActionRow(
+                        iconRes = R.drawable.ic_sonora_download,
+                        label = s2.menuDownload,
+                        onClick = onDownload,
+                    )
+                }
                 if (onStartRadio != null) {
                     DialogActionRow(
                         iconRes = R.drawable.ic_sonora_shuffle,

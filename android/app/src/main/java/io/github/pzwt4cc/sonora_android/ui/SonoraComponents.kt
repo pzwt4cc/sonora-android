@@ -613,6 +613,8 @@ internal fun RemoteLibraryContent(
     playlists: List<RemotePlaylist> = emptyList(),
     pinnedPlaylistKeys: Set<String> = emptySet(),
     pinnedAlbumKeys: Set<String> = emptySet(),
+    downloadedKeys: Set<String> = emptySet(),
+    downloadingKeys: Set<String> = emptySet(),
     selectedSearchTab: RemoteSearchTab = RemoteSearchTab.Tracks,
     onSelectSearchTab: (RemoteSearchTab) -> Unit = {},
     recentItems: List<RecentlyPlayedCardItem>,
@@ -782,6 +784,7 @@ internal fun RemoteLibraryContent(
                                         key = { index, track -> "${track.provider}:${track.id}:$index" },
                                     ) { index, track ->
                                         val isCurrent = nowPlayingId == track.id
+                                        val trackKey = "${track.provider}:${track.id}"
                                         RemoteTrackRow(
                                             index = index + 1,
                                             track = track,
@@ -791,6 +794,8 @@ internal fun RemoteLibraryContent(
                                             isCurrent = isCurrent,
                                             isPlaying = isCurrent && isPlaying,
                                             isResolving = resolvingTrackId == track.id,
+                                            isDownloaded = trackKey in downloadedKeys,
+                                            isDownloading = trackKey in downloadingKeys,
                                             onClick = { onTrackClick(index) },
                                             onMenuClick = onTrackMenuClick?.let { handler -> { handler(track) } },
                                         )
@@ -962,6 +967,7 @@ internal fun RemoteLibraryContent(
                         key = { index, track -> "${track.provider}:${track.id}:$index" },
                     ) { index, track ->
                         val isCurrent = nowPlayingId == track.id
+                        val trackKey = "${track.provider}:${track.id}"
                         RemoteTrackRow(
                             index = index + 1,
                             track = track,
@@ -971,6 +977,8 @@ internal fun RemoteLibraryContent(
                             isCurrent = isCurrent,
                             isPlaying = isCurrent && isPlaying,
                             isResolving = resolvingTrackId == track.id,
+                            isDownloaded = trackKey in downloadedKeys,
+                            isDownloading = trackKey in downloadingKeys,
                             onClick = { onTrackClick(index) },
                             onMenuClick = onTrackMenuClick?.let { handler -> { handler(track) } },
                         )
@@ -1237,6 +1245,8 @@ internal fun RemoteTrackRow(
     isCurrent: Boolean,
     isPlaying: Boolean,
     isResolving: Boolean,
+    isDownloaded: Boolean = false,
+    isDownloading: Boolean = false,
     onClick: () -> Unit,
     onMenuClick: (() -> Unit)? = null,
 ) {
@@ -1325,6 +1335,23 @@ internal fun RemoteTrackRow(
                 color = SonoraTextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        if (isDownloading && !isResolving) {
+            Spacer(modifier = Modifier.width(10.dp))
+            CircularProgressIndicator(
+                modifier = Modifier.size(12.dp),
+                strokeWidth = 1.5.dp,
+                color = SonoraTextSecondary,
+            )
+        } else if (isDownloaded && !isResolving) {
+            Spacer(modifier = Modifier.width(10.dp))
+            Icon(
+                painter = painterResource(R.drawable.ic_sonora_check),
+                contentDescription = null,
+                tint = SonoraTextSecondary,
+                modifier = Modifier.size(13.dp),
             )
         }
 

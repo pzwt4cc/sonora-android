@@ -1,0 +1,185 @@
+package io.github.pzwt4cc.sonora_android.player
+
+import android.content.Context
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.cache.Cache
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheEvictor
+import androidx.media3.datasource.cache.CacheSpan
+import androidx.media3.datasource.cache.SimpleCache
+import uniffi.sonora_ffi.RemoteTrack
+import java.io.File
+import java.util.TreeSet
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+
+@OptIn(UnstableApi::class)
+private class DynamicLruCacheEvictor(initialMaxBytes: Long) : CacheEvictor {
+    private val maxBytes = AtomicLong(initialMaxBytes.coerceAtLeast(1L))
+    private val leastRecentlyUsed = TreeSet<CacheSpan> { a, b ->
+        val delta = a.lastTouchTimestamp - b.lastTouchTimestamp
+        if (delta == 0L) {
+            a.compareTo(b)
+        } else if (delta < 0L) {
+            -1
+        } else {
+            1
+        }
+    }
+    private var currentSize = 0L
+
+    fun setMaxBytes(limitBytes: Long, cache: Cache?) {
+        maxBytes.set(limitBytes.coerceAtLeast(1L))
+        if (cache != null) {
+            evictCache(cache, 0L)
+        }
+    }
+
+    override fun requiresCacheSpanTouches(): Boolean = true
+
+    override fun onCacheInitialized() = Unit
+
+    override fun onStartFile(cache: Cache, key: String, position: Long, length: Long) {
+        if (length != -1L) {
+            evictCache(cache, length)
+        }
+    }
+
+    @Synchronized
+    override fun onSpanAdded(cache: Cache, span: CacheSpan) {
+        leastRecentlyUsed.add(span)
+        currentSize += span.length
+        evictCache(cache, 0L)
+    }
+
+    @Synchronized
+    override fun onSpanRemoved(cache: Cache, span: CacheSpan) {
+        if (leastRecentlyUsed.remove(span)) {
+            currentSize = (currentSize - span.length).coerceAtLeast(0L)
+        }
+    }
+
+    @Synchronized
+    override fun onSpanTouched(cache: Cache, oldSpan: CacheSpan, newSpan: CacheSpan) {
+        onSpanRemoved(cache, oldSpan)
+        onSpanAdded(cache, newSpan)
+    }
+
+    @Synchronized
+    private fun evictCache(cache: Cache, requiredSpace: Long) {
+        val limit = maxBytes.get()
+        while (currentSize + requiredSpace > limit && leastRecentlyUsed.isNotEmpty()) {
+            val sizeBefore = leastRecentlyUsed.size
+            val oldest = leastRecentlyUsed.first()
+            try {
+                cache.removeSpan(oldest)
+            } catch (_: Throwable) {
+                leastRecentlyUsed.remove(oldest)
+            }
+            if (leastRecentlyUsed.size == sizeBefore) {
+                leastRecentlyUsed.remove(oldest)
+                break
+            }
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+internal object SonoraMediaCache {
+    private const val CACHE_DIR_NAME = "media_cache"
+    private const val GIGABYTE = 1024L * 1024L * 1024L
+
+    private val lock = Any()
+    private val keepTracks = AtomicBoolean(true)
+    @Volatile
+    private var cacheInstance: SimpleCache? = null
+    @Volatile
+    private var evictorInstance: DynamicLruCacheEvictor? = null
+
+    fun configure(keep: Boolean, cacheGb: Int) {
+        keepTracks.set(keep)
+        val limitBytes = cacheGb.coerceIn(1, 64).toLong() * GIGABYTE
+        evictorInstance?.setMaxBytes(limitBytes, cacheInstance)
+    }
+
+    fun getOrCreateCache(context: Context, initialCacheGb: Int = 2): SimpleCache {
+        cacheInstance?.let { return it }
+        synchronized(lock) {
+            cacheInstance?.let { return it }
+            val appCtx = context.applicationContext
+            val dir = File(appCtx.cacheDir, CACHE_DIR_NAME)
+            if (!dir.exists()) {
+                dir.mkdirs()
+            }
+            val limitBytes = initialCacheGb.coerceIn(1, 64).toLong() * GIGABYTE
+            val evictor = DynamicLruCacheEvictor(limitBytes)
+            val cache = SimpleCache(dir, evictor, StandaloneDatabaseProvider(appCtx))
+            evictorInstance = evictor
+            cacheInstance = cache
+            return cache
+        }
+    }
+
+    fun wrapHttpFactory(
+        context: Context,
+        upstreamHttpFactory: DataSource.Factory,
+        initialKeepTracks: Boolean,
+        initialCacheGb: Int,
+    ): DataSource.Factory {
+        keepTracks.set(initialKeepTracks)
+        val cache = getOrCreateCache(context, initialCacheGb)
+        val cacheFactory = CacheDataSource.Factory()
+            .setCache(cache)
+            .setUpstreamDataSourceFactory(upstreamHttpFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        return DataSource.Factory {
+            if (keepTracks.get()) {
+                cacheFactory.createDataSource()
+            } else {
+                upstreamHttpFactory.createDataSource()
+            }
+        }
+    }
+
+    fun usedBytes(context: Context, initialCacheGb: Int = 2): Long {
+        val cache = cacheInstance
+        if (cache != null) {
+            return cache.cacheSpace.coerceAtLeast(0L)
+        }
+        val dir = File(context.applicationContext.cacheDir, CACHE_DIR_NAME)
+        if (!dir.exists()) return 0L
+        return runCatching { getOrCreateCache(context, initialCacheGb).cacheSpace.coerceAtLeast(0L) }
+            .getOrElse { dirSize(dir) }
+    }
+
+    fun clear(context: Context, initialCacheGb: Int = 2) {
+        val cache = runCatching { getOrCreateCache(context, initialCacheGb) }.getOrNull() ?: return
+        val keys = cache.keys.toList()
+        for (key in keys) {
+            runCatching { cache.removeResource(key) }
+        }
+    }
+
+    fun cacheKeyFor(
+        track: RemoteTrack,
+        streamQuality: String,
+        transcodeFormat: String,
+        transcodeBitrate: Int,
+    ): String {
+        val variant = when (track.provider) {
+            "youtube", "tidal" -> streamQuality.ifBlank { "hi-res" }
+            "subsonic", "jellyfin" -> "${transcodeFormat.ifBlank { "original" }}:$transcodeBitrate"
+            else -> "default"
+        }
+        return "${track.provider}:${track.id}:$variant"
+    }
+
+    private fun dirSize(file: File): Long {
+        if (!file.exists()) return 0L
+        if (file.isFile) return file.length()
+        return file.listFiles()?.sumOf { dirSize(it) } ?: 0L
+    }
+}

@@ -903,6 +903,8 @@ internal fun RemotePlaylistDetailView(
     dataDir: String,
     playlist: RemotePlaylist,
     isPinned: Boolean = false,
+    downloadedKeys: Set<String> = emptySet(),
+    downloadingKeys: Set<String> = emptySet(),
     nowPlayingId: String?,
     isPlaying: Boolean,
     resolvingTrackId: String?,
@@ -912,6 +914,7 @@ internal fun RemotePlaylistDetailView(
     bottomPadding: Dp,
     onBack: () -> Unit,
     onTogglePin: (() -> Unit)? = null,
+    onDownloadAll: ((List<RemoteTrack>) -> Unit)? = null,
     onPlayTrack: (List<RemoteTrack>, Int) -> Unit,
     onShufflePlay: ((List<RemoteTrack>) -> Unit)? = null,
     onTrackMenuClick: ((RemoteTrack) -> Unit)? = null,
@@ -942,23 +945,53 @@ internal fun RemotePlaylistDetailView(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
+        val hasPlaylistBulkDownload = onDownloadAll != null && tracks.isNotEmpty()
         DetailTopBar(
             title = strings.playlistDetailTitle,
             onBack = onBack,
-            trailingAction = onTogglePin?.let { toggle ->
+            trailingAction = if (onTogglePin != null || hasPlaylistBulkDownload) {
                 {
-                    IconButton(
-                        onClick = toggle,
-                        modifier = Modifier.size(36.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_sonora_pin),
-                            contentDescription = if (isPinned) strings.unpinAction else strings.pinAction,
-                            tint = if (isPinned) SonoraTextPrimary else SonoraTextSecondary,
-                            modifier = Modifier.size(18.dp),
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (hasPlaylistBulkDownload) {
+                            val allDownloaded = tracks.all { "${it.provider}:${it.id}" in downloadedKeys }
+                            val anyDownloading = tracks.any { "${it.provider}:${it.id}" in downloadingKeys }
+                            IconButton(
+                                onClick = { if (!allDownloaded && !anyDownloading) onDownloadAll?.invoke(tracks) },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                if (anyDownloading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 1.5.dp,
+                                        color = SonoraTextPrimary,
+                                    )
+                                } else {
+                                    Icon(
+                                        painter = painterResource(if (allDownloaded) R.drawable.ic_sonora_check else R.drawable.ic_sonora_download),
+                                        contentDescription = null,
+                                        tint = if (allDownloaded) SonoraTextPrimary else SonoraTextSecondary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                        onTogglePin?.let { toggle ->
+                            IconButton(
+                                onClick = toggle,
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_sonora_pin),
+                                    contentDescription = if (isPinned) strings.unpinAction else strings.pinAction,
+                                    tint = if (isPinned) SonoraTextPrimary else SonoraTextSecondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
                     }
                 }
+            } else {
+                null
             },
         )
         HorizontalDivider(color = SonoraRowDivider, thickness = 1.dp)
@@ -1090,6 +1123,7 @@ internal fun RemotePlaylistDetailView(
                 else -> {
                     itemsIndexed(tracks, key = { idx, tr -> "${tr.id}_$idx" }) { index, track ->
                         val isCurrent = nowPlayingId == track.id
+                        val trackKey = "${track.provider}:${track.id}"
                         RemoteTrackRow(
                             index = index + 1,
                             track = track,
@@ -1099,6 +1133,8 @@ internal fun RemotePlaylistDetailView(
                             isCurrent = isCurrent,
                             isPlaying = isCurrent && isPlaying,
                             isResolving = resolvingTrackId == track.id,
+                            isDownloaded = trackKey in downloadedKeys,
+                            isDownloading = trackKey in downloadingKeys,
                             onClick = { onPlayTrack(tracks, index) },
                             onMenuClick = onTrackMenuClick?.let { handler -> { handler(track) } },
                         )
@@ -1121,6 +1157,8 @@ internal fun RemoteAlbumDetailView(
     dataDir: String,
     album: RemoteAlbum,
     isPinned: Boolean = false,
+    downloadedKeys: Set<String> = emptySet(),
+    downloadingKeys: Set<String> = emptySet(),
     nowPlayingId: String?,
     isPlaying: Boolean,
     resolvingTrackId: String?,
@@ -1130,6 +1168,7 @@ internal fun RemoteAlbumDetailView(
     bottomPadding: Dp,
     onBack: () -> Unit,
     onTogglePin: (() -> Unit)? = null,
+    onDownloadAll: ((List<RemoteTrack>) -> Unit)? = null,
     onPlayTrack: (List<RemoteTrack>, Int) -> Unit,
     onShufflePlay: ((List<RemoteTrack>) -> Unit)? = null,
     onArtistClick: ((String) -> Unit)? = null,
@@ -1161,23 +1200,53 @@ internal fun RemoteAlbumDetailView(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
+        val hasAlbumBulkDownload = onDownloadAll != null && tracks.isNotEmpty()
         DetailTopBar(
             title = strings.albumDetailTitle,
             onBack = onBack,
-            trailingAction = onTogglePin?.let { toggle ->
+            trailingAction = if (onTogglePin != null || hasAlbumBulkDownload) {
                 {
-                    IconButton(
-                        onClick = toggle,
-                        modifier = Modifier.size(36.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_sonora_pin),
-                            contentDescription = if (isPinned) strings.unpinAction else strings.pinAction,
-                            tint = if (isPinned) SonoraTextPrimary else SonoraTextSecondary,
-                            modifier = Modifier.size(18.dp),
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (hasAlbumBulkDownload) {
+                            val allDownloaded = tracks.all { "${it.provider}:${it.id}" in downloadedKeys }
+                            val anyDownloading = tracks.any { "${it.provider}:${it.id}" in downloadingKeys }
+                            IconButton(
+                                onClick = { if (!allDownloaded && !anyDownloading) onDownloadAll?.invoke(tracks) },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                if (anyDownloading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 1.5.dp,
+                                        color = SonoraTextPrimary,
+                                    )
+                                } else {
+                                    Icon(
+                                        painter = painterResource(if (allDownloaded) R.drawable.ic_sonora_check else R.drawable.ic_sonora_download),
+                                        contentDescription = null,
+                                        tint = if (allDownloaded) SonoraTextPrimary else SonoraTextSecondary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                        onTogglePin?.let { toggle ->
+                            IconButton(
+                                onClick = toggle,
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_sonora_pin),
+                                    contentDescription = if (isPinned) strings.unpinAction else strings.pinAction,
+                                    tint = if (isPinned) SonoraTextPrimary else SonoraTextSecondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
                     }
                 }
+            } else {
+                null
             },
         )
         HorizontalDivider(color = SonoraRowDivider, thickness = 1.dp)
@@ -1350,6 +1419,7 @@ internal fun RemoteAlbumDetailView(
                 else -> {
                     itemsIndexed(tracks, key = { idx, tr -> "${tr.id}_$idx" }) { index, track ->
                         val isCurrent = nowPlayingId == track.id
+                        val trackKey = "${track.provider}:${track.id}"
                         RemoteTrackRow(
                             index = index + 1,
                             track = track,
@@ -1359,6 +1429,8 @@ internal fun RemoteAlbumDetailView(
                             isCurrent = isCurrent,
                             isPlaying = isCurrent && isPlaying,
                             isResolving = resolvingTrackId == track.id,
+                            isDownloaded = trackKey in downloadedKeys,
+                            isDownloading = trackKey in downloadingKeys,
                             onClick = { onPlayTrack(tracks, index) },
                             onMenuClick = onTrackMenuClick?.let { handler -> { handler(track) } },
                         )
@@ -1380,6 +1452,8 @@ internal fun RemoteAlbumDetailView(
 internal fun RemoteArtistDetailView(
     dataDir: String,
     artist: RemoteArtist,
+    downloadedKeys: Set<String> = emptySet(),
+    downloadingKeys: Set<String> = emptySet(),
     nowPlayingId: String?,
     isPlaying: Boolean,
     resolvingTrackId: String?,
@@ -1550,6 +1624,7 @@ internal fun RemoteArtistDetailView(
                         }
                         itemsIndexed(topTracks, key = { idx, tr -> "ar_tr_${tr.id}_$idx" }) { index, track ->
                             val isCurrent = nowPlayingId == track.id
+                            val trackKey = "${track.provider}:${track.id}"
                             RemoteTrackRow(
                                 index = index + 1,
                                 track = track,
@@ -1559,6 +1634,8 @@ internal fun RemoteArtistDetailView(
                                 isCurrent = isCurrent,
                                 isPlaying = isCurrent && isPlaying,
                                 isResolving = resolvingTrackId == track.id,
+                                isDownloaded = trackKey in downloadedKeys,
+                                isDownloading = trackKey in downloadingKeys,
                                 onClick = { onPlayTrack(topTracks, index) },
                                 onMenuClick = onTrackMenuClick?.let { handler -> { handler(track) } },
                             )

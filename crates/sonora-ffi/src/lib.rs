@@ -6,6 +6,7 @@ mod equalizer;
 mod lyrics;
 mod playlists;
 mod provider;
+mod sponsorblock;
 #[path = "../../sound/src/spectrum/mod.rs"]
 #[allow(dead_code, unused_imports)]
 mod spectrum;
@@ -27,6 +28,7 @@ pub use provider::{
     RemoteAlbum, RemoteArtist, RemoteArtistDetail, RemotePlaylist, RemoteSearchResults,
     RemoteTrack, SonoraError, StreamInfo,
 };
+pub use sponsorblock::SponsorBlockSegment;
 
 uniffi::setup_scaffolding!();
 
@@ -277,12 +279,30 @@ pub fn fetch_provider_artist_detail(
 }
 
 #[uniffi::export]
-pub fn resolve_track_stream(track_id: String, provider: String) -> Result<StreamInfo, SonoraError> {
+pub fn resolve_track_stream(
+    track_id: String,
+    provider: String,
+    stream_quality: String,
+    transcode_format: String,
+    transcode_bitrate: u32,
+) -> Result<StreamInfo, SonoraError> {
     let Some(dir) = DATA_DIR.get() else {
         return Err(SonoraError::NotSignedIn { provider });
     };
     let dir_str = dir.to_string_lossy();
-    provider::resolve_track_stream_impl(&dir_str, &track_id, &provider)
+    provider::resolve_track_stream_impl(
+        &dir_str,
+        &track_id,
+        &provider,
+        &stream_quality,
+        &transcode_format,
+        transcode_bitrate,
+    )
+}
+
+#[uniffi::export]
+pub fn fetch_sponsorblock_segments(video_id: String) -> Vec<SponsorBlockSegment> {
+    sponsorblock::fetch_sponsorblock_segments_impl(&video_id)
 }
 
 #[uniffi::export]

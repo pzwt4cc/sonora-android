@@ -3,6 +3,7 @@ package io.github.pzwt4cc.sonora_android.player
 import io.github.pzwt4cc.sonora_android.MainActivity
 import io.github.pzwt4cc.sonora_android.data.LOCAL_ARTWORK_SCHEME
 import io.github.pzwt4cc.sonora_android.data.LocalMusicScanner
+import io.github.pzwt4cc.sonora_android.ui.SonoraPrefs
 
 import android.app.PendingIntent
 import android.content.Context
@@ -48,12 +49,19 @@ class PlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
+        val prefs = SonoraPrefs.load(this)
         val httpFactory = DataSource.Factory {
             HeaderAwareHttpDataSource { uri ->
                 streamHeaders[uri.toString()].orEmpty()
             }
         }
-        val dataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
+        val cachedHttpFactory = SonoraMediaCache.wrapHttpFactory(
+            this,
+            httpFactory,
+            prefs.keepTracks,
+            prefs.cacheGb,
+        )
+        val dataSourceFactory = DefaultDataSource.Factory(this, cachedHttpFactory)
         val eqDataDir = filesDir.absolutePath
         AudioRouteMonitor.ensureStarted(this, eqDataDir)
         val renderersFactory = object : DefaultRenderersFactory(this) {

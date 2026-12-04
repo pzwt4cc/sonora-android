@@ -1,0 +1,287 @@
+package io.github.pzwt4cc.sonora_android.data
+
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import uniffi.sonora_ffi.RemoteTrack
+import uniffi.sonora_ffi.StreamInfo
+import uniffi.sonora_ffi.resolveTrackStream
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+
+internal data class DownloadedTrackEntry(
+    val provider: String,
+    val id: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val durationMs: Long,
+    val artworkUrl: String?,
+    val localPath: String,
+    val mimeType: String?,
+    val loudnessLufs: Float?,
+    val loudnessPeak: Float?,
+    val fileSize: Long,
+) {
+    fun toRemoteTrack(): RemoteTrack = RemoteTrack(
+        id = id,
+        title = title,
+        artist = artist,
+        album = album,
+        durationMs = durationMs.coerceAtLeast(0L).toULong(),
+        artworkUrl = artworkUrl,
+        provider = provider,
+    )
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("provider", provider)
+        put("id", id)
+        put("title", title)
+        put("artist", artist)
+        put("album", album)
+        put("durationMs", durationMs)
+        if (!artworkUrl.isNullOrBlank()) put("artworkUrl", artworkUrl)
+        put("localPath", localPath)
+        if (!mimeType.isNullOrBlank()) put("mimeType", mimeType)
+        if (loudnessLufs != null && loudnessLufs.isFinite()) put("loudnessLufs", loudnessLufs.toDouble())
+        if (loudnessPeak != null && loudnessPeak.isFinite()) put("loudnessPeak", loudnessPeak.toDouble())
+        put("fileSize", fileSize)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): DownloadedTrackEntry? {
+            val provider = obj.optString("provider")
+            val id = obj.optString("id")
+            val localPath = obj.optString("localPath")
+            if (provider.isBlank() || id.isBlank() || localPath.isBlank()) return null
+            val file = File(localPath)
+            if (!file.isFile) return null
+            return DownloadedTrackEntry(
+                provider = provider,
+                id = id,
+                title = obj.optString("title"),
+                artist = obj.optString("artist"),
+                album = obj.optString("album"),
+                durationMs = obj.optLong("durationMs", 0L),
+                artworkUrl = obj.optString("artworkUrl").takeIf { it.isNotBlank() },
+                localPath = localPath,
+                mimeType = obj.optString("mimeType").takeIf { it.isNotBlank() },
+                loudnessLufs = if (obj.has("loudnessLufs")) obj.optDouble("loudnessLufs").toFloat() else null,
+                loudnessPeak = if (obj.has("loudnessPeak")) obj.optDouble("loudnessPeak").toFloat() else null,
+                fileSize = file.length(),
+            )
+        }
+    }
+}
+
+internal object OfflineDownloadsStore {
+    private const val DIR_NAME = "downloads"
+    private const val MANIFEST_NAME = "manifest.json"
+
+    private val lock = Any()
+    private val _entries = MutableStateFlow<Map<String, DownloadedTrackEntry>>(emptyMap())
+    val entries: StateFlow<Map<String, DownloadedTrackEntry>> = _entries.asStateFlow()
+
+    private val _downloadingKeys = MutableStateFlow<Set<String>>(emptySet())
+    val downloadingKeys: StateFlow<Set<String>> = _downloadingKeys.asStateFlow()
+
+    @Volatile
+    private var loaded = false
+
+    fun trackKey(provider: String, id: String): String = "$provider:$id"
+
+    fun ensureLoaded(context: Context): Map<String, DownloadedTrackEntry> {
+        if (loaded) return _entries.value
+        synchronized(lock) {
+            if (loaded) return _entries.value
+            val dir = downloadsDir(context)
+            val manifest = File(dir, MANIFEST_NAME)
+            val map = LinkedHashMap<String, DownloadedTrackEntry>()
+            if (manifest.isFile) {
+                runCatching {
+                    val arr = JSONArray(manifest.readText())
+                    for (i in 0 until arr.length()) {
+                        val entry = DownloadedTrackEntry.fromJson(arr.getJSONObject(i)) ?: continue
+                        map[trackKey(entry.provider, entry.id)] = entry
+                    }
+                }
+            }
+            _entries.value = map
+            loaded = true
+            return map
+        }
+    }
+
+    fun findLocal(context: Context, provider: String, id: String): DownloadedTrackEntry? {
+        val map = ensureLoaded(context)
+        val entry = map[trackKey(provider, id)] ?: return null
+        return if (File(entry.localPath).isFile) entry else null
+    }
+
+    fun totalBytes(context: Context): Long {
+        val map = ensureLoaded(context)
+        return map.values.sumOf { entry ->
+            val file = File(entry.localPath)
+            if (file.isFile) file.length() else 0L
+        }
+    }
+
+    fun downloadTrack(
+        context: Context,
+        track: RemoteTrack,
+        streamQuality: String,
+        transcodeFormat: String,
+        transcodeBitrate: Int,
+    ): Result<DownloadedTrackEntry> {
+        val key = trackKey(track.provider, track.id)
+        findLocal(context, track.provider, track.id)?.let { return Result.success(it) }
+        synchronized(lock) {
+            _downloadingKeys.value = _downloadingKeys.value + key
+        }
+        return try {
+            val stream: StreamInfo = resolveTrackStream(
+                track.id,
+                track.provider,
+                streamQuality,
+                transcodeFormat,
+                transcodeBitrate.coerceAtLeast(0).toUInt(),
+            )
+            val dir = downloadsDir(context)
+            if (!dir.exists()) {
+                dir.mkdirs()
+            }
+            val ext = inferExtension(stream.mimeType, stream.url)
+            val safeId = sanitizeName("${track.provider}_${track.id}")
+            val tempFile = File(dir, "$safeId.part")
+            val targetFile = File(dir, "$safeId.$ext")
+            var resolvedMime = stream.mimeType
+
+            val conn = (URL(stream.url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                instanceFollowRedirects = true
+                for ((k, v) in stream.headers) {
+                    setRequestProperty(k, v)
+                }
+            }
+            try {
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    error("HTTP $code")
+                }
+                if (resolvedMime.isNullOrBlank()) {
+                    resolvedMime = conn.contentType?.substringBefore(';')?.trim()?.takeIf { it.isNotBlank() }
+                }
+                conn.inputStream.use { input ->
+                    tempFile.outputStream().use { output ->
+                        input.copyTo(output, bufferSize = 32 * 1024)
+                    }
+                }
+            } catch (err: Throwable) {
+                runCatching { tempFile.delete() }
+                throw err
+            } finally {
+                conn.disconnect()
+            }
+
+            if (targetFile.exists()) {
+                targetFile.delete()
+            }
+            if (!tempFile.renameTo(targetFile)) {
+                tempFile.copyTo(targetFile, overwrite = true)
+                tempFile.delete()
+            }
+
+            val entry = DownloadedTrackEntry(
+                provider = track.provider,
+                id = track.id,
+                title = track.title,
+                artist = track.artist,
+                album = track.album,
+                durationMs = track.durationMs.toLong(),
+                artworkUrl = track.artworkUrl,
+                localPath = targetFile.absolutePath,
+                mimeType = resolvedMime,
+                loudnessLufs = stream.loudnessLufs,
+                loudnessPeak = stream.loudnessPeak,
+                fileSize = targetFile.length(),
+            )
+            synchronized(lock) {
+                val next = LinkedHashMap(ensureLoaded(context))
+                next[key] = entry
+                persistLocked(context, next)
+            }
+            Result.success(entry)
+        } catch (err: Throwable) {
+            Result.failure(err)
+        } finally {
+            synchronized(lock) {
+                _downloadingKeys.value = _downloadingKeys.value - key
+            }
+        }
+    }
+
+    fun removeDownload(context: Context, provider: String, id: String) {
+        val key = trackKey(provider, id)
+        synchronized(lock) {
+            val current = ensureLoaded(context)
+            val existing = current[key]
+            if (existing != null) {
+                runCatching { File(existing.localPath).delete() }
+            }
+            val next = LinkedHashMap(current)
+            next.remove(key)
+            persistLocked(context, next)
+        }
+    }
+
+    fun removeAll(context: Context) {
+        synchronized(lock) {
+            val dir = downloadsDir(context)
+            dir.listFiles()?.forEach { file ->
+                runCatching { file.delete() }
+            }
+            persistLocked(context, LinkedHashMap())
+        }
+    }
+
+    private fun persistLocked(context: Context, map: Map<String, DownloadedTrackEntry>) {
+        val dir = downloadsDir(context)
+        if (!dir.exists()) {
+            dir.mkdirs()
+        }
+        val arr = JSONArray()
+        map.values.forEach { arr.put(it.toJson()) }
+        File(dir, MANIFEST_NAME).writeText(arr.toString())
+        _entries.value = map
+        loaded = true
+    }
+
+    private fun downloadsDir(context: Context): File =
+        File(context.applicationContext.filesDir, DIR_NAME)
+
+    private fun sanitizeName(raw: String): String =
+        raw.replace(Regex("[^A-Za-z0-9._-]"), "_")
+
+    private fun inferExtension(mimeType: String?, url: String): String {
+        val cleanMime = mimeType?.substringBefore(';')?.trim()?.lowercase()
+        return when (cleanMime) {
+            "audio/flac" -> "flac"
+            "audio/mpeg", "audio/mp3" -> "mp3"
+            "audio/ogg", "audio/opus" -> "ogg"
+            "audio/webm" -> "webm"
+            "audio/aac" -> "aac"
+            "audio/mp4", "audio/m4a" -> "m4a"
+            "audio/wav", "audio/x-wav" -> "wav"
+            else -> {
+                val path = url.substringBefore('?').substringAfterLast('/')
+                val ext = path.substringAfterLast('.', "").lowercase()
+                if (ext in setOf("flac", "mp3", "ogg", "opus", "webm", "aac", "m4a", "wav")) ext else "m4a"
+            }
+        }
+    }
+}
