@@ -24,6 +24,8 @@ const YT_ACCOUNTS_LIST_URL: &str = "https://www.youtube.com/youtubei/v1/account/
 const YT_CLIENT_VERSION: &str = "1.20260707.12.00";
 const YT_WEB_VERSION: &str = "2.20260707.00.00";
 const YT_SONGS_SEARCH_PARAMS: &str = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D";
+const YT_ALBUMS_SEARCH_PARAMS: &str = "EgWKAQIYAQ%3D%3D";
+const YT_ARTISTS_SEARCH_PARAMS: &str = "EgWKAQIgAQ%3D%3D";
 const YT_CHROME_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36";
 const BROWSER_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15";
 
@@ -77,6 +79,39 @@ pub struct RemotePlaylist {
     pub track_count: u32,
     pub artwork_url: Option<String>,
     pub provider: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct RemoteAlbum {
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    pub year: Option<u32>,
+    pub artwork_url: Option<String>,
+    pub provider: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct RemoteArtist {
+    pub id: String,
+    pub name: String,
+    pub subtitle: String,
+    pub artwork_url: Option<String>,
+    pub provider: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct RemoteSearchResults {
+    pub tracks: Vec<RemoteTrack>,
+    pub albums: Vec<RemoteAlbum>,
+    pub artists: Vec<RemoteArtist>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct RemoteArtistDetail {
+    pub artist: RemoteArtist,
+    pub top_tracks: Vec<RemoteTrack>,
+    pub albums: Vec<RemoteAlbum>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -230,9 +265,17 @@ pub(crate) fn search_provider_tracks_impl(
     provider: &str,
     query: &str,
 ) -> Result<Vec<RemoteTrack>, SonoraError> {
+    Ok(search_provider_impl(data_dir, provider, query)?.tracks)
+}
+
+pub(crate) fn search_provider_impl(
+    data_dir: &str,
+    provider: &str,
+    query: &str,
+) -> Result<RemoteSearchResults, SonoraError> {
     let trimmed = query.trim();
     if trimmed.is_empty() {
-        return Ok(Vec::new());
+        return Ok(RemoteSearchResults::default());
     }
     let Some(session) = load_session(data_dir, provider) else {
         return Err(SonoraError::NotSignedIn {
@@ -242,7 +285,7 @@ pub(crate) fn search_provider_tracks_impl(
     let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
     match (provider, session) {
         ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
-            youtube_search(client, &cookies, authuser, page_id.as_deref(), trimmed)
+            youtube_search_all(client, &cookies, authuser, page_id.as_deref(), trimmed)
         }
         (
             "spotify",
@@ -254,12 +297,19 @@ pub(crate) fn search_provider_tracks_impl(
         ) => {
             let token =
                 spotify_valid_token(client, data_dir, access_token, refresh_token, expires_at)?;
-            spotify_search(client, &token, trimmed)
+            Ok(RemoteSearchResults {
+                tracks: spotify_search(client, &token, trimmed)?,
+                ..Default::default()
+            })
         }
-        ("apple", StoredSession::Apple { user_token }) => {
-            apple_search(client, &user_token, trimmed)
-        }
-        ("deezer", StoredSession::Deezer { .. }) => deezer_search(client, trimmed),
+        ("apple", StoredSession::Apple { user_token }) => Ok(RemoteSearchResults {
+            tracks: apple_search(client, &user_token, trimmed)?,
+            ..Default::default()
+        }),
+        ("deezer", StoredSession::Deezer { .. }) => Ok(RemoteSearchResults {
+            tracks: deezer_search(client, trimmed)?,
+            ..Default::default()
+        }),
         (
             "tidal",
             StoredSession::Tidal {
@@ -281,7 +331,7 @@ pub(crate) fn search_provider_tracks_impl(
                 country_code,
                 lane,
             )?;
-            tidal_search(client, &token, &cc, trimmed)
+            tidal_search_all(client, &token, &cc, trimmed)
         }
         (
             "subsonic",
@@ -291,7 +341,7 @@ pub(crate) fn search_provider_tracks_impl(
                 token,
                 salt,
             },
-        ) => subsonic_search(client, &server, &username, &token, &salt, trimmed),
+        ) => subsonic_search_all(client, &server, &username, &token, &salt, trimmed),
         (
             "jellyfin",
             StoredSession::Jellyfin {
@@ -301,9 +351,153 @@ pub(crate) fn search_provider_tracks_impl(
                 device_id,
                 ..
             },
-        ) => jellyfin_search(client, &server, &user_id, &token, &device_id, trimmed),
+        ) => jellyfin_search_all(client, &server, &user_id, &token, &device_id, trimmed),
         ("plex", StoredSession::Plex { token, .. }) => {
-            plex_search(client, data_dir, &token, trimmed)
+            plex_search_all(client, data_dir, &token, trimmed)
+        }
+        _ => Err(SonoraError::UnsupportedProvider {
+            provider: provider.to_string(),
+        }),
+    }
+}
+
+pub(crate) fn fetch_provider_album_tracks_impl(
+    data_dir: &str,
+    provider: &str,
+    album_id: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let aid = album_id.trim();
+    if aid.is_empty() {
+        return Err(SonoraError::Parse {
+            reason: "empty album id".to_string(),
+        });
+    }
+    let Some(session) = load_session(data_dir, provider) else {
+        return Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        });
+    };
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    match (provider, session) {
+        ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
+            youtube_album_tracks(client, &cookies, authuser, page_id.as_deref(), aid)
+        }
+        (
+            "tidal",
+            StoredSession::Tidal {
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            },
+        ) => {
+            let (token, _, cc) = tidal_valid_token(
+                client,
+                data_dir,
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            )?;
+            tidal_album_tracks(client, &token, &cc, aid)
+        }
+        (
+            "subsonic",
+            StoredSession::Subsonic {
+                server,
+                username,
+                token,
+                salt,
+            },
+        ) => subsonic_album_tracks(client, &server, &username, &token, &salt, aid),
+        (
+            "jellyfin",
+            StoredSession::Jellyfin {
+                server,
+                user_id,
+                token,
+                device_id,
+                ..
+            },
+        ) => jellyfin_album_tracks(client, &server, &user_id, &token, &device_id, aid),
+        ("plex", StoredSession::Plex { token, .. }) => {
+            plex_album_tracks(client, data_dir, &token, aid)
+        }
+        _ => Err(SonoraError::UnsupportedProvider {
+            provider: provider.to_string(),
+        }),
+    }
+}
+
+pub(crate) fn fetch_provider_artist_detail_impl(
+    data_dir: &str,
+    provider: &str,
+    artist_id: &str,
+) -> Result<RemoteArtistDetail, SonoraError> {
+    let aid = artist_id.trim();
+    if aid.is_empty() {
+        return Err(SonoraError::Parse {
+            reason: "empty artist id".to_string(),
+        });
+    }
+    let Some(session) = load_session(data_dir, provider) else {
+        return Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        });
+    };
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    match (provider, session) {
+        ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
+            youtube_artist_detail(client, &cookies, authuser, page_id.as_deref(), aid)
+        }
+        (
+            "tidal",
+            StoredSession::Tidal {
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            },
+        ) => {
+            let (token, _, cc) = tidal_valid_token(
+                client,
+                data_dir,
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            )?;
+            tidal_artist_detail(client, &token, &cc, aid)
+        }
+        (
+            "subsonic",
+            StoredSession::Subsonic {
+                server,
+                username,
+                token,
+                salt,
+            },
+        ) => subsonic_artist_detail(client, &server, &username, &token, &salt, aid),
+        (
+            "jellyfin",
+            StoredSession::Jellyfin {
+                server,
+                user_id,
+                token,
+                device_id,
+                ..
+            },
+        ) => jellyfin_artist_detail(client, &server, &user_id, &token, &device_id, aid),
+        ("plex", StoredSession::Plex { token, .. }) => {
+            plex_artist_detail(client, data_dir, &token, aid)
         }
         _ => Err(SonoraError::UnsupportedProvider {
             provider: provider.to_string(),
@@ -1159,25 +1353,425 @@ fn parse_yt_panel_track(r: &Value) -> Option<RemoteTrack> {
     })
 }
 
-fn youtube_search(
+fn merge_parallel_search(
+    tracks_res: Result<Vec<RemoteTrack>, SonoraError>,
+    albums_res: Result<Vec<RemoteAlbum>, SonoraError>,
+    artists_res: Result<Vec<RemoteArtist>, SonoraError>,
+) -> Result<RemoteSearchResults, SonoraError> {
+    for err in [
+        tracks_res.as_ref().err(),
+        albums_res.as_ref().err(),
+        artists_res.as_ref().err(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if matches!(err, SonoraError::AuthExpired { .. }) {
+            return Err(err.clone());
+        }
+    }
+    if let (Err(err), Err(_), Err(_)) = (&tracks_res, &albums_res, &artists_res) {
+        return Err(err.clone());
+    }
+    Ok(RemoteSearchResults {
+        tracks: tracks_res.unwrap_or_default(),
+        albums: albums_res.unwrap_or_default(),
+        artists: artists_res.unwrap_or_default(),
+    })
+}
+
+fn youtube_search_all(
     client: &reqwest::blocking::Client,
     cookies: &str,
     authuser: usize,
     page_id: Option<&str>,
     query: &str,
+) -> Result<RemoteSearchResults, SonoraError> {
+    let (tracks_res, albums_res, artists_res) = std::thread::scope(|s| {
+        let t_h = s.spawn(|| {
+            youtube_post(
+                client,
+                YT_SEARCH_URL,
+                cookies,
+                authuser,
+                page_id,
+                json!({ "query": query, "params": YT_SONGS_SEARCH_PARAMS }),
+            )
+            .map(|body| parse_youtube_tracks(&body))
+        });
+        let al_h = s.spawn(|| {
+            youtube_post(
+                client,
+                YT_SEARCH_URL,
+                cookies,
+                authuser,
+                page_id,
+                json!({ "query": query, "params": YT_ALBUMS_SEARCH_PARAMS }),
+            )
+            .map(|body| parse_youtube_albums(&body))
+        });
+        let ar_h = s.spawn(|| {
+            youtube_post(
+                client,
+                YT_SEARCH_URL,
+                cookies,
+                authuser,
+                page_id,
+                json!({ "query": query, "params": YT_ARTISTS_SEARCH_PARAMS }),
+            )
+            .map(|body| parse_youtube_artists(&body))
+        });
+        (
+            t_h.join().unwrap_or_else(|_| Err(SonoraError::Network { reason: "search worker panicked".to_string() })),
+            al_h.join().unwrap_or_else(|_| Err(SonoraError::Network { reason: "search worker panicked".to_string() })),
+            ar_h.join().unwrap_or_else(|_| Err(SonoraError::Network { reason: "search worker panicked".to_string() })),
+        )
+    });
+
+    merge_parallel_search(tracks_res, albums_res, artists_res)
+}
+
+fn youtube_last_thumbnail(node: &Value, pointer: &str) -> Option<String> {
+    node.pointer(pointer)
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.last())
+        .and_then(|t| t.get("url"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
+fn parse_yt_album_meta(runs: Option<&Value>, default_artist: Option<&str>) -> (String, Option<u32>) {
+    let Some(arr) = runs.and_then(Value::as_array) else {
+        return (default_artist.unwrap_or("").to_string(), None);
+    };
+    let linked_artists: Vec<&str> = arr
+        .iter()
+        .filter_map(|run| {
+            let id = run
+                .pointer("/navigationEndpoint/browseEndpoint/browseId")
+                .and_then(Value::as_str)?;
+            if id.starts_with("UC") {
+                run.get("text").and_then(Value::as_str)
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    let joined: String = arr
+        .iter()
+        .filter_map(|r| r.get("text").and_then(Value::as_str))
+        .collect();
+    let mut year = None;
+    let mut fallback_parts = Vec::new();
+    for seg in joined.split(['•', '·']).map(str::trim).filter(|s| !s.is_empty()) {
+        if seg.len() == 4
+            && seg.chars().all(|c| c.is_ascii_digit())
+            && let Ok(y) = seg.parse::<u32>()
+            && (1900..=2100).contains(&y)
+        {
+            year = year.or(Some(y));
+            continue;
+        }
+        if matches!(
+            seg.to_lowercase().as_str(),
+            "album" | "single" | "ep" | "compilation"
+        ) {
+            continue;
+        }
+        fallback_parts.push(seg);
+    }
+
+    let artist = if !linked_artists.is_empty() {
+        linked_artists.join(", ")
+    } else if !fallback_parts.is_empty() {
+        fallback_parts.join(", ")
+    } else {
+        default_artist.unwrap_or("").to_string()
+    };
+    (artist, year)
+}
+
+fn parse_yt_responsive_album(r: &Value) -> Option<RemoteAlbum> {
+    let browse_id = r
+        .pointer("/navigationEndpoint/browseEndpoint/browseId")
+        .and_then(Value::as_str)
+        .map(str::trim)?;
+    let page_type = r
+        .pointer("/navigationEndpoint/browseEndpoint/browseEndpointContextSupportedConfigs/browseEndpointContextMusicConfig/pageType")
+        .and_then(Value::as_str);
+    if page_type != Some("MUSIC_PAGE_TYPE_ALBUM") && !browse_id.starts_with("MPR") {
+        return None;
+    }
+    let flex = r.get("flexColumns").and_then(Value::as_array)?;
+    let title = extract_runs_text(
+        flex.first()?
+            .pointer("/musicResponsiveListItemFlexColumnRenderer/text/runs"),
+    );
+    if title.is_empty() {
+        return None;
+    }
+    let runs = flex
+        .get(1)
+        .and_then(|c| c.pointer("/musicResponsiveListItemFlexColumnRenderer/text/runs"));
+    let (artist, year) = parse_yt_album_meta(runs, None);
+    let artwork_url = youtube_last_thumbnail(r, "/thumbnail/musicThumbnailRenderer/thumbnail/thumbnails");
+    Some(RemoteAlbum {
+        id: browse_id.to_string(),
+        title,
+        artist,
+        year,
+        artwork_url,
+        provider: "youtube".to_string(),
+    })
+}
+
+fn parse_yt_two_row_album(r: &Value, default_artist: Option<&str>) -> Option<RemoteAlbum> {
+    let browse_id = r
+        .pointer("/navigationEndpoint/browseEndpoint/browseId")
+        .and_then(Value::as_str)
+        .map(str::trim)?;
+    if !browse_id.starts_with("MPR") {
+        return None;
+    }
+    let title = extract_runs_text(r.pointer("/title/runs"));
+    if title.is_empty() {
+        return None;
+    }
+    let (artist, year) = parse_yt_album_meta(r.pointer("/subtitle/runs"), default_artist);
+    let artwork_url =
+        youtube_last_thumbnail(r, "/thumbnailRenderer/musicThumbnailRenderer/thumbnail/thumbnails");
+    Some(RemoteAlbum {
+        id: browse_id.to_string(),
+        title,
+        artist,
+        year,
+        artwork_url,
+        provider: "youtube".to_string(),
+    })
+}
+
+fn collect_youtube_albums(
+    value: &Value,
+    default_artist: Option<&str>,
+    out: &mut Vec<RemoteAlbum>,
+    seen: &mut std::collections::HashSet<String>,
+) {
+    match value {
+        Value::Object(map) => {
+            if let Some(renderer) = map.get("musicResponsiveListItemRenderer")
+                && let Some(album) = parse_yt_responsive_album(renderer)
+                && seen.insert(album.id.clone())
+            {
+                out.push(album);
+            } else if let Some(renderer) = map.get("musicTwoRowItemRenderer")
+                && let Some(album) = parse_yt_two_row_album(renderer, default_artist)
+                && seen.insert(album.id.clone())
+            {
+                out.push(album);
+            }
+            for child in map.values() {
+                collect_youtube_albums(child, default_artist, out, seen);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_youtube_albums(item, default_artist, out, seen);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn parse_youtube_albums(root: &Value) -> Vec<RemoteAlbum> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    collect_youtube_albums(root, None, &mut out, &mut seen);
+    out
+}
+
+fn parse_yt_responsive_artist(r: &Value) -> Option<RemoteArtist> {
+    let browse_id = r
+        .pointer("/navigationEndpoint/browseEndpoint/browseId")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            r.pointer("/flexColumns/0/musicResponsiveListItemFlexColumnRenderer/text/runs/0/navigationEndpoint/browseEndpoint/browseId")
+                .and_then(Value::as_str)
+        })?
+        .trim();
+    if !browse_id.starts_with("UC") {
+        return None;
+    }
+    let flex = r.get("flexColumns").and_then(Value::as_array)?;
+    let name = extract_runs_text(
+        flex.first()?
+            .pointer("/musicResponsiveListItemFlexColumnRenderer/text/runs"),
+    );
+    if name.is_empty() {
+        return None;
+    }
+    let raw_sub = extract_runs_text(
+        flex.get(1)
+            .and_then(|c| c.pointer("/musicResponsiveListItemFlexColumnRenderer/text/runs")),
+    );
+    let mut parts: Vec<&str> = raw_sub
+        .split(['•', '·'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if parts.len() >= 2 && parts[0].eq_ignore_ascii_case("artist") {
+        parts.remove(0);
+    }
+    let subtitle = parts.join(" · ");
+    let artwork_url = youtube_last_thumbnail(r, "/thumbnail/musicThumbnailRenderer/thumbnail/thumbnails");
+    Some(RemoteArtist {
+        id: browse_id.to_string(),
+        name,
+        subtitle,
+        artwork_url,
+        provider: "youtube".to_string(),
+    })
+}
+
+fn parse_youtube_artists(root: &Value) -> Vec<RemoteArtist> {
+    let mut renderers = Vec::new();
+    collect_objects_by_key(root, "musicResponsiveListItemRenderer", &mut renderers);
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for r in renderers {
+        if let Some(artist) = parse_yt_responsive_artist(r)
+            && seen.insert(artist.id.clone())
+        {
+            out.push(artist);
+        }
+    }
+    out
+}
+
+fn youtube_album_tracks(
+    client: &reqwest::blocking::Client,
+    cookies: &str,
+    authuser: usize,
+    page_id: Option<&str>,
+    album_id: &str,
 ) -> Result<Vec<RemoteTrack>, SonoraError> {
     let body = youtube_post(
         client,
-        YT_SEARCH_URL,
+        YT_BROWSE_URL,
         cookies,
         authuser,
         page_id,
-        json!({
-            "query": query,
-            "params": YT_SONGS_SEARCH_PARAMS
-        }),
+        json!({ "browseId": album_id }),
     )?;
-    Ok(parse_youtube_tracks(&body))
+    let header = find_first_object(&body, "musicResponsiveHeaderRenderer")
+        .or_else(|| find_first_object(&body, "musicDetailHeaderRenderer"));
+    let header_title = header
+        .map(|h| extract_runs_text(h.pointer("/title/runs")))
+        .unwrap_or_default();
+    let header_artist = header
+        .map(|h| {
+            let strap = extract_runs_text(h.pointer("/straplineTextOne/runs"));
+            if !strap.is_empty() {
+                strap
+            } else {
+                parse_yt_album_meta(h.pointer("/subtitle/runs"), None).0
+            }
+        })
+        .unwrap_or_default();
+    let header_art = header.and_then(|h| {
+        youtube_last_thumbnail(h, "/thumbnail/musicThumbnailRenderer/thumbnail/thumbnails")
+            .or_else(|| {
+                youtube_last_thumbnail(
+                    h,
+                    "/thumbnail/croppedSquareThumbnailRenderer/thumbnail/thumbnails",
+                )
+            })
+    });
+
+    let mut tracks = parse_youtube_tracks(&body);
+    for track in &mut tracks {
+        if (track.artist.is_empty() || track.artist == "YouTube Music") && !header_artist.is_empty()
+        {
+            track.artist = header_artist.clone();
+        }
+        if track.album.is_empty() && !header_title.is_empty() {
+            track.album = header_title.clone();
+        }
+        if track.artwork_url.is_none() {
+            track.artwork_url = header_art.clone();
+        }
+    }
+    Ok(tracks)
+}
+
+fn youtube_artist_detail(
+    client: &reqwest::blocking::Client,
+    cookies: &str,
+    authuser: usize,
+    page_id: Option<&str>,
+    artist_id: &str,
+) -> Result<RemoteArtistDetail, SonoraError> {
+    let body = youtube_post(
+        client,
+        YT_BROWSE_URL,
+        cookies,
+        authuser,
+        page_id,
+        json!({ "browseId": artist_id }),
+    )?;
+    let header = find_first_object(&body, "musicImmersiveHeaderRenderer")
+        .or_else(|| find_first_object(&body, "musicVisualHeaderRenderer"))
+        .or_else(|| find_first_object(&body, "musicHeaderRenderer"));
+    let name = header
+        .map(|h| extract_runs_text(h.pointer("/title/runs")))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Artist".to_string());
+    let subtitle = header
+        .map(|h| {
+            extract_runs_text(
+                h.pointer("/subscriptionButton/subscribeButtonRenderer/subscriberCountText/runs"),
+            )
+        })
+        .unwrap_or_default();
+    let artwork_url = header.and_then(|h| {
+        youtube_last_thumbnail(h, "/thumbnail/musicThumbnailRenderer/thumbnail/thumbnails")
+    });
+
+    let mut top_tracks = Vec::new();
+    let mut seen_tracks = std::collections::HashSet::new();
+    let mut shelves = Vec::new();
+    collect_objects_by_key(&body, "musicShelfRenderer", &mut shelves);
+    for shelf in shelves {
+        collect_youtube_renderers(shelf, &mut top_tracks, &mut seen_tracks);
+    }
+    if top_tracks.is_empty() {
+        collect_youtube_renderers(&body, &mut top_tracks, &mut seen_tracks);
+    }
+    for track in &mut top_tracks {
+        if track.artist.is_empty() || track.artist == "YouTube Music" {
+            track.artist = name.clone();
+        }
+    }
+
+    let mut albums = Vec::new();
+    let mut seen_albums = std::collections::HashSet::new();
+    let mut carousels = Vec::new();
+    collect_objects_by_key(&body, "musicCarouselShelfRenderer", &mut carousels);
+    for carousel in carousels {
+        collect_youtube_albums(carousel, Some(&name), &mut albums, &mut seen_albums);
+    }
+
+    Ok(RemoteArtistDetail {
+        artist: RemoteArtist {
+            id: artist_id.to_string(),
+            name,
+            subtitle,
+            artwork_url,
+            provider: "youtube".to_string(),
+        },
+        top_tracks,
+        albums,
+    })
 }
 
 fn parse_youtube_tracks(root: &Value) -> Vec<RemoteTrack> {
@@ -2074,24 +2668,19 @@ fn tidal_library(
     Ok(parse_tidal_tracks(body.get("items"), true))
 }
 
-fn tidal_search(
+fn tidal_get_json(
     client: &reqwest::blocking::Client,
     token: &str,
-    country_code: &str,
-    query: &str,
-) -> Result<Vec<RemoteTrack>, SonoraError> {
+    path: &str,
+    query: &[(&str, &str)],
+) -> Result<Value, SonoraError> {
     let resp = client
-        .get(format!("{TIDAL_API}/search"))
-        .query(&[
-            ("query", query),
-            ("types", "TRACKS"),
-            ("limit", "50"),
-            ("countryCode", country_code),
-        ])
+        .get(format!("{TIDAL_API}{path}"))
+        .query(query)
         .bearer_auth(token)
         .send()
         .map_err(|e| SonoraError::Network {
-            reason: format!("TIDAL search failed: {e}"),
+            reason: format!("TIDAL request failed: {e}"),
         })?;
     let status = resp.status();
     if status.as_u16() == 401 {
@@ -2101,13 +2690,184 @@ fn tidal_search(
     }
     if !status.is_success() {
         return Err(SonoraError::Network {
-            reason: format!("TIDAL search returned {status}"),
+            reason: format!("TIDAL returned {status}"),
         });
     }
-    let body: Value = resp.json().map_err(|e| SonoraError::Parse {
-        reason: format!("TIDAL search JSON error: {e}"),
-    })?;
-    Ok(parse_tidal_tracks(body.pointer("/tracks/items"), false))
+    resp.json().map_err(|e| SonoraError::Parse {
+        reason: format!("TIDAL JSON error: {e}"),
+    })
+}
+
+fn tidal_image_url(uuid: Option<&str>) -> Option<String> {
+    uuid.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|u| format!("https://resources.tidal.com/images/{}/320x320.jpg", u.replace('-', "/")))
+}
+
+fn tidal_artists_name(obj: &Value) -> String {
+    obj.get("artists")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|a| a.get("name").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .filter(|s| !s.is_empty())
+        .or_else(|| obj.pointer("/artist/name").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_default()
+}
+
+fn tidal_search_all(
+    client: &reqwest::blocking::Client,
+    token: &str,
+    country_code: &str,
+    query: &str,
+) -> Result<RemoteSearchResults, SonoraError> {
+    let body = tidal_get_json(
+        client,
+        token,
+        "/search",
+        &[
+            ("query", query),
+            ("types", "TRACKS,ALBUMS,ARTISTS"),
+            ("limit", "30"),
+            ("countryCode", country_code),
+        ],
+    )?;
+    Ok(RemoteSearchResults {
+        tracks: parse_tidal_tracks(body.pointer("/tracks/items"), false),
+        albums: parse_tidal_albums(body.pointer("/albums/items")),
+        artists: parse_tidal_artists(body.pointer("/artists/items")),
+    })
+}
+
+fn parse_tidal_albums(items: Option<&Value>) -> Vec<RemoteAlbum> {
+    let Some(items) = items.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|album| {
+            let id = json_id(album.get("id")?)?;
+            let title = album.get("title").and_then(Value::as_str)?.to_string();
+            let artist = tidal_artists_name(album);
+            let year = album
+                .get("releaseDate")
+                .and_then(Value::as_str)
+                .and_then(|d| d.get(..4))
+                .and_then(|y| y.parse::<u32>().ok());
+            let artwork_url = tidal_image_url(album.get("cover").and_then(Value::as_str));
+            Some(RemoteAlbum {
+                id,
+                title,
+                artist,
+                year,
+                artwork_url,
+                provider: "tidal".to_string(),
+            })
+        })
+        .collect()
+}
+
+fn parse_tidal_artists(items: Option<&Value>) -> Vec<RemoteArtist> {
+    let Some(items) = items.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|artist| {
+            let id = json_id(artist.get("id")?)?;
+            let name = artist.get("name").and_then(Value::as_str)?.to_string();
+            let artwork_url = tidal_image_url(artist.get("picture").and_then(Value::as_str));
+            Some(RemoteArtist {
+                id,
+                name,
+                subtitle: String::new(),
+                artwork_url,
+                provider: "tidal".to_string(),
+            })
+        })
+        .collect()
+}
+
+fn tidal_album_tracks(
+    client: &reqwest::blocking::Client,
+    token: &str,
+    country_code: &str,
+    album_id: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let body = tidal_get_json(
+        client,
+        token,
+        &format!("/albums/{album_id}/tracks"),
+        &[("countryCode", country_code), ("limit", "100")],
+    )?;
+    Ok(parse_tidal_tracks(body.get("items"), false))
+}
+
+fn tidal_artist_detail(
+    client: &reqwest::blocking::Client,
+    token: &str,
+    country_code: &str,
+    artist_id: &str,
+) -> Result<RemoteArtistDetail, SonoraError> {
+    let (info_res, top_res, albums_res) = std::thread::scope(|s| {
+        let i_h = s.spawn(|| {
+            tidal_get_json(
+                client,
+                token,
+                &format!("/artists/{artist_id}"),
+                &[("countryCode", country_code)],
+            )
+        });
+        let t_h = s.spawn(|| {
+            tidal_get_json(
+                client,
+                token,
+                &format!("/artists/{artist_id}/toptracks"),
+                &[("countryCode", country_code), ("limit", "25")],
+            )
+        });
+        let a_h = s.spawn(|| {
+            tidal_get_json(
+                client,
+                token,
+                &format!("/artists/{artist_id}/albums"),
+                &[("countryCode", country_code), ("limit", "50")],
+            )
+        });
+        (
+            i_h.join().unwrap_or_else(|_| Err(SonoraError::Network { reason: "artist worker panicked".to_string() })),
+            t_h.join().unwrap_or_else(|_| Err(SonoraError::Network { reason: "artist worker panicked".to_string() })),
+            a_h.join().unwrap_or_else(|_| Err(SonoraError::Network { reason: "artist worker panicked".to_string() })),
+        )
+    });
+
+    let info = info_res?;
+    let name = info
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("Artist")
+        .to_string();
+    let artwork_url = tidal_image_url(info.get("picture").and_then(Value::as_str));
+    let top_tracks = top_res
+        .map(|b| parse_tidal_tracks(b.get("items"), false))
+        .unwrap_or_default();
+    let albums = albums_res
+        .map(|b| parse_tidal_albums(b.get("items")))
+        .unwrap_or_default();
+    Ok(RemoteArtistDetail {
+        artist: RemoteArtist {
+            id: artist_id.to_string(),
+            name,
+            subtitle: String::new(),
+            artwork_url,
+            provider: "tidal".to_string(),
+        },
+        top_tracks,
+        albums,
+    })
 }
 
 fn parse_tidal_tracks(items: Option<&Value>, wrapped: bool) -> Vec<RemoteTrack> {
@@ -2203,46 +2963,298 @@ fn subsonic_library(
     if !starred.is_empty() {
         return Ok(starred);
     }
-    subsonic_search(client, server, username, token, salt, "")
+    Ok(subsonic_search_all(client, server, username, token, salt, "")?.tracks)
 }
 
-fn subsonic_search(
+fn subsonic_get_json(
+    client: &reqwest::blocking::Client,
+    server: &str,
+    endpoint: &str,
+    username: &str,
+    token: &str,
+    salt: &str,
+    extra: &[(&str, &str)],
+) -> Result<Value, SonoraError> {
+    let mut params = vec![
+        ("u", username),
+        ("t", token),
+        ("s", salt),
+        ("v", "1.16.1"),
+        ("c", "sonora"),
+        ("f", "json"),
+    ];
+    params.extend_from_slice(extra);
+    client
+        .get(format!("{server}/rest/{endpoint}"))
+        .query(&params)
+        .send()
+        .map_err(|e| SonoraError::Network {
+            reason: format!("Subsonic {endpoint} failed: {e}"),
+        })?
+        .json()
+        .map_err(|e| SonoraError::Parse {
+            reason: format!("Subsonic {endpoint} JSON error: {e}"),
+        })
+}
+
+fn subsonic_cover_url(
+    server: &str,
+    username: &str,
+    token: &str,
+    salt: &str,
+    cover: Option<&str>,
+) -> Option<String> {
+    cover
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|c| {
+            format!(
+                "{server}/rest/getCoverArt.view?id={c}&size=300&u={username}&t={token}&s={salt}&v=1.16.1&c=sonora"
+            )
+        })
+}
+
+fn subsonic_search_all(
     client: &reqwest::blocking::Client,
     server: &str,
     username: &str,
     token: &str,
     salt: &str,
     query: &str,
-) -> Result<Vec<RemoteTrack>, SonoraError> {
-    let body: Value = client
-        .get(format!("{server}/rest/search3.view"))
-        .query(&[
-            ("u", username),
-            ("t", token),
-            ("s", salt),
-            ("v", "1.16.1"),
-            ("c", "sonora"),
-            ("f", "json"),
+) -> Result<RemoteSearchResults, SonoraError> {
+    let body = subsonic_get_json(
+        client,
+        server,
+        "search3.view",
+        username,
+        token,
+        salt,
+        &[
             ("query", query),
-            ("songCount", "100"),
-            ("artistCount", "0"),
-            ("albumCount", "0"),
-        ])
-        .send()
-        .map_err(|e| SonoraError::Network {
-            reason: format!("Subsonic search failed: {e}"),
-        })?
-        .json()
-        .map_err(|e| SonoraError::Parse {
-            reason: format!("Subsonic search JSON error: {e}"),
-        })?;
+            ("songCount", "50"),
+            ("artistCount", "30"),
+            ("albumCount", "30"),
+        ],
+    )?;
+    Ok(RemoteSearchResults {
+        tracks: parse_subsonic_songs(
+            body.pointer("/subsonic-response/searchResult3/song"),
+            server,
+            username,
+            token,
+            salt,
+        ),
+        albums: parse_subsonic_albums(
+            body.pointer("/subsonic-response/searchResult3/album"),
+            server,
+            username,
+            token,
+            salt,
+        ),
+        artists: parse_subsonic_artists(
+            body.pointer("/subsonic-response/searchResult3/artist"),
+            server,
+            username,
+            token,
+            salt,
+        ),
+    })
+}
+
+fn parse_subsonic_albums(
+    albums: Option<&Value>,
+    server: &str,
+    username: &str,
+    token: &str,
+    salt: &str,
+) -> Vec<RemoteAlbum> {
+    let Some(items) = albums.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let id = json_id(item.get("id")?)?;
+            let title = item
+                .get("name")
+                .or_else(|| item.get("title"))
+                .and_then(Value::as_str)?
+                .to_string();
+            let artist = item
+                .get("artist")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let year = item
+                .get("year")
+                .and_then(Value::as_u64)
+                .and_then(|y| u32::try_from(y).ok());
+            let artwork_url = subsonic_cover_url(
+                server,
+                username,
+                token,
+                salt,
+                item.get("coverArt").and_then(Value::as_str),
+            );
+            Some(RemoteAlbum {
+                id,
+                title,
+                artist,
+                year,
+                artwork_url,
+                provider: "subsonic".to_string(),
+            })
+        })
+        .collect()
+}
+
+fn parse_subsonic_artists(
+    artists: Option<&Value>,
+    server: &str,
+    username: &str,
+    token: &str,
+    salt: &str,
+) -> Vec<RemoteArtist> {
+    let Some(items) = artists.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let id = json_id(item.get("id")?)?;
+            let name = item.get("name").and_then(Value::as_str)?.to_string();
+            let artwork_url = subsonic_cover_url(
+                server,
+                username,
+                token,
+                salt,
+                item.get("coverArt").and_then(Value::as_str),
+            )
+            .or_else(|| {
+                item.get("artistImageUrl")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            });
+            Some(RemoteArtist {
+                id,
+                name,
+                subtitle: String::new(),
+                artwork_url,
+                provider: "subsonic".to_string(),
+            })
+        })
+        .collect()
+}
+
+fn subsonic_album_tracks(
+    client: &reqwest::blocking::Client,
+    server: &str,
+    username: &str,
+    token: &str,
+    salt: &str,
+    album_id: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let body = subsonic_get_json(
+        client,
+        server,
+        "getAlbum.view",
+        username,
+        token,
+        salt,
+        &[("id", album_id)],
+    )?;
     Ok(parse_subsonic_songs(
-        body.pointer("/subsonic-response/searchResult3/song"),
+        body.pointer("/subsonic-response/album/song"),
         server,
         username,
         token,
         salt,
     ))
+}
+
+fn subsonic_artist_detail(
+    client: &reqwest::blocking::Client,
+    server: &str,
+    username: &str,
+    token: &str,
+    salt: &str,
+    artist_id: &str,
+) -> Result<RemoteArtistDetail, SonoraError> {
+    let body = subsonic_get_json(
+        client,
+        server,
+        "getArtist.view",
+        username,
+        token,
+        salt,
+        &[("id", artist_id)],
+    )?;
+    let artist_node = body.pointer("/subsonic-response/artist");
+    let name = artist_node
+        .and_then(|a| a.get("name"))
+        .and_then(Value::as_str)
+        .unwrap_or("Artist")
+        .to_string();
+    let artwork_url = artist_node
+        .and_then(|a| {
+            subsonic_cover_url(
+                server,
+                username,
+                token,
+                salt,
+                a.get("coverArt").and_then(Value::as_str),
+            )
+            .or_else(|| {
+                a.get("artistImageUrl")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            })
+        });
+    let albums = parse_subsonic_albums(
+        artist_node.and_then(|a| a.get("album")),
+        server,
+        username,
+        token,
+        salt,
+    );
+    let mut top_tracks = subsonic_get_json(
+        client,
+        server,
+        "getTopSongs.view",
+        username,
+        token,
+        salt,
+        &[("artist", &name), ("count", "20")],
+    )
+    .ok()
+    .map(|b| {
+        parse_subsonic_songs(
+            b.pointer("/subsonic-response/topSongs/song"),
+            server,
+            username,
+            token,
+            salt,
+        )
+    })
+    .unwrap_or_default();
+    if top_tracks.is_empty() && !name.is_empty() {
+        top_tracks = subsonic_search_all(client, server, username, token, salt, &name)
+            .map(|r| r.tracks)
+            .unwrap_or_default();
+    }
+    Ok(RemoteArtistDetail {
+        artist: RemoteArtist {
+            id: artist_id.to_string(),
+            name,
+            subtitle: String::new(),
+            artwork_url,
+            provider: "subsonic".to_string(),
+        },
+        top_tracks,
+        albums,
+    })
 }
 
 fn parse_subsonic_songs(
@@ -2295,24 +3307,18 @@ fn parse_subsonic_songs(
 
 // ---------- Jellyfin ----------
 
-fn jellyfin_query(
+fn jellyfin_get_json(
     client: &reqwest::blocking::Client,
     server: &str,
-    user_id: &str,
+    path: &str,
     token: &str,
     device_id: &str,
-    extra: &[(&str, &str)],
-) -> Result<Vec<RemoteTrack>, SonoraError> {
+    params: &[(&str, &str)],
+) -> Result<Value, SonoraError> {
     let auth_header = format!("{}, Token=\"{token}\"", jellyfin_auth_header(device_id));
-    let mut params = vec![
-        ("IncludeItemTypes", "Audio"),
-        ("Recursive", "true"),
-        ("Limit", "100"),
-    ];
-    params.extend_from_slice(extra);
     let resp = client
-        .get(format!("{server}/Users/{user_id}/Items"))
-        .query(&params)
+        .get(format!("{server}{path}"))
+        .query(params)
         .header("Authorization", &auth_header)
         .header("X-Emby-Authorization", &auth_header)
         .send()
@@ -2330,13 +3336,16 @@ fn jellyfin_query(
             reason: format!("Jellyfin returned {status}"),
         });
     }
-    let body: Value = resp.json().map_err(|e| SonoraError::Parse {
+    resp.json().map_err(|e| SonoraError::Parse {
         reason: format!("Jellyfin JSON error: {e}"),
-    })?;
-    let Some(items) = body.get("Items").and_then(Value::as_array) else {
-        return Ok(Vec::new());
+    })
+}
+
+fn parse_jellyfin_tracks(server: &str, items: Option<&Value>) -> Vec<RemoteTrack> {
+    let Some(items) = items.and_then(Value::as_array) else {
+        return Vec::new();
     };
-    Ok(items
+    items
         .iter()
         .filter_map(|item| {
             let id = item.get("Id").and_then(Value::as_str)?.to_string();
@@ -2385,7 +3394,95 @@ fn jellyfin_query(
                 provider: "jellyfin".to_string(),
             })
         })
-        .collect())
+        .collect()
+}
+
+fn parse_jellyfin_albums(server: &str, items: Option<&Value>) -> Vec<RemoteAlbum> {
+    let Some(items) = items.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let id = item.get("Id").and_then(Value::as_str)?.to_string();
+            let title = item.get("Name").and_then(Value::as_str)?.to_string();
+            let artist = item
+                .get("AlbumArtist")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or_else(|| {
+                    item.get("Artists")
+                        .and_then(Value::as_array)
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(Value::as_str)
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        })
+                })
+                .unwrap_or_default();
+            let year = item
+                .get("ProductionYear")
+                .and_then(Value::as_u64)
+                .and_then(|y| u32::try_from(y).ok());
+            let artwork_url = Some(format!("{server}/Items/{id}/Images/Primary?maxWidth=300"));
+            Some(RemoteAlbum {
+                id,
+                title,
+                artist,
+                year,
+                artwork_url,
+                provider: "jellyfin".to_string(),
+            })
+        })
+        .collect()
+}
+
+fn parse_jellyfin_artists(server: &str, items: Option<&Value>) -> Vec<RemoteArtist> {
+    let Some(items) = items.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let id = item.get("Id").and_then(Value::as_str)?.to_string();
+            let name = item.get("Name").and_then(Value::as_str)?.to_string();
+            let artwork_url = Some(format!("{server}/Items/{id}/Images/Primary?maxWidth=300"));
+            Some(RemoteArtist {
+                id,
+                name,
+                subtitle: String::new(),
+                artwork_url,
+                provider: "jellyfin".to_string(),
+            })
+        })
+        .collect()
+}
+
+fn jellyfin_query(
+    client: &reqwest::blocking::Client,
+    server: &str,
+    user_id: &str,
+    token: &str,
+    device_id: &str,
+    extra: &[(&str, &str)],
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let mut params = vec![
+        ("IncludeItemTypes", "Audio"),
+        ("Recursive", "true"),
+        ("Limit", "100"),
+    ];
+    params.extend_from_slice(extra);
+    let body = jellyfin_get_json(
+        client,
+        server,
+        &format!("/Users/{user_id}/Items"),
+        token,
+        device_id,
+        &params,
+    )?;
+    Ok(parse_jellyfin_tracks(server, body.get("Items")))
 }
 
 fn jellyfin_library(
@@ -2420,13 +3517,62 @@ fn jellyfin_library(
     )
 }
 
-fn jellyfin_search(
+fn jellyfin_search_all(
     client: &reqwest::blocking::Client,
     server: &str,
     user_id: &str,
     token: &str,
     device_id: &str,
     query: &str,
+) -> Result<RemoteSearchResults, SonoraError> {
+    let (tracks_res, albums_res, artists_res) = std::thread::scope(|s| {
+        let t_h = s.spawn(|| {
+            jellyfin_query(client, server, user_id, token, device_id, &[("SearchTerm", query)])
+        });
+        let al_h = s.spawn(|| {
+            jellyfin_get_json(
+                client,
+                server,
+                &format!("/Users/{user_id}/Items"),
+                token,
+                device_id,
+                &[
+                    ("IncludeItemTypes", "MusicAlbum"),
+                    ("Recursive", "true"),
+                    ("Limit", "30"),
+                    ("SearchTerm", query),
+                ],
+            )
+            .map(|b| parse_jellyfin_albums(server, b.get("Items")))
+        });
+        let ar_h = s.spawn(|| {
+            jellyfin_get_json(
+                client,
+                server,
+                "/Artists",
+                token,
+                device_id,
+                &[("UserId", user_id), ("searchTerm", query), ("Limit", "30")],
+            )
+            .map(|b| parse_jellyfin_artists(server, b.get("Items")))
+        });
+        (
+            t_h.join().unwrap_or_else(|_| Err(SonoraError::Network { reason: "search worker panicked".to_string() })),
+            al_h.join().unwrap_or_else(|_| Err(SonoraError::Network { reason: "search worker panicked".to_string() })),
+            ar_h.join().unwrap_or_else(|_| Err(SonoraError::Network { reason: "search worker panicked".to_string() })),
+        )
+    });
+
+    merge_parallel_search(tracks_res, albums_res, artists_res)
+}
+
+fn jellyfin_album_tracks(
+    client: &reqwest::blocking::Client,
+    server: &str,
+    user_id: &str,
+    token: &str,
+    device_id: &str,
+    album_id: &str,
 ) -> Result<Vec<RemoteTrack>, SonoraError> {
     jellyfin_query(
         client,
@@ -2434,8 +3580,91 @@ fn jellyfin_search(
         user_id,
         token,
         device_id,
-        &[("SearchTerm", query)],
+        &[
+            ("ParentId", album_id),
+            ("SortBy", "ParentIndexNumber,IndexNumber,SortName"),
+            ("SortOrder", "Ascending"),
+            ("Limit", "200"),
+        ],
     )
+}
+
+fn jellyfin_artist_detail(
+    client: &reqwest::blocking::Client,
+    server: &str,
+    user_id: &str,
+    token: &str,
+    device_id: &str,
+    artist_id: &str,
+) -> Result<RemoteArtistDetail, SonoraError> {
+    let (info_res, top_res, albums_res) = std::thread::scope(|s| {
+        let i_h = s.spawn(|| {
+            jellyfin_get_json(
+                client,
+                server,
+                &format!("/Users/{user_id}/Items/{artist_id}"),
+                token,
+                device_id,
+                &[],
+            )
+        });
+        let t_h = s.spawn(|| {
+            jellyfin_query(
+                client,
+                server,
+                user_id,
+                token,
+                device_id,
+                &[
+                    ("ArtistIds", artist_id),
+                    ("SortBy", "PlayCount,CommunityRating,SortName"),
+                    ("SortOrder", "Descending"),
+                    ("Limit", "20"),
+                ],
+            )
+        });
+        let a_h = s.spawn(|| {
+            jellyfin_get_json(
+                client,
+                server,
+                &format!("/Users/{user_id}/Items"),
+                token,
+                device_id,
+                &[
+                    ("IncludeItemTypes", "MusicAlbum"),
+                    ("Recursive", "true"),
+                    ("AlbumArtistIds", artist_id),
+                    ("SortBy", "ProductionYear,PremiereDate,SortName"),
+                    ("SortOrder", "Descending"),
+                    ("Limit", "50"),
+                ],
+            )
+            .map(|b| parse_jellyfin_albums(server, b.get("Items")))
+        });
+        (
+            i_h.join().unwrap_or_else(|_| Err(SonoraError::Network { reason: "artist worker panicked".to_string() })),
+            t_h.join().unwrap_or_else(|_| Err(SonoraError::Network { reason: "artist worker panicked".to_string() })),
+            a_h.join().unwrap_or_else(|_| Err(SonoraError::Network { reason: "artist worker panicked".to_string() })),
+        )
+    });
+
+    let info = info_res?;
+    let name = info
+        .get("Name")
+        .and_then(Value::as_str)
+        .unwrap_or("Artist")
+        .to_string();
+    Ok(RemoteArtistDetail {
+        artist: RemoteArtist {
+            id: artist_id.to_string(),
+            name,
+            subtitle: String::new(),
+            artwork_url: Some(format!("{server}/Items/{artist_id}/Images/Primary?maxWidth=300")),
+            provider: "jellyfin".to_string(),
+        },
+        top_tracks: top_res.unwrap_or_default(),
+        albums: albums_res.unwrap_or_default(),
+    })
 }
 
 // ---------- Plex ----------
@@ -2519,38 +3748,46 @@ fn plex_resolve_music_section(
     })
 }
 
-fn plex_query_tracks(
+fn plex_get_json(
     client: &reqwest::blocking::Client,
-    data_dir: &str,
-    account_token: &str,
-    query: Option<&str>,
-) -> Result<Vec<RemoteTrack>, SonoraError> {
-    let (uri, srv_token, section_key) =
-        plex_resolve_music_section(client, data_dir, account_token)?;
-    let mut params = vec![("type", "10"), ("X-Plex-Container-Size", "100")];
-    if let Some(q) = query {
-        params.push(("title", q));
-    }
-    let body: Value = client
-        .get(format!("{uri}/library/sections/{section_key}/all"))
-        .query(&params)
+    uri: &str,
+    srv_token: &str,
+    path: &str,
+    params: &[(&str, &str)],
+) -> Result<Value, SonoraError> {
+    let resp = client
+        .get(format!("{uri}{path}"))
+        .query(params)
         .header("Accept", "application/json")
-        .header("X-Plex-Token", &srv_token)
+        .header("X-Plex-Token", srv_token)
         .send()
         .map_err(|e| SonoraError::Network {
-            reason: format!("Plex tracks request failed: {e}"),
-        })?
-        .json()
-        .map_err(|e| SonoraError::Parse {
-            reason: format!("Plex tracks JSON error: {e}"),
+            reason: format!("Plex request failed: {e}"),
         })?;
+    let status = resp.status();
+    if status.as_u16() == 401 {
+        return Err(SonoraError::AuthExpired {
+            reason: "Plex token unauthorized".to_string(),
+        });
+    }
+    if !status.is_success() {
+        return Err(SonoraError::Network {
+            reason: format!("Plex returned {status}"),
+        });
+    }
+    resp.json().map_err(|e| SonoraError::Parse {
+        reason: format!("Plex JSON error: {e}"),
+    })
+}
+
+fn parse_plex_tracks(uri: &str, srv_token: &str, body: &Value) -> Vec<RemoteTrack> {
     let Some(items) = body
         .pointer("/MediaContainer/Metadata")
         .and_then(Value::as_array)
     else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
-    Ok(items
+    items
         .iter()
         .filter_map(|item| {
             let id = json_id(item.get("ratingKey")?)?;
@@ -2583,7 +3820,73 @@ fn plex_query_tracks(
                 provider: "plex".to_string(),
             })
         })
-        .collect())
+        .collect()
+}
+
+fn parse_plex_albums(uri: &str, srv_token: &str, body: &Value) -> Vec<RemoteAlbum> {
+    let Some(items) = body
+        .pointer("/MediaContainer/Metadata")
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let id = json_id(item.get("ratingKey")?)?;
+            let title = item.get("title").and_then(Value::as_str)?.to_string();
+            let artist = item
+                .get("parentTitle")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let year = item
+                .get("year")
+                .and_then(Value::as_u64)
+                .and_then(|y| u32::try_from(y).ok());
+            let artwork_url = item
+                .get("thumb")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(|thumb| format!("{uri}{thumb}?X-Plex-Token={srv_token}"));
+            Some(RemoteAlbum {
+                id,
+                title,
+                artist,
+                year,
+                artwork_url,
+                provider: "plex".to_string(),
+            })
+        })
+        .collect()
+}
+
+fn parse_plex_artists(uri: &str, srv_token: &str, body: &Value) -> Vec<RemoteArtist> {
+    let Some(items) = body
+        .pointer("/MediaContainer/Metadata")
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let id = json_id(item.get("ratingKey")?)?;
+            let name = item.get("title").and_then(Value::as_str)?.to_string();
+            let artwork_url = item
+                .get("thumb")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(|thumb| format!("{uri}{thumb}?X-Plex-Token={srv_token}"));
+            Some(RemoteArtist {
+                id,
+                name,
+                subtitle: String::new(),
+                artwork_url,
+                provider: "plex".to_string(),
+            })
+        })
+        .collect()
 }
 
 fn plex_library(
@@ -2591,16 +3894,149 @@ fn plex_library(
     data_dir: &str,
     token: &str,
 ) -> Result<Vec<RemoteTrack>, SonoraError> {
-    plex_query_tracks(client, data_dir, token, None)
+    let (uri, srv_token, section_key) = plex_resolve_music_section(client, data_dir, token)?;
+    let body = plex_get_json(
+        client,
+        &uri,
+        &srv_token,
+        &format!("/library/sections/{section_key}/all"),
+        &[("type", "10"), ("X-Plex-Container-Size", "100")],
+    )?;
+    Ok(parse_plex_tracks(&uri, &srv_token, &body))
 }
 
-fn plex_search(
+fn plex_search_all(
     client: &reqwest::blocking::Client,
     data_dir: &str,
     token: &str,
     query: &str,
+) -> Result<RemoteSearchResults, SonoraError> {
+    let (uri, srv_token, section_key) = plex_resolve_music_section(client, data_dir, token)?;
+    let path = format!("/library/sections/{section_key}/search");
+    let (tracks_res, albums_res, artists_res) = std::thread::scope(|s| {
+        let t_h = s.spawn(|| {
+            plex_get_json(
+                client,
+                &uri,
+                &srv_token,
+                &path,
+                &[("type", "10"), ("query", query), ("X-Plex-Container-Size", "50")],
+            )
+            .map(|b| parse_plex_tracks(&uri, &srv_token, &b))
+        });
+        let al_h = s.spawn(|| {
+            plex_get_json(
+                client,
+                &uri,
+                &srv_token,
+                &path,
+                &[("type", "9"), ("query", query), ("X-Plex-Container-Size", "30")],
+            )
+            .map(|b| parse_plex_albums(&uri, &srv_token, &b))
+        });
+        let ar_h = s.spawn(|| {
+            plex_get_json(
+                client,
+                &uri,
+                &srv_token,
+                &path,
+                &[("type", "8"), ("query", query), ("X-Plex-Container-Size", "30")],
+            )
+            .map(|b| parse_plex_artists(&uri, &srv_token, &b))
+        });
+        (
+            t_h.join().unwrap_or_else(|_| Err(SonoraError::Network { reason: "search worker panicked".to_string() })),
+            al_h.join().unwrap_or_else(|_| Err(SonoraError::Network { reason: "search worker panicked".to_string() })),
+            ar_h.join().unwrap_or_else(|_| Err(SonoraError::Network { reason: "search worker panicked".to_string() })),
+        )
+    });
+
+    merge_parallel_search(tracks_res, albums_res, artists_res)
+}
+
+fn plex_album_tracks(
+    client: &reqwest::blocking::Client,
+    data_dir: &str,
+    token: &str,
+    album_id: &str,
 ) -> Result<Vec<RemoteTrack>, SonoraError> {
-    plex_query_tracks(client, data_dir, token, Some(query))
+    let (uri, srv_token, _) = plex_resolve_music_section(client, data_dir, token)?;
+    let body = plex_get_json(
+        client,
+        &uri,
+        &srv_token,
+        &format!("/library/metadata/{album_id}/children"),
+        &[],
+    )?;
+    Ok(parse_plex_tracks(&uri, &srv_token, &body))
+}
+
+fn plex_artist_detail(
+    client: &reqwest::blocking::Client,
+    data_dir: &str,
+    token: &str,
+    artist_id: &str,
+) -> Result<RemoteArtistDetail, SonoraError> {
+    let (uri, srv_token, section_key) = plex_resolve_music_section(client, data_dir, token)?;
+    let (info_res, top_res, albums_res) = std::thread::scope(|s| {
+        let i_h = s.spawn(|| {
+            plex_get_json(
+                client,
+                &uri,
+                &srv_token,
+                &format!("/library/metadata/{artist_id}"),
+                &[],
+            )
+        });
+        let t_h = s.spawn(|| {
+            plex_get_json(
+                client,
+                &uri,
+                &srv_token,
+                &format!("/library/sections/{section_key}/all"),
+                &[
+                    ("type", "10"),
+                    ("artist.id", artist_id),
+                    ("sort", "viewCount:desc"),
+                    ("X-Plex-Container-Size", "20"),
+                ],
+            )
+            .map(|b| parse_plex_tracks(&uri, &srv_token, &b))
+        });
+        let a_h = s.spawn(|| {
+            plex_get_json(
+                client,
+                &uri,
+                &srv_token,
+                &format!("/library/metadata/{artist_id}/children"),
+                &[],
+            )
+            .map(|b| parse_plex_albums(&uri, &srv_token, &b))
+        });
+        (
+            i_h.join().unwrap_or_else(|_| Err(SonoraError::Network { reason: "artist worker panicked".to_string() })),
+            t_h.join().unwrap_or_else(|_| Err(SonoraError::Network { reason: "artist worker panicked".to_string() })),
+            a_h.join().unwrap_or_else(|_| Err(SonoraError::Network { reason: "artist worker panicked".to_string() })),
+        )
+    });
+
+    let info_body = info_res?;
+    let artist = parse_plex_artists(&uri, &srv_token, &info_body)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| RemoteArtist {
+            id: artist_id.to_string(),
+            name: "Artist".to_string(),
+            subtitle: String::new(),
+            artwork_url: None,
+            provider: "plex".to_string(),
+        });
+
+    Ok(RemoteArtistDetail {
+        artist,
+        top_tracks: top_res.unwrap_or_default(),
+        albums: albums_res.unwrap_or_default(),
+    })
 }
 
 fn json_id(v: &Value) -> Option<String> {
@@ -3410,5 +4846,79 @@ mod tests {
         assert_eq!(tracks[0].album, "Album B");
         assert_eq!(tracks[0].duration_ms, 245_000);
         assert_eq!(tracks[0].artwork_url.as_deref(), Some("https://img/mix2"));
+    }
+
+    #[test]
+    fn parses_youtube_albums_and_artists() {
+        let albums_payload = json!({
+            "contents": [{
+                "musicResponsiveListItemRenderer": {
+                    "navigationEndpoint": {
+                        "browseEndpoint": {
+                            "browseId": "MPREb_123",
+                            "browseEndpointContextSupportedConfigs": {
+                                "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_ALBUM" }
+                            }
+                        }
+                    },
+                    "thumbnail": { "musicThumbnailRenderer": { "thumbnail": { "thumbnails": [{ "url": "https://img/alb" }] } } },
+                    "flexColumns": [
+                        { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Discovery" }] } } },
+                        { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [
+                            { "text": "Album" }, { "text": " • " },
+                            { "text": "Daft Punk", "navigationEndpoint": { "browseEndpoint": { "browseId": "UCdaft" } } },
+                            { "text": " • " }, { "text": "2001" }
+                        ] } } }
+                    ]
+                }
+            }]
+        });
+        let albums = parse_youtube_albums(&albums_payload);
+        assert_eq!(albums.len(), 1);
+        assert_eq!(albums[0].id, "MPREb_123");
+        assert_eq!(albums[0].title, "Discovery");
+        assert_eq!(albums[0].artist, "Daft Punk");
+        assert_eq!(albums[0].year, Some(2001));
+        assert_eq!(albums[0].artwork_url.as_deref(), Some("https://img/alb"));
+
+        let artists_payload = json!({
+            "contents": [{
+                "musicResponsiveListItemRenderer": {
+                    "navigationEndpoint": { "browseEndpoint": { "browseId": "UCartist1" } },
+                    "thumbnail": { "musicThumbnailRenderer": { "thumbnail": { "thumbnails": [{ "url": "https://img/art" }] } } },
+                    "flexColumns": [
+                        { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Daft Punk" }] } } },
+                        { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Artist • 15M monthly listeners" }] } } }
+                    ]
+                }
+            }]
+        });
+        let artists = parse_youtube_artists(&artists_payload);
+        assert_eq!(artists.len(), 1);
+        assert_eq!(artists[0].id, "UCartist1");
+        assert_eq!(artists[0].name, "Daft Punk");
+        assert_eq!(artists[0].subtitle, "15M monthly listeners");
+        assert_eq!(artists[0].artwork_url.as_deref(), Some("https://img/art"));
+    }
+
+    #[test]
+    fn parses_tidal_and_subsonic_albums_and_artists() {
+        let tidal_al = json!([{
+            "id": 77,
+            "title": "Random Access Memories",
+            "releaseDate": "2013-05-17",
+            "artists": [{ "name": "Daft Punk" }],
+            "cover": "aaaa-bbbb-cccc"
+        }]);
+        let albums = parse_tidal_albums(Some(&tidal_al));
+        assert_eq!(albums.len(), 1);
+        assert_eq!(albums[0].year, Some(2013));
+        assert_eq!(albums[0].artwork_url.as_deref(), Some("https://resources.tidal.com/images/aaaa/bbbb/cccc/320x320.jpg"));
+
+        let sub_ar = json!([{ "id": "ar9", "name": "Boards of Canada", "coverArt": "c9" }]);
+        let artists = parse_subsonic_artists(Some(&sub_ar), "https://sub.example", "u", "t", "s");
+        assert_eq!(artists.len(), 1);
+        assert_eq!(artists[0].name, "Boards of Canada");
+        assert!(artists[0].artwork_url.as_deref().unwrap().contains("id=c9"));
     }
 }

@@ -17,6 +17,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,7 +35,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -81,6 +87,8 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.isActive
+import uniffi.sonora_ffi.RemoteAlbum
+import uniffi.sonora_ffi.RemoteArtist
 import uniffi.sonora_ffi.RemoteTrack
 import uniffi.sonora_ffi.SonoraException
 
@@ -425,9 +433,98 @@ internal fun LibraryTopBar(
     }
 }
 
+internal enum class RemoteSearchTab {
+    Tracks,
+    Albums,
+    Artists,
+}
+
+internal fun RemoteSearchTab.title(strings: AppStrings): String = when (this) {
+    RemoteSearchTab.Tracks -> strings.libraryTabTracks
+    RemoteSearchTab.Albums -> strings.libraryTabAlbums
+    RemoteSearchTab.Artists -> strings.libraryTabArtists
+}
+
+@DrawableRes
+internal fun RemoteSearchTab.iconRes(): Int = when (this) {
+    RemoteSearchTab.Tracks -> R.drawable.ic_sonora_music_note
+    RemoteSearchTab.Albums -> R.drawable.ic_sonora_albums
+    RemoteSearchTab.Artists -> R.drawable.ic_sonora_artists
+}
+
+@Composable
+private fun RemoteSearchFilterStrip(
+    selectedTab: RemoteSearchTab,
+    trackCount: Int,
+    albumCount: Int,
+    artistCount: Int,
+    onSelectTab: (RemoteSearchTab) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val strings = LocalAppStrings.current
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(8.dp),
+        color = SonoraPopover,
+        border = BorderStroke(1.dp, SonoraBorder),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            RemoteSearchTab.entries.forEach { tab ->
+                val selected = tab == selectedTab
+                val count = when (tab) {
+                    RemoteSearchTab.Tracks -> trackCount
+                    RemoteSearchTab.Albums -> albumCount
+                    RemoteSearchTab.Artists -> artistCount
+                }
+                val label = if (count > 0) "${tab.title(strings)} ($count)" else tab.title(strings)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (selected) SonoraTextPrimary else Color.Transparent)
+                        .clickable { onSelectTab(tab) }
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(tab.iconRes()),
+                            contentDescription = null,
+                            tint = if (selected) SonoraBg else SonoraTextSecondary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = label,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) SonoraBg else SonoraTextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun RemoteLibraryContent(
     tracks: List<RemoteTrack>,
+    albums: List<RemoteAlbum> = emptyList(),
+    artists: List<RemoteArtist> = emptyList(),
+    selectedSearchTab: RemoteSearchTab = RemoteSearchTab.Tracks,
+    onSelectSearchTab: (RemoteSearchTab) -> Unit = {},
     recentItems: List<RecentlyPlayedCardItem>,
     isLoading: Boolean,
     isSearchActive: Boolean,
@@ -442,11 +539,25 @@ internal fun RemoteLibraryContent(
     onRetry: () -> Unit,
     onRecentTrackClick: (Int) -> Unit,
     onTrackClick: (Int) -> Unit,
+    onAlbumClick: (RemoteAlbum) -> Unit = {},
+    onArtistClick: (RemoteArtist) -> Unit = {},
     onTrackMenuClick: ((RemoteTrack) -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
+    val allEmpty = tracks.isEmpty() && (!isSearchActive || (albums.isEmpty() && artists.isEmpty()))
     Column(modifier = Modifier.fillMaxSize()) {
-        if (isLoading && tracks.isNotEmpty()) {
+        if (isSearchActive) {
+            RemoteSearchFilterStrip(
+                selectedTab = selectedSearchTab,
+                trackCount = tracks.size,
+                albumCount = albums.size,
+                artistCount = artists.size,
+                onSelectTab = onSelectSearchTab,
+            )
+            HorizontalDivider(color = SonoraRowDivider, thickness = 0.5.dp)
+        }
+
+        if (isLoading && !allEmpty) {
             LinearProgressIndicator(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -457,7 +568,7 @@ internal fun RemoteLibraryContent(
         }
 
         when {
-            isLoading && tracks.isEmpty() -> {
+            isLoading && allEmpty -> {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -482,7 +593,7 @@ internal fun RemoteLibraryContent(
                 }
             }
 
-            errorMessage != null && tracks.isEmpty() -> {
+            errorMessage != null && allEmpty -> {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -510,6 +621,155 @@ internal fun RemoteLibraryContent(
                 }
             }
 
+            isSearchActive -> {
+                val pagerState = rememberPagerState(
+                    initialPage = selectedSearchTab.ordinal,
+                    pageCount = { RemoteSearchTab.entries.size },
+                )
+                LaunchedEffect(selectedSearchTab) {
+                    if (pagerState.currentPage != selectedSearchTab.ordinal) {
+                        pagerState.animateScrollToPage(selectedSearchTab.ordinal)
+                    }
+                }
+                LaunchedEffect(pagerState.settledPage) {
+                    val settled = RemoteSearchTab.entries.getOrNull(pagerState.settledPage) ?: return@LaunchedEffect
+                    if (settled != selectedSearchTab) {
+                        onSelectSearchTab(settled)
+                    }
+                }
+
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize(),
+                ) { page ->
+                    when (RemoteSearchTab.entries[page]) {
+                        RemoteSearchTab.Tracks -> {
+                            if (tracks.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(bottom = bottomPadding),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = strings.remoteNoSearchResults,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = SonoraTextSecondary,
+                                    )
+                                }
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(bottom = bottomPadding),
+                                ) {
+                                    itemsIndexed(
+                                        tracks,
+                                        key = { index, track -> "${track.provider}:${track.id}:$index" },
+                                    ) { index, track ->
+                                        val isCurrent = nowPlayingId == track.id
+                                        RemoteTrackRow(
+                                            index = index + 1,
+                                            track = track,
+                                            showIndex = showTrackNumbers,
+                                            compact = compactRows,
+                                            showCover = showCovers,
+                                            isCurrent = isCurrent,
+                                            isPlaying = isCurrent && isPlaying,
+                                            isResolving = resolvingTrackId == track.id,
+                                            onClick = { onTrackClick(index) },
+                                            onMenuClick = onTrackMenuClick?.let { handler -> { handler(track) } },
+                                        )
+                                        if (index < tracks.lastIndex) {
+                                            HorizontalDivider(
+                                                color = SonoraRowDivider,
+                                                thickness = 0.5.dp,
+                                                modifier = Modifier.padding(horizontal = 14.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        RemoteSearchTab.Albums -> {
+                            if (albums.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(bottom = bottomPadding),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = strings.noAlbumsFound,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = SonoraTextSecondary,
+                                    )
+                                }
+                            } else {
+                                LazyVerticalGrid(
+                                    columns = GridCells.Fixed(2),
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(
+                                        start = 14.dp,
+                                        end = 14.dp,
+                                        top = 14.dp,
+                                        bottom = bottomPadding,
+                                    ),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                                ) {
+                                    items(albums, key = { "${it.provider}:${it.id}" }) { album ->
+                                        RemoteAlbumGridCard(
+                                            album = album,
+                                            onClick = { onAlbumClick(album) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        RemoteSearchTab.Artists -> {
+                            if (artists.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(bottom = bottomPadding),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = strings.noArtistsFound,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = SonoraTextSecondary,
+                                    )
+                                }
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(bottom = bottomPadding),
+                                ) {
+                                    itemsIndexed(
+                                        artists,
+                                        key = { _, artist -> "${artist.provider}:${artist.id}" },
+                                    ) { index, artist ->
+                                        RemoteArtistRow(
+                                            artist = artist,
+                                            onClick = { onArtistClick(artist) },
+                                        )
+                                        if (index < artists.lastIndex) {
+                                            HorizontalDivider(
+                                                color = SonoraRowDivider,
+                                                thickness = 0.5.dp,
+                                                modifier = Modifier.padding(horizontal = 14.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             tracks.isEmpty() -> {
                 Box(
                     modifier = Modifier
@@ -518,7 +778,7 @@ internal fun RemoteLibraryContent(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = if (isSearchActive) strings.remoteNoSearchResults else strings.remoteEmptyLibrary,
+                        text = strings.remoteEmptyLibrary,
                         style = MaterialTheme.typography.bodyMedium,
                         color = SonoraTextSecondary,
                     )
@@ -566,6 +826,153 @@ internal fun RemoteLibraryContent(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun RemoteAlbumGridCard(
+    album: RemoteAlbum,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val artworkUri = remember(album.artworkUrl) {
+        album.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+    }
+    val meta = buildString {
+        if (album.artist.isNotBlank()) append(album.artist)
+        album.year?.let { y ->
+            if (isNotEmpty()) append(" · ")
+            append(y)
+        }
+    }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(8.dp))
+                .border(1.dp, SonoraBorder, RoundedCornerShape(8.dp)),
+        ) {
+            AlbumArt(
+                uri = artworkUri,
+                modifier = Modifier.fillMaxSize(),
+                cornerRadius = 8.dp,
+                iconSize = 36.dp,
+                isActive = false,
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = album.title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = SonoraTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (meta.isNotEmpty()) {
+                Text(
+                    text = meta,
+                    fontSize = 12.sp,
+                    color = SonoraTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RemoteArtistRow(
+    artist: RemoteArtist,
+    onClick: () -> Unit,
+) {
+    val artworkUri = remember(artist.artworkUrl) {
+        artist.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RemoteArtistAvatar(
+            name = artist.name,
+            artworkUri = artworkUri,
+            size = 42.dp,
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = artist.name,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = SonoraTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (artist.subtitle.isNotBlank()) {
+                Text(
+                    text = artist.subtitle,
+                    fontSize = 12.sp,
+                    color = SonoraTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Icon(
+            painter = painterResource(R.drawable.ic_sonora_chevron_right),
+            contentDescription = null,
+            tint = SonoraTextMuted,
+            modifier = Modifier.size(16.dp),
+        )
+    }
+}
+
+@Composable
+internal fun RemoteArtistAvatar(
+    name: String,
+    artworkUri: Uri?,
+    size: Dp,
+) {
+    val context = LocalContext.current
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(SonoraSurface)
+            .border(1.dp, SonoraBorder, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?",
+            fontSize = (size.value * 0.36f).sp,
+            fontWeight = FontWeight.SemiBold,
+            color = SonoraTextPrimary,
+        )
+        if (artworkUri != null) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(artworkUri)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }

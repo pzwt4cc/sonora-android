@@ -91,6 +91,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.sonora_ffi.PlaylistRecord
 import uniffi.sonora_ffi.RemotePlaylist
+import uniffi.sonora_ffi.RemoteSearchResults
 import uniffi.sonora_ffi.RemoteTrack
 import uniffi.sonora_ffi.StreamInfo
 import uniffi.sonora_ffi.addTrackToPlaylist
@@ -105,7 +106,7 @@ import uniffi.sonora_ffi.getPlaylists
 import uniffi.sonora_ffi.getSignedInProviders
 import uniffi.sonora_ffi.removeTrackFromPlaylist
 import uniffi.sonora_ffi.resolveTrackStream
-import uniffi.sonora_ffi.searchProviderTracks
+import uniffi.sonora_ffi.searchProvider
 
 private fun hasValidatedInternet(cm: ConnectivityManager?): Boolean {
     cm ?: return false
@@ -225,7 +226,8 @@ private fun SonoraLibraryScreen() {
     var searchExpanded by remember { mutableStateOf(false) }
     var mainSection by remember { mutableStateOf(MainSection.Home) }
     var selectedTab by remember { mutableStateOf(LibraryTab.Tracks) }
-    var activeDetail by remember { mutableStateOf<LibraryDetail?>(null) }
+    var detailStack by remember { mutableStateOf<List<LibraryDetail>>(emptyList()) }
+    val activeDetail = detailStack.lastOrNull()
     var playlists by remember { mutableStateOf<List<PlaylistRecord>>(emptyList()) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var trackForPlaylistDialog by remember { mutableStateOf<LocalTrack?>(null) }
@@ -234,7 +236,8 @@ private fun SonoraLibraryScreen() {
     var remoteLibraryTracks by remember { mutableStateOf<List<RemoteTrack>>(emptyList()) }
     var remotePlaylists by remember { mutableStateOf<List<RemotePlaylist>>(emptyList()) }
     var playedRemoteCache by remember { mutableStateOf<Map<String, RemoteTrack>>(emptyMap()) }
-    var remoteSearchResults by remember { mutableStateOf<List<RemoteTrack>>(emptyList()) }
+    var remoteSearchResults by remember { mutableStateOf(RemoteSearchResults(emptyList(), emptyList(), emptyList())) }
+    var remoteSearchTab by remember { mutableStateOf(RemoteSearchTab.Tracks) }
     var remoteLoading by remember { mutableStateOf(false) }
     var remotePlaylistsLoading by remember { mutableStateOf(false) }
     var remoteSearching by remember { mutableStateOf(false) }
@@ -395,7 +398,8 @@ private fun SonoraLibraryScreen() {
     LaunchedEffect(activeProvider.slug, isOnlineAuthorized) {
         remoteLibraryTracks = emptyList()
         remotePlaylists = emptyList()
-        remoteSearchResults = emptyList()
+        remoteSearchResults = RemoteSearchResults(emptyList(), emptyList(), emptyList())
+        remoteSearchTab = RemoteSearchTab.Tracks
         remoteError = null
         if (!isOnlineAuthorized) {
             remoteLoading = false
@@ -408,7 +412,7 @@ private fun SonoraLibraryScreen() {
         searchQuery = ""
         searchExpanded = false
         if (showingOnlineLibrary) {
-            activeDetail = null
+            detailStack = emptyList()
         } else {
             remoteLoading = false
             remotePlaylistsLoading = false
@@ -459,7 +463,8 @@ private fun SonoraLibraryScreen() {
         }
         val trimmed = searchQuery.trim()
         if (trimmed.isEmpty()) {
-            remoteSearchResults = emptyList()
+            remoteSearchResults = RemoteSearchResults(emptyList(), emptyList(), emptyList())
+            remoteSearchTab = RemoteSearchTab.Tracks
             remoteSearching = false
             return@LaunchedEffect
         }
@@ -467,14 +472,17 @@ private fun SonoraLibraryScreen() {
         remoteSearching = true
         remoteError = null
         val result = withContext(Dispatchers.IO) {
-            runCatching { searchProviderTracks(dataDir, activeProvider.slug, trimmed) }
+            runCatching { searchProvider(dataDir, activeProvider.slug, trimmed) }
         }
         result.onSuccess { fetched ->
             remoteSearchResults = fetched
         }.onFailure { err ->
             val msg = formatSonoraError(err, strings)
             remoteError = msg
-            if (remoteSearchResults.isNotEmpty()) {
+            val hasResults = remoteSearchResults.tracks.isNotEmpty() ||
+                remoteSearchResults.albums.isNotEmpty() ||
+                remoteSearchResults.artists.isNotEmpty()
+            if (hasResults) {
                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             }
         }
@@ -943,7 +951,7 @@ private fun SonoraLibraryScreen() {
     }
 
     BackHandler(enabled = activeDetail != null && !showSettings && !showNowPlaying) {
-        activeDetail = null
+        detailStack = detailStack.dropLast(1)
     }
 
     BackHandler(
@@ -958,7 +966,7 @@ private fun SonoraLibraryScreen() {
 
     val isSearchFiltering = searchQuery.trim().isNotEmpty()
     val isRemoteSearchActive = showingOnlineLibrary && isSearchFiltering
-    val displayedRemoteTracks = if (isRemoteSearchActive) remoteSearchResults else remoteLibraryTracks
+    val displayedRemoteTracks = if (isRemoteSearchActive) remoteSearchResults.tracks else remoteLibraryTracks
     val isRemoteBusy = if (isRemoteSearchActive) remoteSearching else remoteLoading
     val isRefreshing = if (showingOnlineLibrary) {
         isRemoteBusy || (mainSection == MainSection.Home && remotePlaylistsLoading)
@@ -995,6 +1003,8 @@ private fun SonoraLibraryScreen() {
             val detailArtist = (detail as? LibraryDetail.Artist)?.let { d -> artists.find { it.key == d.key } }
             val detailPlaylist = (detail as? LibraryDetail.Playlist)?.let { d -> playlists.find { it.id == d.id } }
             val detailRemotePlaylist = (detail as? LibraryDetail.RemotePlaylist)?.playlist
+            val detailRemoteAlbum = (detail as? LibraryDetail.RemoteAlbum)?.album
+            val detailRemoteArtist = (detail as? LibraryDetail.RemoteArtist)?.artist
 
             if (detailAlbum != null) {
                 AlbumDetailView(
@@ -1005,7 +1015,7 @@ private fun SonoraLibraryScreen() {
                     compactRows = settings.compactTrackList,
                     showCovers = settings.showListCovers,
                     bottomPadding = listBottomPadding,
-                    onBack = { activeDetail = null },
+                    onBack = { detailStack = detailStack.dropLast(1) },
                     onPlayAll = { playQueue(detailAlbum.tracks, 0) },
                     onTrackClick = { idx -> playQueue(detailAlbum.tracks, idx) },
                     onTrackMenuClick = { track -> trackForPlaylistDialog = track },
@@ -1019,7 +1029,7 @@ private fun SonoraLibraryScreen() {
                     compactRows = settings.compactTrackList,
                     showCovers = settings.showListCovers,
                     bottomPadding = listBottomPadding,
-                    onBack = { activeDetail = null },
+                    onBack = { detailStack = detailStack.dropLast(1) },
                     onPlayAll = { playQueue(detailArtist.tracks, 0) },
                     onTrackClick = { idx -> playQueue(detailArtist.tracks, idx) },
                     onTrackMenuClick = { track -> trackForPlaylistDialog = track },
@@ -1035,7 +1045,7 @@ private fun SonoraLibraryScreen() {
                     compactRows = settings.compactTrackList,
                     showCovers = settings.showListCovers,
                     bottomPadding = listBottomPadding,
-                    onBack = { activeDetail = null },
+                    onBack = { detailStack = detailStack.dropLast(1) },
                     onPlayAll = { playQueue(plTracks, 0) },
                     onDeletePlaylist = {
                         scope.launch {
@@ -1043,7 +1053,7 @@ private fun SonoraLibraryScreen() {
                                 deletePlaylist(dataDir, detailPlaylist.id)
                             }
                             if (ok) {
-                                activeDetail = null
+                                detailStack = emptyList()
                                 refreshPlaylists()
                             }
                         }
@@ -1070,8 +1080,39 @@ private fun SonoraLibraryScreen() {
                     compactRows = settings.compactTrackList,
                     showCovers = settings.showListCovers,
                     bottomPadding = listBottomPadding,
-                    onBack = { activeDetail = null },
+                    onBack = { detailStack = detailStack.dropLast(1) },
                     onPlayTrack = { queue, idx -> playRemoteTrack(queue, idx) },
+                    onTrackMenuClick = { track -> remoteTrackForMenu = track },
+                )
+            } else if (detailRemoteAlbum != null) {
+                RemoteAlbumDetailView(
+                    dataDir = dataDir,
+                    album = detailRemoteAlbum,
+                    nowPlayingId = nowPlaying?.mediaId,
+                    isPlaying = isPlaying,
+                    resolvingTrackId = resolvingRemoteTrackId,
+                    showTrackNumbers = settings.showTrackNumbers,
+                    compactRows = settings.compactTrackList,
+                    showCovers = settings.showListCovers,
+                    bottomPadding = listBottomPadding,
+                    onBack = { detailStack = detailStack.dropLast(1) },
+                    onPlayTrack = { queue, idx -> playRemoteTrack(queue, idx) },
+                    onTrackMenuClick = { track -> remoteTrackForMenu = track },
+                )
+            } else if (detailRemoteArtist != null) {
+                RemoteArtistDetailView(
+                    dataDir = dataDir,
+                    artist = detailRemoteArtist,
+                    nowPlayingId = nowPlaying?.mediaId,
+                    isPlaying = isPlaying,
+                    resolvingTrackId = resolvingRemoteTrackId,
+                    showTrackNumbers = settings.showTrackNumbers,
+                    compactRows = settings.compactTrackList,
+                    showCovers = settings.showListCovers,
+                    bottomPadding = listBottomPadding,
+                    onBack = { detailStack = detailStack.dropLast(1) },
+                    onPlayTrack = { queue, idx -> playRemoteTrack(queue, idx) },
+                    onAlbumClick = { alb -> detailStack = detailStack + LibraryDetail.RemoteAlbum(alb) },
                     onTrackMenuClick = { track -> remoteTrackForMenu = track },
                 )
             } else {
@@ -1094,7 +1135,7 @@ private fun SonoraLibraryScreen() {
                         selectedTab = selectedTab,
                         onSelectTab = { tab ->
                             selectedTab = tab
-                            activeDetail = null
+                            detailStack = emptyList()
                         },
                         isRefreshing = isRefreshing,
                         onRefreshClick = {
@@ -1143,16 +1184,16 @@ private fun SonoraLibraryScreen() {
                             onRetryRemote = { remoteRefreshNonce++ },
                             onPlayLocalQueue = { queue, idx -> playQueue(queue, idx) },
                             onPlayRemoteQueue = { queue, idx -> playRemoteTrack(queue, idx) },
-                            onOpenAlbum = { album -> activeDetail = LibraryDetail.Album(album.key) },
-                            onOpenLocalPlaylist = { pl -> activeDetail = LibraryDetail.Playlist(pl.id) },
-                            onOpenRemotePlaylist = { pl -> activeDetail = LibraryDetail.RemotePlaylist(pl) },
+                            onOpenAlbum = { album -> detailStack = listOf(LibraryDetail.Album(album.key)) },
+                            onOpenLocalPlaylist = { pl -> detailStack = listOf(LibraryDetail.Playlist(pl.id)) },
+                            onOpenRemotePlaylist = { pl -> detailStack = listOf(LibraryDetail.RemotePlaylist(pl)) },
                             onCreatePlaylist = {
                                 pendingTrackForNewPlaylist = null
                                 showCreatePlaylistDialog = true
                             },
                             onOpenLibraryTab = { tab ->
                                 selectedTab = tab
-                                activeDetail = null
+                                detailStack = emptyList()
                                 mainSection = MainSection.Library
                             },
                         )
@@ -1174,6 +1215,10 @@ private fun SonoraLibraryScreen() {
                         }
                         RemoteLibraryContent(
                             tracks = displayedRemoteTracks,
+                            albums = if (isRemoteSearchActive) remoteSearchResults.albums else emptyList(),
+                            artists = if (isRemoteSearchActive) remoteSearchResults.artists else emptyList(),
+                            selectedSearchTab = remoteSearchTab,
+                            onSelectSearchTab = { remoteSearchTab = it },
                             recentItems = remoteRecentCards,
                             isLoading = isRemoteBusy,
                             isSearchActive = isRemoteSearchActive,
@@ -1197,6 +1242,12 @@ private fun SonoraLibraryScreen() {
                             },
                             onTrackClick = { idx ->
                                 playRemoteTrack(displayedRemoteTracks, idx)
+                            },
+                            onAlbumClick = { album ->
+                                detailStack = detailStack + LibraryDetail.RemoteAlbum(album)
+                            },
+                            onArtistClick = { artist ->
+                                detailStack = detailStack + LibraryDetail.RemoteArtist(artist)
                             },
                             onTrackMenuClick = { track -> remoteTrackForMenu = track },
                         )
@@ -1358,7 +1409,7 @@ private fun SonoraLibraryScreen() {
                                         AlbumsGrid(
                                             albums = filteredAlbums,
                                             bottomPadding = listBottomPadding,
-                                            onAlbumClick = { album -> activeDetail = LibraryDetail.Album(album.key) },
+                                            onAlbumClick = { album -> detailStack = listOf(LibraryDetail.Album(album.key)) },
                                         )
                                     }
                                 }
@@ -1375,7 +1426,7 @@ private fun SonoraLibraryScreen() {
                                         ArtistsList(
                                             artists = filteredArtists,
                                             bottomPadding = listBottomPadding,
-                                            onArtistClick = { artist -> activeDetail = LibraryDetail.Artist(artist.key) },
+                                            onArtistClick = { artist -> detailStack = listOf(LibraryDetail.Artist(artist.key)) },
                                         )
                                     }
                                 }
@@ -1390,7 +1441,7 @@ private fun SonoraLibraryScreen() {
                                             pendingTrackForNewPlaylist = null
                                             showCreatePlaylistDialog = true
                                         },
-                                        onPlaylistClick = { pl -> activeDetail = LibraryDetail.Playlist(pl.id) },
+                                        onPlaylistClick = { pl -> detailStack = listOf(LibraryDetail.Playlist(pl.id)) },
                                         onDeleteClick = { pl ->
                                             scope.launch {
                                                 withContext(Dispatchers.IO) { deletePlaylist(dataDir, pl.id) }
@@ -1447,7 +1498,7 @@ private fun SonoraLibraryScreen() {
                         selectedSection = mainSection,
                         onSelectSection = { section ->
                             mainSection = section
-                            activeDetail = null
+                            detailStack = emptyList()
                             searchQuery = ""
                             searchExpanded = false
                         },

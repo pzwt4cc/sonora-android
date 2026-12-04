@@ -63,8 +63,13 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uniffi.sonora_ffi.PlaylistRecord
+import uniffi.sonora_ffi.RemoteAlbum
+import uniffi.sonora_ffi.RemoteArtist
+import uniffi.sonora_ffi.RemoteArtistDetail
 import uniffi.sonora_ffi.RemotePlaylist
 import uniffi.sonora_ffi.RemoteTrack
+import uniffi.sonora_ffi.fetchProviderAlbumTracks
+import uniffi.sonora_ffi.fetchProviderArtistDetail
 import uniffi.sonora_ffi.fetchProviderPlaylistTracks
 
 internal enum class LibraryTab {
@@ -93,6 +98,8 @@ internal sealed interface LibraryDetail {
     data class Artist(val key: String) : LibraryDetail
     data class Playlist(val id: String) : LibraryDetail
     data class RemotePlaylist(val playlist: uniffi.sonora_ffi.RemotePlaylist) : LibraryDetail
+    data class RemoteAlbum(val album: uniffi.sonora_ffi.RemoteAlbum) : LibraryDetail
+    data class RemoteArtist(val artist: uniffi.sonora_ffi.RemoteArtist) : LibraryDetail
 }
 
 internal data class LibraryAlbum(
@@ -977,6 +984,444 @@ internal fun RemotePlaylistDetailView(
                                 thickness = 0.5.dp,
                                 modifier = Modifier.padding(horizontal = 14.dp),
                             )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RemoteAlbumDetailView(
+    dataDir: String,
+    album: RemoteAlbum,
+    nowPlayingId: String?,
+    isPlaying: Boolean,
+    resolvingTrackId: String?,
+    showTrackNumbers: Boolean,
+    compactRows: Boolean,
+    showCovers: Boolean,
+    bottomPadding: Dp,
+    onBack: () -> Unit,
+    onPlayTrack: (List<RemoteTrack>, Int) -> Unit,
+    onTrackMenuClick: ((RemoteTrack) -> Unit)? = null,
+) {
+    val strings = LocalAppStrings.current
+    var tracks by remember(album.id) { mutableStateOf<List<RemoteTrack>>(emptyList()) }
+    var loading by remember(album.id) { mutableStateOf(true) }
+    var errorMessage by remember(album.id) { mutableStateOf<String?>(null) }
+    var reloadNonce by remember(album.id) { mutableIntStateOf(0) }
+
+    LaunchedEffect(dataDir, album.provider, album.id, reloadNonce) {
+        loading = true
+        errorMessage = null
+        val res = withContext(Dispatchers.IO) {
+            runCatching { fetchProviderAlbumTracks(dataDir, album.provider, album.id) }
+        }
+        res.onSuccess { fetched ->
+            tracks = fetched
+        }.onFailure { err ->
+            errorMessage = formatSonoraError(err, strings)
+        }
+        loading = false
+    }
+
+    val coverUri = remember(album.artworkUrl, tracks) {
+        album.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+            ?: tracks.firstOrNull()?.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        DetailTopBar(title = strings.albumDetailTitle, onBack = onBack)
+        HorizontalDivider(color = SonoraRowDivider, thickness = 1.dp)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = bottomPadding),
+        ) {
+            item(key = "remote_album_header") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(112.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .border(1.dp, SonoraBorder, RoundedCornerShape(8.dp)),
+                    ) {
+                        AlbumArt(
+                            uri = coverUri,
+                            modifier = Modifier.fillMaxSize(),
+                            cornerRadius = 8.dp,
+                            iconSize = 36.dp,
+                            isActive = false,
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = album.title,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SonoraTextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val meta = buildString {
+                            if (album.artist.isNotBlank()) append(album.artist)
+                            album.year?.let { y ->
+                                if (isNotEmpty()) append(" · ")
+                                append(y)
+                            }
+                            if (tracks.isNotEmpty()) {
+                                if (isNotEmpty()) append(" · ")
+                                append(strings.formatTracksCount(tracks.size))
+                            }
+                        }
+                        if (meta.isNotEmpty()) {
+                            Text(
+                                text = meta,
+                                fontSize = 13.sp,
+                                color = SonoraTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (tracks.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            PlayAllButton(onClick = { onPlayTrack(tracks, 0) })
+                        }
+                    }
+                }
+                HorizontalDivider(color = SonoraRowDivider, thickness = 0.5.dp)
+            }
+
+            when {
+                loading && tracks.isEmpty() -> {
+                    item(key = "remote_album_loading") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 48.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.dp,
+                                color = SonoraTextPrimary,
+                            )
+                        }
+                    }
+                }
+
+                errorMessage != null && tracks.isEmpty() -> {
+                    item(key = "remote_album_error") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 48.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = errorMessage.orEmpty(),
+                                fontSize = 13.sp,
+                                color = SonoraTextSecondary,
+                                textAlign = TextAlign.Center,
+                            )
+                            OutlinedButton(
+                                onClick = { reloadNonce++ },
+                                border = BorderStroke(1.dp, SonoraBorder),
+                            ) {
+                                Text(strings.retryAction, color = SonoraTextPrimary)
+                            }
+                        }
+                    }
+                }
+
+                tracks.isEmpty() -> {
+                    item(key = "remote_album_empty") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 48.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = strings.remoteEmptyLibrary,
+                                fontSize = 13.sp,
+                                color = SonoraTextSecondary,
+                            )
+                        }
+                    }
+                }
+
+                else -> {
+                    itemsIndexed(tracks, key = { idx, tr -> "${tr.id}_$idx" }) { index, track ->
+                        val isCurrent = nowPlayingId == track.id
+                        RemoteTrackRow(
+                            index = index + 1,
+                            track = track,
+                            showIndex = showTrackNumbers,
+                            compact = compactRows,
+                            showCover = showCovers,
+                            isCurrent = isCurrent,
+                            isPlaying = isCurrent && isPlaying,
+                            isResolving = resolvingTrackId == track.id,
+                            onClick = { onPlayTrack(tracks, index) },
+                            onMenuClick = onTrackMenuClick?.let { handler -> { handler(track) } },
+                        )
+                        if (index < tracks.lastIndex) {
+                            HorizontalDivider(
+                                color = SonoraRowDivider,
+                                thickness = 0.5.dp,
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RemoteArtistDetailView(
+    dataDir: String,
+    artist: RemoteArtist,
+    nowPlayingId: String?,
+    isPlaying: Boolean,
+    resolvingTrackId: String?,
+    showTrackNumbers: Boolean,
+    compactRows: Boolean,
+    showCovers: Boolean,
+    bottomPadding: Dp,
+    onBack: () -> Unit,
+    onPlayTrack: (List<RemoteTrack>, Int) -> Unit,
+    onAlbumClick: (RemoteAlbum) -> Unit,
+    onTrackMenuClick: ((RemoteTrack) -> Unit)? = null,
+) {
+    val strings = LocalAppStrings.current
+    var detail by remember(artist.id) { mutableStateOf<RemoteArtistDetail?>(null) }
+    var loading by remember(artist.id) { mutableStateOf(true) }
+    var errorMessage by remember(artist.id) { mutableStateOf<String?>(null) }
+    var reloadNonce by remember(artist.id) { mutableIntStateOf(0) }
+
+    LaunchedEffect(dataDir, artist.provider, artist.id, reloadNonce) {
+        loading = true
+        errorMessage = null
+        val res = withContext(Dispatchers.IO) {
+            runCatching { fetchProviderArtistDetail(dataDir, artist.provider, artist.id) }
+        }
+        res.onSuccess { fetched ->
+            detail = fetched
+        }.onFailure { err ->
+            errorMessage = formatSonoraError(err, strings)
+        }
+        loading = false
+    }
+
+    val resolvedArtist = detail?.artist ?: artist
+    val topTracks = detail?.topTracks.orEmpty()
+    val albums = detail?.albums.orEmpty()
+    val artworkUri = remember(resolvedArtist.artworkUrl, artist.artworkUrl) {
+        (resolvedArtist.artworkUrl ?: artist.artworkUrl)?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        DetailTopBar(title = strings.artistDetailTitle, onBack = onBack)
+        HorizontalDivider(color = SonoraRowDivider, thickness = 1.dp)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = bottomPadding),
+        ) {
+            item(key = "remote_artist_header") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RemoteArtistAvatar(
+                        name = resolvedArtist.name,
+                        artworkUri = artworkUri,
+                        size = 76.dp,
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = resolvedArtist.name,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SonoraTextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val sub = resolvedArtist.subtitle.ifBlank { artist.subtitle }
+                        val meta = buildString {
+                            if (sub.isNotBlank()) append(sub)
+                            if (albums.isNotEmpty()) {
+                                if (isNotEmpty()) append(" · ")
+                                append(strings.formatAlbumsCount(albums.size))
+                            }
+                        }
+                        if (meta.isNotEmpty()) {
+                            Text(
+                                text = meta,
+                                fontSize = 13.sp,
+                                color = SonoraTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (topTracks.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            PlayAllButton(onClick = { onPlayTrack(topTracks, 0) })
+                        }
+                    }
+                }
+                HorizontalDivider(color = SonoraRowDivider, thickness = 0.5.dp)
+            }
+
+            when {
+                loading && detail == null -> {
+                    item(key = "remote_artist_loading") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 48.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.dp,
+                                color = SonoraTextPrimary,
+                            )
+                        }
+                    }
+                }
+
+                errorMessage != null && detail == null -> {
+                    item(key = "remote_artist_error") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 48.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = errorMessage.orEmpty(),
+                                fontSize = 13.sp,
+                                color = SonoraTextSecondary,
+                                textAlign = TextAlign.Center,
+                            )
+                            OutlinedButton(
+                                onClick = { reloadNonce++ },
+                                border = BorderStroke(1.dp, SonoraBorder),
+                            ) {
+                                Text(strings.retryAction, color = SonoraTextPrimary)
+                            }
+                        }
+                    }
+                }
+
+                topTracks.isEmpty() && albums.isEmpty() -> {
+                    item(key = "remote_artist_empty") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 48.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = strings.remoteEmptyLibrary,
+                                fontSize = 13.sp,
+                                color = SonoraTextSecondary,
+                            )
+                        }
+                    }
+                }
+
+                else -> {
+                    if (topTracks.isNotEmpty()) {
+                        item(key = "artist_tracks_header") {
+                            Text(
+                                text = strings.libraryTabTracks,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SonoraTextPrimary,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            )
+                        }
+                        itemsIndexed(topTracks, key = { idx, tr -> "ar_tr_${tr.id}_$idx" }) { index, track ->
+                            val isCurrent = nowPlayingId == track.id
+                            RemoteTrackRow(
+                                index = index + 1,
+                                track = track,
+                                showIndex = showTrackNumbers,
+                                compact = compactRows,
+                                showCover = showCovers,
+                                isCurrent = isCurrent,
+                                isPlaying = isCurrent && isPlaying,
+                                isResolving = resolvingTrackId == track.id,
+                                onClick = { onPlayTrack(topTracks, index) },
+                                onMenuClick = onTrackMenuClick?.let { handler -> { handler(track) } },
+                            )
+                            if (index < topTracks.lastIndex) {
+                                HorizontalDivider(
+                                    color = SonoraRowDivider,
+                                    thickness = 0.5.dp,
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    if (albums.isNotEmpty()) {
+                        item(key = "artist_albums_header") {
+                            Text(
+                                text = strings.libraryTabAlbums,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SonoraTextPrimary,
+                                modifier = Modifier.padding(
+                                    start = 14.dp,
+                                    end = 14.dp,
+                                    top = 18.dp,
+                                    bottom = 10.dp,
+                                ),
+                            )
+                        }
+                        val rows = albums.chunked(2)
+                        itemsIndexed(rows, key = { idx, _ -> "ar_alb_row_$idx" }) { _, rowAlbums ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp)
+                                    .padding(bottom = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                rowAlbums.forEach { album ->
+                                    RemoteAlbumGridCard(
+                                        album = album,
+                                        onClick = { onAlbumClick(album) },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                if (rowAlbums.size == 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
                         }
                     }
                 }

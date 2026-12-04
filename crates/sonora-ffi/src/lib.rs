@@ -11,7 +11,10 @@ pub use auth::{
 };
 pub use lyrics::{LyricsData, LyricsLine};
 pub use playlists::PlaylistRecord;
-pub use provider::{RemotePlaylist, RemoteTrack, SonoraError, StreamInfo};
+pub use provider::{
+    RemoteAlbum, RemoteArtist, RemoteArtistDetail, RemotePlaylist, RemoteSearchResults,
+    RemoteTrack, SonoraError, StreamInfo,
+};
 
 uniffi::setup_scaffolding!();
 
@@ -232,6 +235,33 @@ pub fn search_provider_tracks(
     query: String,
 ) -> Result<Vec<RemoteTrack>, SonoraError> {
     provider::search_provider_tracks_impl(&data_dir, &provider, &query)
+}
+
+#[uniffi::export]
+pub fn search_provider(
+    data_dir: String,
+    provider: String,
+    query: String,
+) -> Result<RemoteSearchResults, SonoraError> {
+    provider::search_provider_impl(&data_dir, &provider, &query)
+}
+
+#[uniffi::export]
+pub fn fetch_provider_album_tracks(
+    data_dir: String,
+    provider: String,
+    album_id: String,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    provider::fetch_provider_album_tracks_impl(&data_dir, &provider, &album_id)
+}
+
+#[uniffi::export]
+pub fn fetch_provider_artist_detail(
+    data_dir: String,
+    provider: String,
+    artist_id: String,
+) -> Result<RemoteArtistDetail, SonoraError> {
+    provider::fetch_provider_artist_detail_impl(&data_dir, &provider, &artist_id)
 }
 
 #[uniffi::export]
