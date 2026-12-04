@@ -1,0 +1,242 @@
+package io.github.pzwt4cc.sonora_android.data
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+
+private const val LATEST_RELEASE_API = "https://api.github.com/repos/pzwt4cc/sonora-android/releases/latest"
+private const val USER_AGENT = "Sonora-Android"
+
+internal data class AppReleaseInfo(
+    val tagName: String,
+    val version: String,
+    val apkUrl: String,
+    val sizeBytes: Long,
+)
+
+internal sealed interface AppUpdateStatus {
+    data object Idle : AppUpdateStatus
+    data object Checking : AppUpdateStatus
+    data class UpToDate(val currentVersion: String) : AppUpdateStatus
+    data class Available(val release: AppReleaseInfo) : AppUpdateStatus
+    data class Downloading(val release: AppReleaseInfo, val progress: Float?) : AppUpdateStatus
+    data class ReadyToInstall(val release: AppReleaseInfo, val apkFile: File) : AppUpdateStatus
+    data object Failed : AppUpdateStatus
+}
+
+private data class ParsedVersion(
+    val parts: List<Int>,
+    val isPreRelease: Boolean,
+)
+
+private fun parseVersion(raw: String): ParsedVersion {
+    val cleaned = raw.trim().removePrefix("v").removePrefix("V")
+    val dashIndex = cleaned.indexOf('-')
+    val core = if (dashIndex >= 0) cleaned.substring(0, dashIndex) else cleaned
+    val pre = if (dashIndex >= 0) cleaned.substring(dashIndex + 1).trim() else ""
+    val parts = core.split('.').map { segment ->
+        segment.takeWhile { it.isDigit() }.toIntOrNull() ?: 0
+    }
+    return ParsedVersion(parts = parts, isPreRelease = pre.isNotEmpty())
+}
+
+internal fun isNewerVersion(remote: String, current: String): Boolean {
+    val r = parseVersion(remote)
+    val c = parseVersion(current)
+    val len = maxOf(r.parts.size, c.parts.size)
+    for (i in 0 until len) {
+        val rv = r.parts.getOrElse(i) { 0 }
+        val cv = c.parts.getOrElse(i) { 0 }
+        if (rv != cv) return rv > cv
+    }
+    return c.isPreRelease && !r.isPreRelease
+}
+
+internal fun cachedReleaseApk(context: Context, release: AppReleaseInfo): File? {
+    val dir = File(context.cacheDir, "updates")
+    val file = File(dir, "sonora-${release.version}.apk")
+    if (!file.isFile) return null
+    if (release.sizeBytes > 0L && file.length() != release.sizeBytes) return null
+    return file.takeIf { it.length() > 0L }
+}
+
+internal suspend fun checkLatestRelease(currentVersion: String): AppUpdateStatus =
+    withContext(Dispatchers.IO) {
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL(LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 15_000
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", USER_AGENT)
+            }
+            val code = conn.responseCode
+            if (code == HttpURLConnection.HTTP_NOT_FOUND) {
+                return@withContext AppUpdateStatus.UpToDate(currentVersion)
+            }
+            if (code !in 200..299) {
+                return@withContext AppUpdateStatus.Failed
+            }
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val json = JSONObject(body)
+            val tagName = json.optString("tag_name").trim()
+            if (tagName.isEmpty()) {
+                return@withContext AppUpdateStatus.UpToDate(currentVersion)
+            }
+            val version = tagName.removePrefix("v").removePrefix("V")
+            if (!isNewerVersion(tagName, currentVersion)) {
+                return@withContext AppUpdateStatus.UpToDate(currentVersion)
+            }
+            val assets = json.optJSONArray("assets") ?: JSONArray()
+            var fallbackAsset: JSONObject? = null
+            var preferredAsset: JSONObject? = null
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val name = asset.optString("name")
+                if (!name.endsWith(".apk", ignoreCase = true)) continue
+                if (fallbackAsset == null) fallbackAsset = asset
+                if (name.contains("arm64", ignoreCase = true)) {
+                    preferredAsset = asset
+                    break
+                }
+            }
+            val chosen = preferredAsset ?: fallbackAsset
+            val apkUrl = chosen?.optString("browser_download_url").orEmpty().trim()
+            if (apkUrl.isEmpty()) {
+                return@withContext AppUpdateStatus.UpToDate(currentVersion)
+            }
+            val sizeBytes = chosen?.optLong("size", -1L) ?: -1L
+            AppUpdateStatus.Available(
+                AppReleaseInfo(
+                    tagName = tagName,
+                    version = version,
+                    apkUrl = apkUrl,
+                    sizeBytes = sizeBytes,
+                ),
+            )
+        } catch (_: Throwable) {
+            AppUpdateStatus.Failed
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+internal suspend fun downloadReleaseApk(
+    context: Context,
+    release: AppReleaseInfo,
+    onProgress: (Float?) -> Unit,
+): Result<File> = withContext(Dispatchers.IO) {
+    runCatching {
+        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+        val finalFile = File(dir, "sonora-${release.version}.apk")
+        if (release.sizeBytes > 0L && finalFile.isFile && finalFile.length() == release.sizeBytes) {
+            return@runCatching finalFile
+        }
+        dir.listFiles()?.forEach { existing ->
+            if (existing.name != finalFile.name) {
+                existing.delete()
+            }
+        }
+        val partFile = File(dir, "sonora-${release.version}.apk.part")
+        partFile.delete()
+
+        var currentUrl = release.apkUrl
+        var conn: HttpURLConnection? = null
+        try {
+            var redirects = 0
+            while (true) {
+                conn?.disconnect()
+                conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 15_000
+                    readTimeout = 30_000
+                    instanceFollowRedirects = false
+                    setRequestProperty("User-Agent", USER_AGENT)
+                }
+                val status = conn.responseCode
+                if (status in 300..399) {
+                    val location = conn.getHeaderField("Location").orEmpty()
+                    if (location.isBlank() || redirects >= 5) {
+                        error("Too many redirects ($status)")
+                    }
+                    currentUrl = URL(URL(currentUrl), location).toString()
+                    redirects++
+                    continue
+                }
+                if (status !in 200..299) {
+                    error("HTTP $status")
+                }
+                break
+            }
+
+            val totalBytes = conn!!.contentLengthLong.takeIf { it > 0L } ?: release.sizeBytes
+            var downloaded = 0L
+            withContext(Dispatchers.Main) { onProgress(if (totalBytes > 0L) 0f else null) }
+
+            conn.inputStream.use { input ->
+                FileOutputStream(partFile).use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    var lastReportedPct = -1
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+                        if (totalBytes > 0L) {
+                            val pct = ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                            if (pct != lastReportedPct) {
+                                lastReportedPct = pct
+                                withContext(Dispatchers.Main) { onProgress(downloaded.toFloat() / totalBytes.toFloat()) }
+                            }
+                        }
+                    }
+                    output.fd.sync()
+                }
+            }
+            if (downloaded <= 0L || (totalBytes > 0L && downloaded != totalBytes)) {
+                partFile.delete()
+                error("Incomplete download ($downloaded / $totalBytes)")
+            }
+            finalFile.delete()
+            check(partFile.renameTo(finalFile)) { "Failed to finalize update file" }
+            finalFile
+        } finally {
+            conn?.disconnect()
+        }
+    }
+}
+
+internal fun launchApkInstall(context: Context, apkFile: File): Boolean {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+        !context.packageManager.canRequestPackageInstalls()
+    ) {
+        val settingsIntent = Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:${context.packageName}"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(settingsIntent)
+        return false
+    }
+    val uri = FileProvider.getUriForFile(
+        context,
+        "${context.packageName}.fileprovider",
+        apkFile,
+    )
+    val installIntent = Intent(Intent.ACTION_VIEW)
+        .setDataAndType(uri, "application/vnd.android.package-archive")
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    context.startActivity(installIntent)
+    return true
+}

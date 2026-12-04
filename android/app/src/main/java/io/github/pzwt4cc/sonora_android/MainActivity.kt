@@ -226,8 +226,13 @@ private fun SonoraLibraryScreen() {
     val permission = remember { audioPermission() }
 
     var settings by remember { mutableStateOf(SonoraPrefs.load(context)) }
-    var version by remember { mutableStateOf("Loading...") }
-    var storageStatus by remember { mutableStateOf("Checking...") }
+    val appVersion = remember(context) {
+        runCatching {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.1.0"
+        }.getOrDefault("0.1.0")
+    }
+    var updateStatus by remember { mutableStateOf<AppUpdateStatus>(AppUpdateStatus.Idle) }
     var signedInProviders by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showSettings by remember { mutableStateOf(false) }
     var showNowPlaying by remember { mutableStateOf(false) }
@@ -415,28 +420,77 @@ private fun SonoraLibraryScreen() {
         hasAudioPermission = granted
     }
 
-    LaunchedEffect(Unit) {
-        if (!hasAudioPermission) {
+    LaunchedEffect(settings.onboardingCompleted, settings.musicProvider) {
+        if (settings.onboardingCompleted && settings.musicProvider == PROVIDER_OFFLINE && !hasAudioPermission) {
             permissionLauncher.launch(permission)
         }
     }
 
     LaunchedEffect(dataDir) {
         val loaded = withContext(Dispatchers.IO) {
-            val v = runCatching { coreVersion() }.getOrElse { "FFI error: ${it.message}" }
-            val s = runCatching { checkStorage(dataDir) }.getOrElse { "FFI error: ${it.message}" }
+            runCatching { checkStorage(dataDir) }
             val pl = runCatching { getPlaylists(dataDir) }.getOrDefault(emptyList())
             val signed = runCatching {
                 getSignedInProviders(dataDir).mapTo(HashSet()) { it.provider }
             }.getOrDefault(emptySet())
-            listOf(v, s, pl, signed)
+            pl to signed
         }
-        version = loaded[0] as String
-        storageStatus = loaded[1] as String
-        @Suppress("UNCHECKED_CAST")
-        playlists = loaded[2] as List<PlaylistRecord>
-        @Suppress("UNCHECKED_CAST")
-        signedInProviders = loaded[3] as Set<String>
+        playlists = loaded.first
+        signedInProviders = loaded.second
+    }
+
+    fun checkForUpdates() {
+        if (updateStatus is AppUpdateStatus.Checking || updateStatus is AppUpdateStatus.Downloading) return
+        updateStatus = AppUpdateStatus.Checking
+        scope.launch {
+            val res = checkLatestRelease(appVersion)
+            updateStatus = if (res is AppUpdateStatus.Available) {
+                val cached = cachedReleaseApk(context, res.release)
+                if (cached != null) AppUpdateStatus.ReadyToInstall(res.release, cached) else res
+            } else {
+                res
+            }
+        }
+    }
+
+    fun installOrDownloadUpdate() {
+        val current = updateStatus
+        if (current is AppUpdateStatus.ReadyToInstall && current.apkFile.isFile) {
+            launchApkInstall(context, current.apkFile)
+            return
+        }
+        val release = (current as? AppUpdateStatus.Available)?.release
+            ?: (current as? AppUpdateStatus.ReadyToInstall)?.release
+            ?: return
+        val cached = cachedReleaseApk(context, release)
+        if (cached != null) {
+            updateStatus = AppUpdateStatus.ReadyToInstall(release, cached)
+            launchApkInstall(context, cached)
+            return
+        }
+        updateStatus = AppUpdateStatus.Downloading(release, 0f)
+        scope.launch {
+            val result = downloadReleaseApk(context, release) { progress ->
+                updateStatus = AppUpdateStatus.Downloading(release, progress)
+            }
+            result.onSuccess { file ->
+                updateStatus = AppUpdateStatus.ReadyToInstall(release, file)
+                launchApkInstall(context, file)
+            }.onFailure { err ->
+                updateStatus = AppUpdateStatus.Available(release)
+                Toast.makeText(
+                    context,
+                    err.localizedMessage ?: strings.updateStatusFailed,
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+
+    LaunchedEffect(settings.onboardingCompleted) {
+        if (settings.onboardingCompleted && settings.autoCheckUpdates && updateStatus is AppUpdateStatus.Idle) {
+            checkForUpdates()
+        }
     }
 
     LaunchedEffect(activeProvider.slug, isOnlineAuthorized) {
@@ -1257,6 +1311,29 @@ private fun SonoraLibraryScreen() {
         LocalAppStrings provides strings,
         LocalLayoutDirection provides layoutDirection,
     ) {
+    if (!settings.onboardingCompleted) {
+        WelcomeScreen(
+            dataDir = dataDir,
+            onSelectOffline = {
+                val updated = settings.copy(
+                    musicProvider = PROVIDER_OFFLINE,
+                    onboardingCompleted = true,
+                )
+                settings = updated
+                SonoraPrefs.save(context, updated)
+            },
+            onAuthenticated = { provider ->
+                signedInProviders = signedInProviders + provider.slug
+                val updated = settings.copy(
+                    musicProvider = provider.slug,
+                    onboardingCompleted = true,
+                )
+                settings = updated
+                SonoraPrefs.save(context, updated)
+                refreshSignedInProviders()
+            },
+        )
+    } else {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1438,6 +1515,8 @@ private fun SonoraLibraryScreen() {
                         },
                         libraryTabProgressProvider = libraryTabProgressProvider,
                         isRefreshing = isRefreshing,
+                        hasUpdateAvailable = updateStatus is AppUpdateStatus.Available ||
+                            updateStatus is AppUpdateStatus.ReadyToInstall,
                         onRefreshClick = {
                             if (showingOnlineLibrary) {
                                 if (!isRemoteBusy && !remotePlaylistsLoading) {
@@ -1843,8 +1922,10 @@ private fun SonoraLibraryScreen() {
                     SonoraPrefs.save(context, updated)
                 },
                 trackCount = visibleTracks.size,
-                coreVersion = version,
-                storageStatus = storageStatus,
+                appVersion = appVersion,
+                updateStatus = updateStatus,
+                onCheckUpdates = ::checkForUpdates,
+                onInstallUpdate = ::installOrDownloadUpdate,
                 onRescanLibrary = {
                     if (hasAudioPermission) {
                         localRefreshNonce++
@@ -2200,6 +2281,7 @@ private fun SonoraLibraryScreen() {
                 },
             )
         }
+    }
     }
     }
 }

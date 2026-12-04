@@ -262,6 +262,7 @@ internal fun LibraryTopBar(
     onSelectTab: (LibraryTab) -> Unit,
     libraryTabProgressProvider: (() -> Float)? = null,
     isRefreshing: Boolean,
+    hasUpdateAvailable: Boolean = false,
     onRefreshClick: () -> Unit,
     onSettingsClick: () -> Unit,
 ) {
@@ -338,12 +339,23 @@ internal fun LibraryTopBar(
                     onClick = onSettingsClick,
                     modifier = Modifier.size(36.dp),
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_sonora_settings),
-                        contentDescription = strings.settingsTitle,
-                        tint = SonoraTextSecondary,
-                        modifier = Modifier.size(20.dp),
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_sonora_settings),
+                            contentDescription = strings.settingsTitle,
+                            tint = SonoraTextSecondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        if (hasUpdateAvailable) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(SonoraTextPrimary),
+                            )
+                        }
+                    }
                 }
             }
         }

@@ -1,6 +1,7 @@
 package io.github.pzwt4cc.sonora_android.ui
 
 import io.github.pzwt4cc.sonora_android.R
+import io.github.pzwt4cc.sonora_android.data.AppUpdateStatus
 import io.github.pzwt4cc.sonora_android.i18n.AppLanguage
 import io.github.pzwt4cc.sonora_android.i18n.AppStrings
 import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
@@ -46,6 +47,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -93,6 +95,8 @@ private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
 private const val KEY_PAUSE_ON_NOISY = "pause_on_noisy"
 private const val KEY_MUSIC_PROVIDER = "music_provider"
 private const val KEY_APP_LANGUAGE = "app_language"
+private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
+private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
 
 internal const val PROVIDER_OFFLINE = "offline"
 
@@ -110,6 +114,25 @@ internal enum class MusicProviderOption(val slug: String, val displayName: Strin
 
     fun label(strings: AppStrings): String =
         if (this == Offline) strings.providerOfflineLabel else displayName
+
+    @DrawableRes
+    fun iconRes(): Int = when (this) {
+        Offline -> R.drawable.ic_sonora_music_note
+        YouTubeMusic -> R.drawable.ic_provider_youtube
+        Tidal -> R.drawable.ic_provider_tidal
+        Subsonic -> R.drawable.ic_provider_subsonic
+        Jellyfin -> R.drawable.ic_provider_jellyfin
+        Plex -> R.drawable.ic_provider_plex
+    }
+
+    fun brandColor(): Color = when (this) {
+        Offline -> SonoraTextPrimary
+        YouTubeMusic -> Color(0xFFFF0033)
+        Tidal -> SonoraTextPrimary
+        Subsonic -> Color(0xFFFFA31A)
+        Jellyfin -> Color(0xFF00A4DC)
+        Plex -> Color(0xFFE5A00D)
+    }
 
     companion object {
         fun fromSlug(slug: String?): MusicProviderOption =
@@ -129,6 +152,8 @@ internal data class SonoraSettingsState(
     val pauseOnNoisy: Boolean = true,
     val musicProvider: String = PROVIDER_OFFLINE,
     val appLanguage: String = AppLanguage.System.id,
+    val onboardingCompleted: Boolean = false,
+    val autoCheckUpdates: Boolean = true,
 )
 
 internal object SonoraPrefs {
@@ -140,6 +165,11 @@ internal object SonoraPrefs {
         val language = prefs.getString(KEY_APP_LANGUAGE, AppLanguage.System.id)
             ?.takeIf { it.isNotBlank() }
             ?: AppLanguage.System.id
+        val onboardingCompleted = if (prefs.contains(KEY_ONBOARDING_COMPLETED)) {
+            prefs.getBoolean(KEY_ONBOARDING_COMPLETED, false)
+        } else {
+            prefs.all.isNotEmpty()
+        }
         return SonoraSettingsState(
             hideShortTracks = prefs.getBoolean(KEY_HIDE_SHORT, false),
             showTrackNumbers = prefs.getBoolean(KEY_TRACK_NUMBERS, true),
@@ -152,6 +182,8 @@ internal object SonoraPrefs {
             pauseOnNoisy = prefs.getBoolean(KEY_PAUSE_ON_NOISY, true),
             musicProvider = MusicProviderOption.fromSlug(provider).slug,
             appLanguage = AppLanguage.fromId(language).id,
+            onboardingCompleted = onboardingCompleted,
+            autoCheckUpdates = prefs.getBoolean(KEY_AUTO_CHECK_UPDATES, true),
         )
     }
 
@@ -169,6 +201,8 @@ internal object SonoraPrefs {
             .putBoolean(KEY_PAUSE_ON_NOISY, state.pauseOnNoisy)
             .putString(KEY_MUSIC_PROVIDER, state.musicProvider)
             .putString(KEY_APP_LANGUAGE, state.appLanguage)
+            .putBoolean(KEY_ONBOARDING_COMPLETED, state.onboardingCompleted)
+            .putBoolean(KEY_AUTO_CHECK_UPDATES, state.autoCheckUpdates)
             .apply()
     }
 }
@@ -204,8 +238,10 @@ internal fun SettingsScreen(
     settings: SonoraSettingsState,
     onSettingsChange: (SonoraSettingsState) -> Unit,
     trackCount: Int,
-    coreVersion: String,
-    storageStatus: String,
+    appVersion: String,
+    updateStatus: AppUpdateStatus,
+    onCheckUpdates: () -> Unit,
+    onInstallUpdate: () -> Unit,
     onRescanLibrary: () -> Unit,
     onBack: () -> Unit,
     onSessionsChanged: () -> Unit = {},
@@ -217,13 +253,6 @@ internal fun SettingsScreen(
     var selectedTab by rememberSaveable { mutableStateOf(SettingsTabItem.General) }
     var signedInProviders by remember { mutableStateOf<Map<String, ProviderSessionSummary>>(emptyMap()) }
     var authTargetProvider by remember { mutableStateOf<MusicProviderOption?>(null) }
-
-    val appVersion = remember(context) {
-        runCatching {
-            @Suppress("DEPRECATION")
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.51.1"
-        }.getOrDefault("0.51.1")
-    }
 
     fun reloadSessions() {
         scope.launch {
@@ -543,22 +572,21 @@ internal fun SettingsScreen(
                         }
 
                         SettingsGroup(title = strings.updatesCoreGroup) {
-                            SettingsValueRow(
-                                label = strings.appVersionLabel,
-                                value = appVersion,
-                                tabular = true,
+                            UpdateVersionRow(
+                                appVersion = appVersion,
+                                status = updateStatus,
+                                strings = strings,
+                                onCheckUpdates = onCheckUpdates,
+                                onInstallUpdate = onInstallUpdate,
                             )
                             SettingsDivider()
-                            SettingsValueRow(
-                                label = strings.rustCoreLabel,
-                                value = coreVersion,
-                                tabular = false,
-                            )
-                            SettingsDivider()
-                            SettingsValueRow(
-                                label = strings.sqliteStorageLabel,
-                                value = storageStatus,
-                                tabular = false,
+                            SettingsSwitchRow(
+                                title = strings.autoCheckUpdatesTitle,
+                                subtitle = null,
+                                checked = settings.autoCheckUpdates,
+                                onCheckedChange = {
+                                    onSettingsChange(settings.copy(autoCheckUpdates = it))
+                                },
                             )
                         }
 
@@ -879,11 +907,7 @@ private fun ProviderListSection(
         MusicProviderOption.entries.forEachIndexed { index, option ->
             val selected = option == selectedProvider
             val session = signedInProviders[option.slug]
-            val iconRes = if (option == MusicProviderOption.Offline) {
-                R.drawable.ic_sonora_music_note
-            } else {
-                R.drawable.ic_sonora_external_link
-            }
+
             val subtitle = when {
                 selected && session != null -> listOfNotNull(
                     strings.providerActiveStatus,
@@ -916,11 +940,18 @@ private fun ProviderListSection(
                         .border(1.dp, SonoraBorder, RoundedCornerShape(7.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
+                    val iconTint = if (option == MusicProviderOption.Offline) {
+                        if (selected) SonoraTextPrimary else SonoraTextSecondary
+                    } else if (selected || session != null) {
+                        option.brandColor()
+                    } else {
+                        option.brandColor().copy(alpha = 0.78f)
+                    }
                     Icon(
-                        painter = painterResource(iconRes),
+                        painter = painterResource(option.iconRes()),
                         contentDescription = null,
-                        tint = if (selected) SonoraTextPrimary else SonoraTextSecondary,
-                        modifier = Modifier.size(16.dp),
+                        tint = iconTint,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
 
@@ -1096,7 +1127,7 @@ private fun SettingsDivider() {
 @Composable
 private fun SettingsSwitchRow(
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     checked: Boolean,
     enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit,
@@ -1125,11 +1156,13 @@ private fun SettingsSwitchRow(
                 fontWeight = FontWeight.Medium,
                 color = if (enabled) SonoraTextPrimary else SonoraTextSecondary,
             )
-            Text(
-                text = subtitle,
-                fontSize = 12.sp,
-                color = if (enabled) SonoraTextSecondary else SonoraTextMuted,
-            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    fontSize = 12.sp,
+                    color = if (enabled) SonoraTextSecondary else SonoraTextMuted,
+                )
+            }
         }
         Switch(
             checked = checked,
@@ -1201,31 +1234,111 @@ private fun SettingsActionRow(
 }
 
 @Composable
-private fun SettingsValueRow(
-    label: String,
-    value: String,
-    tabular: Boolean,
+private fun UpdateVersionRow(
+    appVersion: String,
+    status: AppUpdateStatus,
+    strings: AppStrings,
+    onCheckUpdates: () -> Unit,
+    onInstallUpdate: () -> Unit,
 ) {
+    val statusText = when (status) {
+        AppUpdateStatus.Idle -> strings.updateStatusNever
+        AppUpdateStatus.Checking -> strings.updateStatusChecking
+        is AppUpdateStatus.UpToDate -> strings.updateStatusLatest(status.currentVersion)
+        is AppUpdateStatus.Available -> strings.updateStatusFound(status.release.version)
+        is AppUpdateStatus.Downloading -> {
+            val base = strings.updateDownloading(status.release.version)
+            val pct = status.progress?.let { (it * 100f).toInt().coerceIn(0, 100) }
+            if (pct != null) "$base ($pct%)" else base
+        }
+        is AppUpdateStatus.ReadyToInstall -> strings.updateReady(status.release.version)
+        AppUpdateStatus.Failed -> strings.updateStatusFailed
+    }
+    val hasInstallable = status is AppUpdateStatus.Available || status is AppUpdateStatus.ReadyToInstall
+    val isBusy = status is AppUpdateStatus.Checking || status is AppUpdateStatus.Downloading
+    val actionLabel = if (hasInstallable) strings.updateNowAction else strings.checkUpdatesAction
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            text = label,
-            fontSize = 12.sp,
-            color = SonoraTextMuted,
-        )
-        Text(
-            text = value,
-            style = TextStyle(
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                fontFeatureSettings = if (tabular) "tnum" else null,
-            ),
-            color = SonoraTextPrimary,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = strings.versionTitle(appVersion),
+                    style = TextStyle(
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = SonoraTextPrimary,
+                )
+                Text(
+                    text = statusText,
+                    fontSize = 12.sp,
+                    color = if (hasInstallable) SonoraTextPrimary.copy(alpha = 0.85f) else SonoraTextSecondary,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (hasInstallable) SonoraTextPrimary else SonoraSurface)
+                    .then(
+                        if (hasInstallable) {
+                            Modifier
+                        } else {
+                            Modifier.border(1.dp, SonoraBorder, RoundedCornerShape(6.dp))
+                        },
+                    )
+                    .clickable(enabled = !isBusy) {
+                        if (hasInstallable) onInstallUpdate() else onCheckUpdates()
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = actionLabel,
+                    fontSize = 12.sp,
+                    fontWeight = if (hasInstallable) FontWeight.SemiBold else FontWeight.Medium,
+                    color = when {
+                        hasInstallable -> SonoraBg
+                        isBusy -> SonoraTextMuted
+                        else -> SonoraTextPrimary
+                    },
+                )
+            }
+        }
+        if (status is AppUpdateStatus.Downloading) {
+            val progress = status.progress
+            if (progress != null) {
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                    color = SonoraTextPrimary,
+                    trackColor = SonoraMuted,
+                )
+            } else {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                    color = SonoraTextPrimary,
+                    trackColor = SonoraMuted,
+                )
+            }
+        }
     }
 }
 
