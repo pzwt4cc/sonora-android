@@ -129,7 +129,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.sonora_ffi.AudioTags
+import uniffi.sonora_ffi.SonoraException
 import uniffi.sonora_ffi.PlaylistRecord
 import uniffi.sonora_ffi.RemoteAlbum
 import uniffi.sonora_ffi.RemoteArtist
@@ -170,8 +172,18 @@ private fun hasValidatedInternet(cm: ConnectivityManager?): Boolean {
     cm ?: return false
     val network = cm.activeNetwork ?: return false
     val caps = cm.getNetworkCapabilities(network) ?: return false
+    val notSuspended = Build.VERSION.SDK_INT < Build.VERSION_CODES.P ||
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)
     return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
+        notSuspended
+}
+
+private fun isRemoteConnectivityFailure(err: Throwable): Boolean = when (err) {
+    is SonoraException.AuthExpired,
+    is SonoraException.NotSignedIn,
+    is SonoraException.UnsupportedProvider -> false
+    else -> true
 }
 
 @Composable
@@ -462,7 +474,8 @@ private fun SonoraLibraryScreen(
     }
     val isOnlineAuthorized = activeProvider != MusicProviderOption.Offline &&
         activeProvider.slug in signedInProviders
-    val isRemoteMode = isOnlineAuthorized
+    var isLocalFallback by remember { mutableStateOf(false) }
+    val isRemoteMode = isOnlineAuthorized && (settings.offlineMode || (isNetworkOnline && !isLocalFallback))
     val showingOnlineLibrary = isRemoteMode && canUseNetwork
     val showingRemoteOffline = isRemoteMode && !canUseNetwork
     val downloadedForProvider = remember(downloadedEntries, activeProvider.slug) {
@@ -824,6 +837,29 @@ private fun SonoraLibraryScreen(
         }
     }
 
+    LaunchedEffect(activeProvider.slug, settings.offlineMode) {
+        isLocalFallback = isOnlineAuthorized && !settings.offlineMode && !isNetworkOnline
+    }
+
+    LaunchedEffect(isOnlineAuthorized, isNetworkOnline, settings.offlineMode) {
+        if (!isOnlineAuthorized || settings.offlineMode) {
+            isLocalFallback = false
+        } else if (!isNetworkOnline) {
+            isLocalFallback = true
+        }
+    }
+
+    LaunchedEffect(mainSection) {
+        if (mainSection == MainSection.Home &&
+            isOnlineAuthorized &&
+            !settings.offlineMode &&
+            isNetworkOnline &&
+            isLocalFallback
+        ) {
+            isLocalFallback = false
+        }
+    }
+
     LaunchedEffect(showingOnlineLibrary) {
         if (!showingOnlineLibrary) {
             remoteLoading = false
@@ -838,28 +874,74 @@ private fun SonoraLibraryScreen(
         remoteLoading = true
         remotePlaylistsLoading = true
         remoteError = null
-        val (libResult, playlistsResult) = withContext(Dispatchers.IO) {
-            val libDeferred = async {
-                runCatching { fetchProviderLibrary(dataDir, activeProvider.slug) }
-            }
-            val playlistsDeferred = async {
-                runCatching { fetchProviderPlaylists(dataDir, activeProvider.slug) }
-            }
-            libDeferred.await() to playlistsDeferred.await()
+        val libDeferred = scope.async(Dispatchers.IO) {
+            runCatching { fetchProviderLibrary(dataDir, activeProvider.slug) }
         }
-        libResult.onSuccess { fetched ->
-            remoteLibraryTracks = fetched
-        }.onFailure { err ->
-            val msg = formatSonoraError(err, strings)
-            remoteError = msg
-            if (remoteLibraryTracks.isNotEmpty()) {
-                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        val playlistsDeferred = scope.async(Dispatchers.IO) {
+            runCatching { fetchProviderPlaylists(dataDir, activeProvider.slug) }
+        }
+        val libResult = try {
+            withTimeoutOrNull(12_000L) { libDeferred.await() }
+        } catch (ce: CancellationException) {
+            libDeferred.cancel()
+            playlistsDeferred.cancel()
+            throw ce
+        }
+        if (libResult == null) {
+            libDeferred.cancel()
+            playlistsDeferred.cancel()
+            remoteLoading = false
+            remotePlaylistsLoading = false
+            if (!settings.offlineMode) {
+                isLocalFallback = true
+            } else {
+                remoteError = strings.remoteLoading
             }
+            return@LaunchedEffect
+        }
+        val libFailure = libResult.exceptionOrNull()
+        if (libFailure != null) {
+            playlistsDeferred.cancel()
+            val msg = formatSonoraError(libFailure, strings)
+            remoteLoading = false
+            remotePlaylistsLoading = false
+            if (!settings.offlineMode && isRemoteConnectivityFailure(libFailure)) {
+                if (remoteLibraryTracks.isNotEmpty()) {
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+                isLocalFallback = true
+            } else {
+                remoteError = msg
+                if (remoteLibraryTracks.isNotEmpty()) {
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+            return@LaunchedEffect
+        }
+        val fetchedTracks = libResult.getOrDefault(emptyList())
+        remoteLibraryTracks = fetchedTracks
+        remoteLoading = false
+        val playlistsResult = try {
+            withTimeoutOrNull(8_000L) { playlistsDeferred.await() }
+        } catch (ce: CancellationException) {
+            playlistsDeferred.cancel()
+            throw ce
+        }
+        if (playlistsResult == null) {
+            playlistsDeferred.cancel()
+            remotePlaylistsLoading = false
+            if (fetchedTracks.isEmpty() && !settings.offlineMode) {
+                isLocalFallback = true
+            }
+            return@LaunchedEffect
         }
         playlistsResult.onSuccess { fetchedPlaylists ->
             remotePlaylists = fetchedPlaylists
+        }.onFailure { err ->
+            if (fetchedTracks.isEmpty() && !settings.offlineMode && isRemoteConnectivityFailure(err)) {
+                isLocalFallback = true
+            }
         }
-        remoteLoading = false
         remotePlaylistsLoading = false
     }
 
@@ -2852,6 +2934,8 @@ private fun SonoraLibraryScreen(
                                             remoteRefreshNonce++
                                         }
                                     }
+                                } else if (isOnlineAuthorized && !settings.offlineMode && mainSection == MainSection.Home && isNetworkOnline) {
+                                    isLocalFallback = false
                                 } else if (!isLocalRefreshing) {
                                     if (hasAudioPermission) {
                                         localRefreshNonce++
@@ -2922,6 +3006,14 @@ private fun SonoraLibraryScreen(
                     SonoraBottomBar(
                         selectedSection = mainSection,
                         onSelectSection = { section ->
+                            if (section == MainSection.Home &&
+                                isOnlineAuthorized &&
+                                !settings.offlineMode &&
+                                isNetworkOnline &&
+                                isLocalFallback
+                            ) {
+                                isLocalFallback = false
+                            }
                             if (section != mainSection || detailStack.isNotEmpty() || searchQuery.isNotEmpty() || searchExpanded) {
                                 mainSection = section
                                 detailStack = emptyList()

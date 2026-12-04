@@ -202,6 +202,7 @@ pub(crate) fn http_client() -> Result<&'static reqwest::blocking::Client, String
 
             reqwest::blocking::Client::builder()
                 .use_preconfigured_tls(tls)
+                .connect_timeout(Duration::from_secs(6))
                 .timeout(Duration::from_secs(20))
                 .build()
                 .ok()
