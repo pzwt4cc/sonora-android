@@ -70,8 +70,8 @@
 
 Download the `.apk` file (`sonora-android-v*-arm64-v8a.apk`) from [Releases](https://github.com/pzwt4cc/sonora-android/releases) — skip the `.apk.sha256` file unless you want to verify the checksum.
 
-- **Android version**: Android 8.0 Oreo (API 26) or higher (tested up to Android 15 / API 35).
-- **Architecture**: `arm64-v8a` (64-bit ARM devices).
+- **Supported Android versions**: **Android 8.0 Oreo through Android 15+** (API 26–35+). A single APK covers all of these versions; Android 7.1 and older are not supported.
+- **CPU architecture**: `arm64-v8a` (64-bit ARM — most smartphones from ~2017–2018 onward; 32-bit `armeabi-v7a` and `x86_64` emulators are not supported).
 
 ## Building from source
 
