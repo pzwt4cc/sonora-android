@@ -2,6 +2,7 @@ package io.github.pzwt4cc.sonora_android
 
 import io.github.pzwt4cc.sonora_android.data.*
 import io.github.pzwt4cc.sonora_android.i18n.*
+import io.github.pzwt4cc.sonora_android.player.AudioRouteMonitor
 import io.github.pzwt4cc.sonora_android.player.PlaybackService
 import io.github.pzwt4cc.sonora_android.ui.*
 import android.Manifest
@@ -63,6 +64,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -109,6 +111,10 @@ import uniffi.sonora_ffi.checkStorage
 import uniffi.sonora_ffi.coreVersion
 import uniffi.sonora_ffi.createPlaylist
 import uniffi.sonora_ffi.deletePlaylist
+import uniffi.sonora_ffi.eqGetState
+import uniffi.sonora_ffi.eqReadFdLoudness
+import uniffi.sonora_ffi.eqSetNormalisation
+import uniffi.sonora_ffi.eqSetTrackLoudness
 import uniffi.sonora_ffi.fetchProviderLibrary
 import uniffi.sonora_ffi.fetchProviderPlaylists
 import uniffi.sonora_ffi.fetchUpNextTracks
@@ -236,6 +242,8 @@ private fun SonoraLibraryScreen() {
     var updateStatus by remember { mutableStateOf<AppUpdateStatus>(AppUpdateStatus.Idle) }
     var signedInProviders by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showSettings by remember { mutableStateOf(false) }
+    var showEqualizer by remember { mutableStateOf(false) }
+    var eqEnabled by remember { mutableStateOf(false) }
     var showNowPlaying by remember { mutableStateOf(false) }
     var showNowPlayingLyrics by remember { mutableStateOf(false) }
     var miniPlayerArtBounds by remember { mutableStateOf<Rect?>(null) }
@@ -427,17 +435,52 @@ private fun SonoraLibraryScreen() {
         }
     }
 
+    val routeAppliedSnapshot by AudioRouteMonitor.appliedSnapshot.collectAsState()
+    var loudnessJob by remember { mutableStateOf<Job?>(null) }
+
+    fun syncLocalTrackLoudness(uri: Uri?) {
+        val raw = uri?.toString().orEmpty()
+        if (!raw.startsWith("content://") && !raw.startsWith("file://")) return
+        loudnessJob?.cancel()
+        loudnessJob = scope.launch {
+            val info = withContext(Dispatchers.IO) {
+                runCatching {
+                    val pfd = context.contentResolver.openFileDescriptor(uri!!, "r")
+                        ?: return@runCatching null
+                    val fd = try {
+                        pfd.detachFd()
+                    } catch (err: Throwable) {
+                        runCatching { pfd.close() }
+                        throw err
+                    }
+                    eqReadFdLoudness(fd)
+                }.getOrNull()
+            }
+            withContext(Dispatchers.IO) {
+                runCatching { eqSetTrackLoudness(dataDir, info?.lufs, info?.peak) }
+            }
+        }
+    }
+
     LaunchedEffect(dataDir) {
+        AudioRouteMonitor.ensureStarted(context, dataDir)
         val loaded = withContext(Dispatchers.IO) {
             runCatching { checkStorage(dataDir) }
+            runCatching { eqSetNormalisation(dataDir, settings.normalizeLoudness) }
             val pl = runCatching { getPlaylists(dataDir) }.getOrDefault(emptyList())
             val signed = runCatching {
                 getSignedInProviders(dataDir).mapTo(HashSet()) { it.provider }
             }.getOrDefault(emptySet())
-            pl to signed
+            val eqOn = runCatching { eqGetState(dataDir).enabled }.getOrDefault(false)
+            Triple(pl, signed, eqOn)
         }
         playlists = loaded.first
         signedInProviders = loaded.second
+        eqEnabled = loaded.third
+    }
+
+    LaunchedEffect(routeAppliedSnapshot) {
+        routeAppliedSnapshot?.let { eqEnabled = it.enabled }
     }
 
     fun checkForUpdates(force: Boolean = true) {
@@ -634,7 +677,9 @@ private fun SonoraLibraryScreen() {
 
         fun syncPlaybackState(mc: MediaController) {
             isPlaying = mc.isPlaying
-            nowPlaying = mc.currentMediaItem?.toNowPlaying()
+            val currentItem = mc.currentMediaItem
+            nowPlaying = currentItem?.toNowPlaying()
+            syncLocalTrackLoudness(currentItem?.localConfiguration?.uri)
             positionMs = mc.currentPosition.coerceAtLeast(0L)
             durationMs = mc.duration.takeIf { it > 0L } ?: 0L
             shuffleEnabled = mc.shuffleModeEnabled
@@ -671,6 +716,7 @@ private fun SonoraLibraryScreen() {
                 if (mediaItem != null) {
                     val rawUri = mediaItem.localConfiguration?.uri?.toString().orEmpty()
                     if (rawUri.startsWith("content://") || rawUri.startsWith("file://")) {
+                        syncLocalTrackLoudness(mediaItem.localConfiguration?.uri)
                         playHistory = PlayHistoryStore.record(
                             context = context,
                             id = mediaItem.mediaId,
@@ -868,6 +914,12 @@ private fun SonoraLibraryScreen() {
                     resolveTrackStream(track.id, track.provider)
                 }
                 PlaybackService.registerStreamHeaders(streamInfo.url, streamInfo.headers)
+                loudnessJob?.cancel()
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        eqSetTrackLoudness(dataDir, streamInfo.loudnessLufs, streamInfo.loudnessPeak)
+                    }
+                }
                 val metadata = MediaMetadata.Builder()
                     .setTitle(track.title)
                     .setArtist(track.artist.ifBlank { null })
@@ -1992,8 +2044,14 @@ private fun SonoraLibraryScreen() {
             SettingsScreen(
                 settings = settings,
                 onSettingsChange = { updated ->
+                    val normChanged = updated.normalizeLoudness != settings.normalizeLoudness
                     settings = updated
                     SonoraPrefs.save(context, updated)
+                    if (normChanged) {
+                        scope.launch(Dispatchers.IO) {
+                            runCatching { eqSetNormalisation(dataDir, updated.normalizeLoudness) }
+                        }
+                    }
                 },
                 trackCount = visibleTracks.size,
                 appVersion = appVersion,
@@ -2009,6 +2067,8 @@ private fun SonoraLibraryScreen() {
                 },
                 onBack = { showSettings = false },
                 onSessionsChanged = ::refreshSignedInProviders,
+                eqEnabled = eqEnabled,
+                onOpenEqualizer = { showEqualizer = true },
             )
         }
 
@@ -2094,6 +2154,10 @@ private fun SonoraLibraryScreen() {
                     onToggleShuffle = ::toggleShuffle,
                     onCycleRepeat = ::cycleRepeat,
                     onOpenQueue = { showQueue = true },
+                    eqEnabled = eqEnabled,
+                    onOpenEqualizer = { showEqualizer = true },
+                    dataDir = dataDir,
+                    visualizerStyle = settings.visualizerStyle,
                     onArtistClick = if (current.artist.isNotBlank() && current.artist != "Unknown Artist") {
                         {
                             showNowPlaying = false
@@ -2222,6 +2286,18 @@ private fun SonoraLibraryScreen() {
                     playRemoteTrack(merged, startAt)
                 },
                 onAppendSimilarTrack = ::addToQueueRemote,
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showEqualizer,
+            enter = slideInVertically(initialOffsetY = { it / 6 }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it / 6 }) + fadeOut(),
+        ) {
+            EqualizerScreen(
+                dataDir = dataDir,
+                onBack = { showEqualizer = false },
+                onStateUpdated = { eqEnabled = it },
             )
         }
 

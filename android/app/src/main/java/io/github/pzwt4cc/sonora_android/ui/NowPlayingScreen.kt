@@ -2,6 +2,7 @@ package io.github.pzwt4cc.sonora_android.ui
 
 import io.github.pzwt4cc.sonora_android.R
 import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
+import io.github.pzwt4cc.sonora_android.player.AudioRouteMonitor
 
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
@@ -83,6 +84,9 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -120,11 +124,15 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.sonora_ffi.LyricsData
+import uniffi.sonora_ffi.eqGetSpectrumBands
+import uniffi.sonora_ffi.eqSetSpectrumListening
 import uniffi.sonora_ffi.fetchLyrics
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -437,6 +445,10 @@ internal fun NowPlayingScreen(
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onOpenQueue: () -> Unit = {},
+    eqEnabled: Boolean = false,
+    onOpenEqualizer: () -> Unit = {},
+    dataDir: String = "",
+    visualizerStyle: String = VisualizerStyleOption.None.id,
     onArtistClick: (() -> Unit)? = null,
     onAlbumClick: (() -> Unit)? = null,
 ) {
@@ -759,6 +771,26 @@ internal fun NowPlayingScreen(
                         ),
                 )
             }
+
+            if (dataDir.isNotEmpty()) {
+                val resolvedVisualizerStyle = remember(visualizerStyle) {
+                    VisualizerStyleOption.fromId(visualizerStyle)
+                }
+                NowPlayingVisualizer(
+                    dataDir = dataDir,
+                    style = resolvedVisualizerStyle,
+                    isOpen = isOpen,
+                    isPlaying = isPlaying,
+                    accentColor = accentColor,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(140.dp)
+                        .graphicsLayer {
+                            alpha = (1f - lyricsProgress * 1.4f).coerceIn(0f, 1f)
+                        },
+                )
+            }
         }
 
         Column(
@@ -825,6 +857,37 @@ internal fun NowPlayingScreen(
                             )
                         }
                     }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(if (eqEnabled) accentColor.copy(alpha = 0.14f) else Color.Transparent)
+                        .then(
+                            if (eqEnabled) {
+                                Modifier.border(
+                                    1.dp,
+                                    accentColor.copy(alpha = 0.35f),
+                                    CircleShape,
+                                )
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onOpenEqualizer,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_sonora_equalizer),
+                        contentDescription = "Equalizer",
+                        tint = if (eqEnabled) accentColor else SonoraTextSecondary,
+                        modifier = Modifier.size(19.dp),
+                    )
                 }
 
                 Box(
@@ -1604,6 +1667,199 @@ private fun SonoraScrubber(
                     topLeft = Offset(0f, y),
                     size = Size(fillWidth, h),
                     cornerRadius = corner,
+                )
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun NowPlayingVisualizer(
+    dataDir: String,
+    style: VisualizerStyleOption,
+    isOpen: Boolean,
+    isPlaying: Boolean,
+    accentColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val active = isOpen && style != VisualizerStyleOption.None
+    val leftBands = remember { FloatArray(32) }
+    val rightBands = remember { FloatArray(32) }
+    val smoothLeft = remember { FloatArray(32) }
+    val smoothRight = remember { FloatArray(32) }
+    var presence by remember { mutableFloatStateOf(0f) }
+    var frameTick by remember { mutableLongStateOf(0L) }
+    val linePath = remember { Path() }
+    val fillPath = remember { Path() }
+    val wavePoints = remember { ArrayList<Offset>(36) }
+
+    DisposableEffect(dataDir, active) {
+        if (active) {
+            AudioRouteMonitor.syncVolume()
+            runCatching { eqSetSpectrumListening(dataDir, true) }
+        }
+        onDispose {
+            runCatching { eqSetSpectrumListening(dataDir, false) }
+        }
+    }
+
+    LaunchedEffect(dataDir, active, isPlaying) {
+        val showNow = active && isPlaying
+        if (!showNow && presence <= 0.002f) {
+            leftBands.fill(0f)
+            rightBands.fill(0f)
+            presence = 0f
+            frameTick++
+            return@LaunchedEffect
+        }
+        var lastNanos = 0L
+        while (true) {
+            var keepGoing = false
+            withFrameNanos { frameNanos ->
+                val dt = if (lastNanos == 0L) {
+                    0.016f
+                } else {
+                    ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.3f)
+                }
+                lastNanos = frameNanos
+                val ratePresence = if (dt >= 0.25f) 1f else 1f - exp(-dt / 0.110f)
+                val rateUp = if (dt >= 0.25f) 1f else 1f - exp(-dt / 0.095f)
+                val rateDown = if (dt >= 0.25f) 1f else 1f - exp(-dt / 0.210f)
+                val targetPresence = if (showNow) 1f else 0f
+                val presDiff = targetPresence - presence
+                presence = if (abs(presDiff) < 0.002f || ratePresence >= 1f) {
+                    targetPresence
+                } else {
+                    presence + presDiff * ratePresence
+                }
+                val raw = if (active) runCatching { eqGetSpectrumBands(dataDir) }.getOrNull() else null
+                var maxShown = 0f
+                for (i in 0 until 32) {
+                    val rawL = ((raw?.left?.getOrNull(i) ?: 0f) * 0.92f).coerceIn(0f, 0.94f)
+                    val rawR = ((raw?.right?.getOrNull(i) ?: 0f) * 0.92f).coerceIn(0f, 0.94f)
+                    val targetL = rawL * presence
+                    val targetR = rawR * presence
+                    val diffL = targetL - leftBands[i]
+                    val diffR = targetR - rightBands[i]
+                    val rL = if (diffL >= 0f) rateUp else rateDown
+                    val rR = if (diffR >= 0f) rateUp else rateDown
+                    leftBands[i] = if (abs(diffL) < 0.001f || rL >= 1f) targetL else leftBands[i] + diffL * rL
+                    rightBands[i] = if (abs(diffR) < 0.001f || rR >= 1f) targetR else rightBands[i] + diffR * rR
+                    maxShown = max(maxShown, max(leftBands[i], rightBands[i]))
+                }
+                keepGoing = showNow || presence > 0.002f || maxShown > 0.001f
+                frameTick = frameNanos
+            }
+            if (!keepGoing) break
+        }
+    }
+
+    Canvas(modifier = modifier) {
+        frameTick
+        if (style == VisualizerStyleOption.None) return@Canvas
+        val w = size.width
+        val h = size.height
+        if (w <= 1f || h <= 1f) return@Canvas
+
+        for (i in 0 until 32) {
+            val prevIdx = max(0, i - 1)
+            val nextIdx = (i + 1).coerceAtMost(31)
+            smoothLeft[i] = leftBands[prevIdx] * 0.22f + leftBands[i] * 0.56f + leftBands[nextIdx] * 0.22f
+            smoothRight[i] = rightBands[prevIdx] * 0.22f + rightBands[i] * 0.56f + rightBands[nextIdx] * 0.22f
+        }
+
+        if (style == VisualizerStyleOption.Bars || style == VisualizerStyleOption.Both) {
+            val count = smoothLeft.size
+            val gap = 4.dp.toPx()
+            val barWidth = (w - gap * (count - 1)) / count
+            if (barWidth > 0f) {
+                val ride = if (style == VisualizerStyleOption.Both) 0.35f else 0f
+                val barAlpha = if (style == VisualizerStyleOption.Both) 0.18f else 0.26f
+                val barColor = accentColor.copy(alpha = barAlpha)
+                val radius = CornerRadius(barWidth * 0.45f, barWidth * 0.45f)
+                for (i in 0 until count) {
+                    val v = max(smoothLeft[i], smoothRight[i]).coerceIn(0f, 1f)
+                    val barH = (h * 0.90f) * v / (1f + ride)
+                    if (barH > 1.5f) {
+                        val left = (barWidth + gap) * i
+                        drawRoundRect(
+                            color = barColor,
+                            topLeft = Offset(left, h - barH),
+                            size = Size(barWidth, barH + radius.y),
+                            cornerRadius = radius,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (style == VisualizerStyleOption.Wave || style == VisualizerStyleOption.Both) {
+            val strokePx = 1.8.dp.toPx()
+            val inset = strokePx * 0.5f
+            val span = (h * 0.88f - inset * 2f).coerceAtLeast(0f)
+            val weights = floatArrayOf(0.55f, 0.95f)
+            val channels = arrayOf(smoothLeft, smoothRight)
+
+            for (chIdx in 0..1) {
+                val bands = channels[chIdx]
+                val weight = weights[chIdx]
+                val step = w / bands.size
+                wavePoints.clear()
+                fun crest(v: Float): Float = h - inset - span * v.coerceIn(0f, 1f)
+                wavePoints.add(Offset(0f, crest(bands[0])))
+                for (i in bands.indices) {
+                    wavePoints.add(Offset(step * (i + 0.5f), crest(bands[i])))
+                }
+                wavePoints.add(Offset(w, crest(bands[bands.lastIndex])))
+
+                linePath.reset()
+                fillPath.reset()
+                linePath.moveTo(wavePoints[0].x, wavePoints[0].y)
+                fillPath.moveTo(wavePoints[0].x, h)
+                fillPath.lineTo(wavePoints[0].x, wavePoints[0].y)
+
+                val lastPtIdx = wavePoints.lastIndex
+                for (i in 0 until lastPtIdx) {
+                    val before = wavePoints[max(0, i - 1)]
+                    val from = wavePoints[i]
+                    val to = wavePoints[i + 1]
+                    val after = wavePoints[(i + 2).coerceAtMost(lastPtIdx)]
+                    val c1x = from.x + (to.x - before.x) / 6f
+                    val c1y = from.y + (to.y - before.y) / 6f
+                    val c2x = to.x - (after.x - from.x) / 6f
+                    val c2y = to.y - (after.y - from.y) / 6f
+                    linePath.cubicTo(c1x, c1y, c2x, c2y, to.x, to.y)
+                    fillPath.cubicTo(c1x, c1y, c2x, c2y, to.x, to.y)
+                }
+                fillPath.lineTo(wavePoints[lastPtIdx].x, h)
+                fillPath.close()
+
+                drawPath(
+                    path = fillPath,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            accentColor.copy(alpha = 0.18f * weight),
+                            accentColor.copy(alpha = 0.01f * weight),
+                        ),
+                        startY = 0f,
+                        endY = h,
+                    ),
+                )
+                drawPath(
+                    path = linePath,
+                    color = accentColor.copy(alpha = 0.10f * weight),
+                    style = Stroke(width = strokePx * 3.8f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+                drawPath(
+                    path = linePath,
+                    color = accentColor.copy(alpha = 0.20f * weight),
+                    style = Stroke(width = strokePx * 2.1f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+                drawPath(
+                    path = linePath,
+                    color = accentColor.copy(alpha = 0.56f * weight),
+                    style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round),
                 )
             }
         }

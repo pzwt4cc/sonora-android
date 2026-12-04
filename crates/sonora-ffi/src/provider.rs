@@ -116,11 +116,21 @@ pub struct RemoteArtistDetail {
     pub albums: Vec<RemoteAlbum>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct StreamInfo {
     pub url: String,
     pub headers: HashMap<String, String>,
     pub mime_type: Option<String>,
+    pub loudness_lufs: Option<f32>,
+    pub loudness_peak: Option<f32>,
+}
+
+fn json_f32(value: Option<&Value>) -> Option<f32> {
+    let v = value?;
+    v.as_f64()
+        .map(|n| n as f32)
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse::<f32>().ok()))
+        .filter(|n| n.is_finite())
 }
 
 pub(crate) fn fetch_provider_library_impl(
@@ -4653,7 +4663,7 @@ fn select_youtube_direct_audio(player: &Value, user_agent: &str) -> Result<Strea
         .ok_or_else(|| SonoraError::Parse {
             reason: "YouTube player response contains no formats".to_string(),
         })?;
-    let mut best: Option<(bool, u64, String, Option<String>)> = None;
+    let mut best: Option<(bool, u64, String, Option<String>, Option<f32>)> = None;
     for fmt in formats {
         let Some(mime) = fmt.get("mimeType").and_then(Value::as_str) else {
             continue;
@@ -4670,19 +4680,23 @@ fn select_youtube_direct_audio(player: &Value, user_agent: &str) -> Result<Strea
         let is_aac = mime.contains("mp4a");
         let bitrate = fmt.get("bitrate").and_then(Value::as_u64).unwrap_or(0);
         let base_mime = mime.split(';').next().map(|s| s.trim().to_string());
+        let fmt_loudness = json_f32(fmt.get("loudnessDb"));
         let replace = match &best {
             None => true,
-            Some((best_aac, best_bitrate, _, _)) => {
+            Some((best_aac, best_bitrate, _, _, _)) => {
                 (is_aac && !*best_aac) || (is_aac == *best_aac && bitrate > *best_bitrate)
             }
         };
         if replace {
-            best = Some((is_aac, bitrate, url.to_string(), base_mime));
+            best = Some((is_aac, bitrate, url.to_string(), base_mime, fmt_loudness));
         }
     }
-    let (_, _, url, mime_type) = best.ok_or_else(|| SonoraError::Parse {
+    let (_, _, url, mime_type, fmt_loudness) = best.ok_or_else(|| SonoraError::Parse {
         reason: "YouTube returned no direct audio stream URL".to_string(),
     })?;
+    let loudness_lufs = fmt_loudness
+        .or_else(|| json_f32(player.pointer("/playerConfig/audioConfig/loudnessDb")))
+        .map(|db| -14.0 + db);
     let mut headers = HashMap::new();
     headers.insert("User-Agent".to_string(), user_agent.to_string());
     headers.insert("Origin".to_string(), "https://www.youtube.com".to_string());
@@ -4691,6 +4705,8 @@ fn select_youtube_direct_audio(player: &Value, user_agent: &str) -> Result<Strea
         url,
         headers,
         mime_type,
+        loudness_lufs,
+        loudness_peak: None,
     })
 }
 
@@ -4869,12 +4885,25 @@ fn tidal_stream(
             .ok_or_else(|| SonoraError::Parse {
                 reason: "TIDAL sent no manifest".to_string(),
             })?;
+        let (loudness_lufs, loudness_peak) = match json_f32(body.get("trackReplayGain"))
+            .or_else(|| json_f32(body.get("albumReplayGain")))
+        {
+            Some(gain) => (
+                Some(-18.0 - gain),
+                json_f32(body.get("trackPeak"))
+                    .or_else(|| json_f32(body.get("albumPeak")))
+                    .filter(|p| *p > 0.0),
+            ),
+            None => (None, None),
+        };
         match decode_tidal_manifest_url(mime, encoded) {
             Ok((url, mime_type)) => {
                 return Ok(StreamInfo {
                     url,
                     headers: HashMap::new(),
                     mime_type,
+                    loudness_lufs,
+                    loudness_peak,
                 });
             }
             Err(err) => last_err = err,
@@ -4910,6 +4939,8 @@ fn subsonic_stream(
         url: url.to_string(),
         headers: HashMap::new(),
         mime_type: None,
+        loudness_lufs: None,
+        loudness_peak: None,
     })
 }
 
@@ -4936,6 +4967,8 @@ fn jellyfin_stream(
         url: url.to_string(),
         headers,
         mime_type: None,
+        loudness_lufs: None,
+        loudness_peak: None,
     })
 }
 
@@ -4982,10 +5015,39 @@ fn plex_stream(
     };
     let mut headers = HashMap::new();
     headers.insert("X-Plex-Token".to_string(), srv_token);
+    let (loudness_lufs, loudness_peak) = body
+        .pointer("/MediaContainer/Metadata/0/Media/0/Part/0/Stream")
+        .and_then(Value::as_array)
+        .and_then(|streams| {
+            streams
+                .iter()
+                .find(|s| {
+                    s.get("streamType").and_then(Value::as_u64) == Some(2)
+                        || s.get("streamType").and_then(Value::as_str) == Some("2")
+                })
+                .or_else(|| streams.first())
+        })
+        .map_or((None, None), |stream| {
+            if let Some(lufs) = json_f32(stream.get("loudness")) {
+                let peak = json_f32(stream.get("peak")).filter(|p| *p > 0.0);
+                (Some(lufs), peak)
+            } else if let Some(gain) =
+                json_f32(stream.get("gain")).or_else(|| json_f32(stream.get("albumGain")))
+            {
+                let peak = json_f32(stream.get("peak"))
+                    .or_else(|| json_f32(stream.get("albumPeak")))
+                    .filter(|p| *p > 0.0);
+                (Some(-18.0 - gain), peak)
+            } else {
+                (None, None)
+            }
+        });
     Ok(StreamInfo {
         url,
         headers,
         mime_type: None,
+        loudness_lufs,
+        loudness_peak,
     })
 }
 

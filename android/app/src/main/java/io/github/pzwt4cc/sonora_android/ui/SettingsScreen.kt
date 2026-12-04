@@ -5,6 +5,8 @@ import io.github.pzwt4cc.sonora_android.data.AppUpdateStatus
 import io.github.pzwt4cc.sonora_android.i18n.AppLanguage
 import io.github.pzwt4cc.sonora_android.i18n.AppStrings
 import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
+import io.github.pzwt4cc.sonora_android.i18n.EqStrings
+import io.github.pzwt4cc.sonora_android.i18n.eqStringsFor
 
 import android.content.Context
 import android.content.Intent
@@ -97,12 +99,33 @@ private const val KEY_MUSIC_PROVIDER = "music_provider"
 private const val KEY_APP_LANGUAGE = "app_language"
 private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
 private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
+private const val KEY_VISUALIZER_STYLE = "visualizer_style"
+private const val KEY_NORMALIZE_LOUDNESS = "normalize_loudness"
 
 internal const val PROVIDER_OFFLINE = "offline"
 
 private const val SOURCE_URL = "https://github.com/sonorahq/sonora"
 private const val FORK_URL = "https://github.com/pzwt4cc/sonora-android"
 private const val LICENSE_URL = "https://www.gnu.org/licenses/gpl-3.0.html"
+
+internal enum class VisualizerStyleOption(val id: String) {
+    None("none"),
+    Bars("bars"),
+    Wave("wave"),
+    Both("both");
+
+    fun label(strings: EqStrings): String = when (this) {
+        None -> strings.visualizerNone
+        Bars -> strings.visualizerBars
+        Wave -> strings.visualizerWave
+        Both -> strings.visualizerBoth
+    }
+
+    companion object {
+        fun fromId(id: String?): VisualizerStyleOption =
+            entries.firstOrNull { it.id == id } ?: None
+    }
+}
 
 internal enum class MusicProviderOption(val slug: String, val displayName: String) {
     Offline(PROVIDER_OFFLINE, "Offline"),
@@ -154,6 +177,8 @@ internal data class SonoraSettingsState(
     val appLanguage: String = AppLanguage.System.id,
     val onboardingCompleted: Boolean = false,
     val autoCheckUpdates: Boolean = true,
+    val visualizerStyle: String = VisualizerStyleOption.None.id,
+    val normalizeLoudness: Boolean = false,
 )
 
 internal object SonoraPrefs {
@@ -184,6 +209,8 @@ internal object SonoraPrefs {
             appLanguage = AppLanguage.fromId(language).id,
             onboardingCompleted = onboardingCompleted,
             autoCheckUpdates = prefs.getBoolean(KEY_AUTO_CHECK_UPDATES, true),
+            visualizerStyle = VisualizerStyleOption.fromId(prefs.getString(KEY_VISUALIZER_STYLE, VisualizerStyleOption.None.id)).id,
+            normalizeLoudness = prefs.getBoolean(KEY_NORMALIZE_LOUDNESS, false),
         )
     }
 
@@ -203,6 +230,8 @@ internal object SonoraPrefs {
             .putString(KEY_APP_LANGUAGE, state.appLanguage)
             .putBoolean(KEY_ONBOARDING_COMPLETED, state.onboardingCompleted)
             .putBoolean(KEY_AUTO_CHECK_UPDATES, state.autoCheckUpdates)
+            .putString(KEY_VISUALIZER_STYLE, state.visualizerStyle)
+            .putBoolean(KEY_NORMALIZE_LOUDNESS, state.normalizeLoudness)
             .apply()
     }
 }
@@ -245,14 +274,18 @@ internal fun SettingsScreen(
     onRescanLibrary: () -> Unit,
     onBack: () -> Unit,
     onSessionsChanged: () -> Unit = {},
+    eqEnabled: Boolean = false,
+    onOpenEqualizer: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val dataDir = remember(context) { context.filesDir.absolutePath }
     val strings = LocalAppStrings.current
+    val eqStrings = remember(strings.localeTag) { eqStringsFor(strings.localeTag) }
     var selectedTab by rememberSaveable { mutableStateOf(SettingsTabItem.General) }
     var signedInProviders by remember { mutableStateOf<Map<String, ProviderSessionSummary>>(emptyMap()) }
     var authTargetProvider by remember { mutableStateOf<MusicProviderOption?>(null) }
+    var showVisualizerPicker by remember { mutableStateOf(false) }
 
     fun reloadSessions() {
         scope.launch {
@@ -485,6 +518,13 @@ internal fun SettingsScreen(
                                     onSettingsChange(settings.copy(dynamicAccent = it))
                                 },
                             )
+                            SettingsDivider()
+                            SettingsActionRow(
+                                title = eqStrings.visualizerTitle,
+                                subtitle = eqStrings.visualizerDetail,
+                                actionLabel = VisualizerStyleOption.fromId(settings.visualizerStyle).label(eqStrings),
+                                onClick = { showVisualizerPicker = true },
+                            )
                         }
 
                         SettingsGroup(title = strings.playerBarGroup) {
@@ -516,6 +556,23 @@ internal fun SettingsScreen(
                                 checked = settings.keepScreenOn,
                                 onCheckedChange = {
                                     onSettingsChange(settings.copy(keepScreenOn = it))
+                                },
+                            )
+                        }
+                        SettingsGroup(title = eqStrings.sound) {
+                            SettingsEqualizerRow(
+                                title = eqStrings.title,
+                                subtitle = eqStrings.subtitle,
+                                enabled = eqEnabled,
+                                onClick = onOpenEqualizer,
+                            )
+                            SettingsDivider()
+                            SettingsSwitchRow(
+                                title = eqStrings.normalisationTitle,
+                                subtitle = eqStrings.normalisationDetail,
+                                checked = settings.normalizeLoudness,
+                                onCheckedChange = {
+                                    onSettingsChange(settings.copy(normalizeLoudness = it))
                                 },
                             )
                         }
@@ -641,6 +698,76 @@ internal fun SettingsScreen(
                 )
             }
         }
+    }
+
+    if (showVisualizerPicker) {
+        val currentStyle = VisualizerStyleOption.fromId(settings.visualizerStyle)
+        AlertDialog(
+            onDismissRequest = { showVisualizerPicker = false },
+            containerColor = SonoraPopover,
+            title = {
+                Text(
+                    text = eqStrings.visualizerTitle,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = SonoraTextPrimary,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    VisualizerStyleOption.entries.forEach { option ->
+                        val selected = option == currentStyle
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (selected) SonoraMuted else SonoraSurface)
+                                .border(1.dp, SonoraBorder, RoundedCornerShape(8.dp))
+                                .clickable {
+                                    showVisualizerPicker = false
+                                    onSettingsChange(settings.copy(visualizerStyle = option.id))
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = option.label(eqStrings),
+                                fontSize = 14.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) SonoraTextPrimary else SonoraTextSecondary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .border(
+                                        width = 1.5.dp,
+                                        color = if (selected) SonoraTextPrimary else Color.White.copy(alpha = 0.25f),
+                                        shape = CircleShape,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (selected) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(SonoraTextPrimary),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showVisualizerPicker = false }) {
+                    Text(strings.closeAction, color = SonoraTextPrimary)
+                }
+            },
+        )
     }
 }
 
@@ -1230,6 +1357,62 @@ private fun SettingsActionRow(
                 color = SonoraTextPrimary,
             )
         }
+    }
+}
+
+@Composable
+private fun SettingsEqualizerRow(
+    title: String,
+    subtitle: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_sonora_equalizer),
+            contentDescription = null,
+            tint = if (enabled) SonoraTextPrimary else SonoraTextSecondary,
+            modifier = Modifier.size(20.dp),
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = SonoraTextPrimary,
+            )
+            Text(
+                text = subtitle,
+                fontSize = 12.sp,
+                color = SonoraTextSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (enabled) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(SonoraTextPrimary),
+            )
+        }
+        Icon(
+            painter = painterResource(R.drawable.ic_sonora_chevron_right),
+            contentDescription = null,
+            tint = SonoraTextMuted,
+            modifier = Modifier.size(16.dp),
+        )
     }
 }
 

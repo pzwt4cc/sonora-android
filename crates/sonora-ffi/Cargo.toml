@@ -13,8 +13,12 @@ path = "src/bin/uniffi-bindgen.rs"
 
 [dependencies]
 base64.workspace = true
+lofty.workspace = true
+log.workspace = true
 reqwest.workspace = true
+rtrb.workspace = true
 rusqlite.workspace = true
+rustfft.workspace = true
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true

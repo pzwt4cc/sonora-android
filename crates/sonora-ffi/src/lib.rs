@@ -1,13 +1,25 @@
 mod auth;
+mod eq_ffi;
+#[path = "../../sound/src/equalizer/mod.rs"]
+#[allow(dead_code)]
+mod equalizer;
 mod lyrics;
 mod playlists;
 mod provider;
+#[path = "../../sound/src/spectrum/mod.rs"]
+#[allow(dead_code, unused_imports)]
+mod spectrum;
 
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 pub use auth::{
     AuthActionResult, AuthStartChallenge, ProviderSessionSummary, YoutubeAccountOption,
+};
+pub use eq_ffi::{
+    EqAnalyzerLevel, EqDeviceRuleItem, EqFilterRecord, EqGraphNode, EqImportResult, EqLoudnessInfo,
+    EqMeterSnapshot, EqPresetItem, EqProfileItem, EqResponsePoint, EqSpectrumFrame,
+    EqStateSnapshot,
 };
 pub use lyrics::{LyricsData, LyricsLine};
 pub use playlists::PlaylistRecord;
@@ -271,4 +283,265 @@ pub fn resolve_track_stream(track_id: String, provider: String) -> Result<Stream
     };
     let dir_str = dir.to_string_lossy();
     provider::resolve_track_stream_impl(&dir_str, &track_id, &provider)
+}
+
+#[uniffi::export]
+pub fn eq_get_state(data_dir: String) -> EqStateSnapshot {
+    eq_ffi::eq_get_state_impl(&data_dir)
+}
+
+#[uniffi::export]
+pub fn eq_get_presets() -> Vec<EqPresetItem> {
+    eq_ffi::eq_get_presets_impl()
+}
+
+#[uniffi::export]
+pub fn eq_set_enabled(data_dir: String, enabled: bool) -> EqStateSnapshot {
+    eq_ffi::eq_set_enabled_impl(&data_dir, enabled)
+}
+
+#[uniffi::export]
+pub fn eq_set_advanced(data_dir: String, advanced: bool) -> EqStateSnapshot {
+    eq_ffi::eq_set_advanced_impl(&data_dir, advanced)
+}
+
+#[uniffi::export]
+pub fn eq_set_tone(
+    data_dir: String,
+    bass: f64,
+    treble: f64,
+    glide: bool,
+    persist: bool,
+) -> EqStateSnapshot {
+    eq_ffi::eq_set_tone_impl(&data_dir, bass, treble, glide, persist)
+}
+
+#[uniffi::export]
+pub fn eq_select_preset(data_dir: String, preset_id: String) -> EqStateSnapshot {
+    eq_ffi::eq_select_preset_impl(&data_dir, &preset_id)
+}
+
+#[uniffi::export]
+pub fn eq_select_profile(data_dir: String, index: u32) -> EqStateSnapshot {
+    eq_ffi::eq_select_profile_impl(&data_dir, index)
+}
+
+#[uniffi::export]
+pub fn eq_save_profile_as(data_dir: String, name: String) -> EqStateSnapshot {
+    eq_ffi::eq_save_profile_as_impl(&data_dir, &name)
+}
+
+#[uniffi::export]
+pub fn eq_rename_profile(data_dir: String, index: u32, name: String) -> EqStateSnapshot {
+    eq_ffi::eq_rename_profile_impl(&data_dir, index, &name)
+}
+
+#[uniffi::export]
+pub fn eq_delete_profile(data_dir: String, index: u32) -> EqStateSnapshot {
+    eq_ffi::eq_delete_profile_impl(&data_dir, index)
+}
+
+#[uniffi::export]
+pub fn eq_set_preamp(
+    data_dir: String,
+    auto: bool,
+    manual_db: f64,
+) -> Result<EqStateSnapshot, SonoraError> {
+    eq_ffi::eq_set_preamp_impl(&data_dir, auto, manual_db)
+}
+
+#[uniffi::export]
+pub fn eq_add_filter(
+    data_dir: String,
+    kind_id: String,
+    frequency: f64,
+    gain: f64,
+    width_value: f64,
+    is_octaves: bool,
+) -> Result<EqStateSnapshot, SonoraError> {
+    eq_ffi::eq_add_filter_impl(
+        &data_dir,
+        &kind_id,
+        frequency,
+        gain,
+        width_value,
+        is_octaves,
+    )
+}
+
+#[uniffi::export]
+#[allow(clippy::too_many_arguments)]
+pub fn eq_update_filter(
+    data_dir: String,
+    index: u32,
+    kind_id: String,
+    frequency: f64,
+    gain: f64,
+    width_value: f64,
+    is_octaves: bool,
+    enabled: bool,
+    glide: bool,
+    persist: bool,
+    record_history: bool,
+) -> Result<EqStateSnapshot, SonoraError> {
+    eq_ffi::eq_update_filter_impl(
+        &data_dir,
+        index,
+        &kind_id,
+        frequency,
+        gain,
+        width_value,
+        is_octaves,
+        enabled,
+        glide,
+        persist,
+        record_history,
+    )
+}
+
+#[uniffi::export]
+pub fn eq_move_graph_node(
+    data_dir: String,
+    index: u32,
+    frequency_hz: f64,
+    target_db: f64,
+    span: f32,
+    record_history: bool,
+    persist: bool,
+) -> Result<EqStateSnapshot, SonoraError> {
+    eq_ffi::eq_move_graph_node_impl(
+        &data_dir,
+        index,
+        frequency_hz,
+        target_db,
+        span,
+        record_history,
+        persist,
+    )
+}
+
+#[uniffi::export]
+pub fn eq_remove_filter(data_dir: String, index: u32) -> EqStateSnapshot {
+    eq_ffi::eq_remove_filter_impl(&data_dir, index)
+}
+
+#[uniffi::export]
+pub fn eq_undo(data_dir: String) -> EqStateSnapshot {
+    eq_ffi::eq_undo_impl(&data_dir)
+}
+
+#[uniffi::export]
+pub fn eq_redo(data_dir: String) -> EqStateSnapshot {
+    eq_ffi::eq_redo_impl(&data_dir)
+}
+
+#[uniffi::export]
+pub fn eq_import_apo(
+    data_dir: String,
+    name: String,
+    text: String,
+) -> Result<EqImportResult, SonoraError> {
+    eq_ffi::eq_import_apo_impl(&data_dir, &name, &text)
+}
+
+#[uniffi::export]
+pub fn eq_export_apo(data_dir: String) -> String {
+    eq_ffi::eq_export_apo_impl(&data_dir)
+}
+
+#[uniffi::export]
+pub fn eq_lower_preamp(data_dir: String) -> EqStateSnapshot {
+    eq_ffi::eq_lower_preamp_impl(&data_dir)
+}
+
+#[uniffi::export]
+pub fn eq_poll_meter(data_dir: String) -> EqMeterSnapshot {
+    eq_ffi::eq_poll_meter_impl(&data_dir)
+}
+
+#[uniffi::export]
+pub fn eq_reset_meter(data_dir: String) {
+    eq_ffi::eq_reset_meter_impl(&data_dir);
+}
+
+#[uniffi::export]
+pub fn eq_set_analyzer_watching(data_dir: String, watching: bool) {
+    eq_ffi::eq_set_analyzer_watching_impl(&data_dir, watching);
+}
+
+#[uniffi::export]
+pub fn eq_get_analyzer_levels(data_dir: String) -> Vec<EqAnalyzerLevel> {
+    eq_ffi::eq_get_analyzer_levels_impl(&data_dir)
+}
+
+#[uniffi::export]
+pub fn eq_set_spectrum_listening(data_dir: String, listening: bool) {
+    eq_ffi::eq_set_spectrum_listening_impl(&data_dir, listening);
+}
+
+#[uniffi::export]
+pub fn eq_get_spectrum_bands(data_dir: String) -> EqSpectrumFrame {
+    eq_ffi::eq_get_spectrum_bands_impl(&data_dir)
+}
+
+#[uniffi::export]
+pub fn eq_set_spectrum_volume(data_dir: String, gain: f32) {
+    eq_ffi::eq_set_spectrum_volume_impl(&data_dir, gain);
+}
+
+#[uniffi::export]
+pub fn eq_set_normalisation(data_dir: String, enabled: bool) -> EqStateSnapshot {
+    eq_ffi::eq_set_normalisation_impl(&data_dir, enabled)
+}
+
+#[uniffi::export]
+pub fn eq_set_track_loudness(data_dir: String, lufs: Option<f32>, peak: Option<f32>) {
+    eq_ffi::eq_set_track_loudness_impl(&data_dir, lufs, peak);
+}
+
+#[uniffi::export]
+pub fn eq_read_fd_loudness(fd: i32) -> Option<EqLoudnessInfo> {
+    eq_ffi::eq_read_fd_loudness_impl(fd)
+}
+
+#[uniffi::export]
+pub fn eq_set_device_rule(
+    data_dir: String,
+    device_id: Option<String>,
+    device_name: String,
+    sound_preset_id: Option<String>,
+    sound_profile_name: Option<String>,
+) -> EqStateSnapshot {
+    eq_ffi::eq_set_device_rule_impl(
+        &data_dir,
+        device_id,
+        &device_name,
+        sound_preset_id,
+        sound_profile_name,
+    )
+}
+
+#[uniffi::export]
+pub fn eq_remove_device_rule(data_dir: String, device_id: Option<String>) -> EqStateSnapshot {
+    eq_ffi::eq_remove_device_rule_impl(&data_dir, device_id)
+}
+
+#[uniffi::export]
+pub fn eq_on_output_device_changed(data_dir: String, device_id: String) -> Option<EqStateSnapshot> {
+    eq_ffi::eq_on_output_device_changed_impl(&data_dir, &device_id)
+}
+
+#[uniffi::export]
+pub fn eq_audio_configure(data_dir: String, sample_rate: u32, channels: u32) {
+    eq_ffi::eq_audio_configure_impl(&data_dir, sample_rate, channels);
+}
+
+#[uniffi::export]
+pub fn eq_audio_reset() {
+    eq_ffi::eq_audio_reset_impl();
+}
+
+#[uniffi::export]
+pub fn eq_audio_process_pcm_ptr(ptr: u64, byte_len: u32, encoding: u32, channels: u32) {
+    eq_ffi::eq_audio_process_pcm_ptr_impl(ptr, byte_len, encoding, channels);
 }
