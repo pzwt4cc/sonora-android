@@ -1473,6 +1473,7 @@ internal fun MiniPlayer(
     hideArtwork: Boolean = false,
     onArtworkBoundsChanged: ((Rect) -> Unit)? = null,
     onOpenNowPlaying: () -> Unit,
+    onPrevious: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
 ) {
@@ -1549,6 +1550,18 @@ internal fun MiniPlayer(
                 }
 
                 IconButton(
+                    onClick = onPrevious,
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_sonora_prev),
+                        contentDescription = "Previous track",
+                        tint = SonoraTextPrimary,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
+
+                IconButton(
                     onClick = onTogglePlayPause,
                     modifier = Modifier.size(34.dp),
                 ) {
@@ -1562,7 +1575,7 @@ internal fun MiniPlayer(
 
                 IconButton(
                     onClick = onNext,
-                    modifier = Modifier.size(34.dp),
+                    modifier = Modifier.size(32.dp),
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_sonora_next),

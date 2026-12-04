@@ -1226,8 +1226,8 @@ private fun SonoraLibraryScreen() {
         targetValue = if (showNowPlaying && nowPlaying != null) 1f else 0f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = 360f,
-            visibilityThreshold = 0.001f,
+            stiffness = 340f,
+            visibilityThreshold = 0.0005f,
         ),
         label = "nowPlayingExpand",
     )
@@ -1782,13 +1782,14 @@ private fun SonoraLibraryScreen() {
                             state = current,
                             isPlaying = isPlaying,
                             progress = progress,
-                            hideArtwork = isNowPlayingMounted && !showNowPlayingLyrics && miniPlayerArtBounds != null && playerExpandProgress > 0.02f,
+                            hideArtwork = isNowPlayingMounted && !showNowPlayingLyrics && miniPlayerArtBounds != null && playerExpandProgress > 0.005f,
                             onArtworkBoundsChanged = { bounds ->
                                 if (bounds.width > 1f && bounds.height > 1f) {
                                     miniPlayerArtBounds = bounds
                                 }
                             },
                             onOpenNowPlaying = { showNowPlaying = true },
+                            onPrevious = ::skipPreviousTrack,
                             onTogglePlayPause = {
                                 val mc = controller ?: return@MiniPlayer
                                 if (mc.isPlaying) mc.pause() else mc.play()

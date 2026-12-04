@@ -71,6 +71,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -89,6 +90,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
@@ -148,6 +150,9 @@ private data class ParsedInlineLine(
     val displayText: String,
     val spans: List<TimedWordSpan>,
 )
+
+private class BoundsHolder(var rect: Rect? = null)
+private class FloatHolder(var value: Float = 0f)
 
 private val INLINE_STAMP_REGEX = Regex("<(\\d{1,2}:\\d{2}(?:[.:,]\\d{1,3})?)>")
 
@@ -437,21 +442,33 @@ internal fun NowPlayingScreen(
     var sliderFraction by remember { mutableFloatStateOf(0f) }
     var targetAccent by remember { mutableStateOf(SonoraProgressBar) }
     var lyricsState by remember(state.mediaId) { mutableStateOf<LyricsUiState>(LyricsUiState.Idle) }
+    var isDraggingSheet by remember { mutableStateOf(false) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     var dismissStartDragY by remember { mutableFloatStateOf(0f) }
-    var coverSlotBounds by remember { mutableStateOf<Rect?>(null) }
+    val coverSlotHolder = remember { BoundsHolder() }
+    val dragYHolder = remember { FloatHolder() }
     val animatedOffsetY by animateFloatAsState(
         targetValue = dragOffsetY,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = if (isDraggingSheet) Spring.StiffnessHigh else Spring.StiffnessMediumLow,
+        ),
         label = "nowPlayingDragOffset",
     )
     LaunchedEffect(isOpen) {
         if (isOpen) {
             dismissStartDragY = 0f
             dragOffsetY = 0f
+            isDraggingSheet = false
         }
     }
-    val effectiveDragY = if (isOpen) animatedOffsetY else dismissStartDragY * expandProgress
-    val chromeAlpha = ((expandProgress - 0.25f) / 0.75f).coerceIn(0f, 1f)
+    val effectiveDragY = when {
+        !isOpen -> dismissStartDragY * expandProgress
+        isDraggingSheet -> dragOffsetY
+        else -> animatedOffsetY
+    }
+    val backdropAlpha = ((expandProgress - 0.08f) / 0.92f).coerceIn(0f, 1f)
+    val chromeAlpha = ((expandProgress - 0.28f) / 0.72f).coerceIn(0f, 1f)
 
     DisposableEffect(view, keepScreenOn, isOpen) {
         val previous = view.keepScreenOn
@@ -629,13 +646,18 @@ internal fun NowPlayingScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .offset { IntOffset(0, effectiveDragY.roundToInt()) }
+            .offset {
+                val y = effectiveDragY
+                dragYHolder.value = y
+                IntOffset(0, y.roundToInt())
+            }
             .then(
                 if (isOpen) {
                     Modifier.pointerInput(onDismiss) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = true)
                             val touchSlop = viewConfiguration.touchSlop
+                            val velocityTracker = VelocityTracker()
                             var pendingDrag = 0f
                             var draggingSheet = false
                             var totalDrag = 0f
@@ -646,8 +668,10 @@ internal fun NowPlayingScreen(
                                     pendingDrag += delta
                                     if (pendingDrag > touchSlop) {
                                         draggingSheet = true
+                                        isDraggingSheet = true
                                         totalDrag = (pendingDrag - touchSlop).coerceAtLeast(0f)
                                         dragOffsetY = totalDrag
+                                        velocityTracker.addPosition(change.uptimeMillis, Offset(0f, totalDrag))
                                         change.consume()
                                     } else if (pendingDrag < -touchSlop) {
                                         return@verticalDrag
@@ -655,11 +679,14 @@ internal fun NowPlayingScreen(
                                 } else {
                                     totalDrag = (totalDrag + delta).coerceAtLeast(0f)
                                     dragOffsetY = totalDrag
+                                    velocityTracker.addPosition(change.uptimeMillis, Offset(0f, totalDrag))
                                     change.consume()
                                 }
                             }
-                            if (completed && draggingSheet && totalDrag > 180f) {
-                                dismissStartDragY = animatedOffsetY
+                            val velocityY = velocityTracker.calculateVelocity().y
+                            isDraggingSheet = false
+                            if (completed && draggingSheet && (totalDrag > 160f || (totalDrag > 48f && velocityY > 750f))) {
+                                dismissStartDragY = totalDrag
                                 dragOffsetY = 0f
                                 onDismiss()
                             } else {
@@ -675,7 +702,7 @@ internal fun NowPlayingScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = expandProgress.coerceIn(0f, 1f) }
+                .graphicsLayer { alpha = backdropAlpha }
                 .background(SonoraBg),
         ) {
             if (ambientBackdrop) {
@@ -837,17 +864,6 @@ internal fun NowPlayingScreen(
                     Box(modifier = Modifier.fillMaxSize()) {
                         if (lyricsProgress < 0.99f) {
                             val coverAlpha = (1f - lyricsProgress * 1.4f).coerceIn(0f, 1f)
-                            val mini = miniArtBounds
-                            val slot = coverSlotBounds
-                            val canFly = mini != null && slot != null && slot.width > 1f && mini.width > 1f
-                            val targetScale = if (canFly) (mini!!.width / slot!!.width).coerceIn(0.05f, 1f) else 1f
-                            val flightScale = targetScale + (1f - targetScale) * expandProgress
-                            val cornerRadiusDp = if (canFly && expandProgress < 0.999f) {
-                                val desiredVisualCorner = 6f + (12f - 6f) * expandProgress
-                                (desiredVisualCorner / flightScale.coerceAtLeast(0.05f)).dp
-                            } else {
-                                12.dp
-                            }
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -859,37 +875,68 @@ internal fun NowPlayingScreen(
                                         .fillMaxWidth()
                                         .aspectRatio(1f)
                                         .onGloballyPositioned { coords ->
-                                            coverSlotBounds = coords.boundsInRoot()
+                                            coverSlotHolder.rect = coords.boundsInRoot().translate(0f, -dragYHolder.value)
                                         },
                                 ) {
-                                    Surface(
+                                    Box(
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .graphicsLayer {
-                                                val effectivePauseScale = 1f + (coverScale - 1f) * expandProgress
+                                                val p = expandProgress.coerceIn(0f, 1f)
+                                                val mini = miniArtBounds
+                                                val slot = coverSlotHolder.rect
+                                                val canFly = mini != null && slot != null && slot.width > 1f && mini.width > 1f
+                                                val targetScale = if (canFly) (mini!!.width / slot!!.width).coerceIn(0.05f, 1f) else 1f
+                                                val flightScale = targetScale + (1f - targetScale) * p
+                                                val effectivePauseScale = 1f + (coverScale - 1f) * p
                                                 val s = flightScale * effectivePauseScale
+                                                val visualCornerDp = 6f + (12f - 6f) * p
+                                                val localCornerDp = if (canFly && p < 0.999f) {
+                                                    (visualCornerDp / flightScale.coerceAtLeast(0.05f)).dp
+                                                } else {
+                                                    12.dp
+                                                }
                                                 scaleX = s
                                                 scaleY = s
-                                                if (canFly && expandProgress < 0.999f) {
-                                                    val inv = 1f - expandProgress
+                                                shape = RoundedCornerShape(localCornerDp)
+                                                clip = true
+                                                shadowElevation = (24.dp * p).toPx()
+                                                if (canFly && p < 0.999f) {
+                                                    val inv = 1f - p
                                                     translationX = (mini!!.center.x - slot!!.center.x) * inv
                                                     translationY = (mini.center.y - slot.center.y) * inv
-                                                } else if (mini != null && slot == null && expandProgress < 0.999f) {
-                                                    alpha = 0f
-                                                } else if (!canFly && expandProgress < 0.999f) {
-                                                    translationY = (1f - expandProgress) * size.height * 0.35f
-                                                    alpha = expandProgress
+                                                } else if (!canFly && p < 0.999f) {
+                                                    translationY = (1f - p) * size.height * 0.35f
+                                                    alpha = p
+                                                }
+                                            }
+                                            .drawWithContent {
+                                                drawContent()
+                                                val p = expandProgress.coerceIn(0f, 1f)
+                                                if (p > 0.02f) {
+                                                    val mini = miniArtBounds
+                                                    val slot = coverSlotHolder.rect
+                                                    val canFly = mini != null && slot != null && slot.width > 1f && mini.width > 1f
+                                                    val targetScale = if (canFly) (mini!!.width / slot!!.width).coerceIn(0.05f, 1f) else 1f
+                                                    val flightScale = targetScale + (1f - targetScale) * p
+                                                    val visualCornerDp = 6f + (12f - 6f) * p
+                                                    val cornerPx = if (canFly && p < 0.999f) {
+                                                        (visualCornerDp / flightScale.coerceAtLeast(0.05f)).dp.toPx()
+                                                    } else {
+                                                        12.dp.toPx()
+                                                    }
+                                                    drawRoundRect(
+                                                        color = Color.White.copy(alpha = 0.10f * p),
+                                                        cornerRadius = CornerRadius(cornerPx, cornerPx),
+                                                        style = Stroke(width = 1.dp.toPx()),
+                                                    )
                                                 }
                                             },
-                                        shape = RoundedCornerShape(cornerRadiusDp),
-                                        color = SonoraSurface,
-                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f * expandProgress)),
-                                        shadowElevation = 24.dp * expandProgress,
                                     ) {
                                         AlbumArt(
                                             uri = state.artworkUri,
                                             modifier = Modifier.fillMaxSize(),
-                                            cornerRadius = cornerRadiusDp,
+                                            cornerRadius = 0.dp,
                                             iconSize = 84.dp,
                                             isActive = true,
                                         )
