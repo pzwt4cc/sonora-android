@@ -1225,7 +1225,7 @@ private fun EqualizerResponseCanvas(
                 val y = dbToY(db.toDouble())
                 val isZero = db == 0f
                 drawLine(
-                    color = if (isZero) Color.White.copy(alpha = 0.22f) else SonoraRowDivider.copy(alpha = 0.45f),
+                    color = if (isZero) SonoraTextSecondary.copy(alpha = 0.35f) else SonoraRowDivider.copy(alpha = 0.45f),
                     start = Offset(leftPad, y),
                     end = Offset(leftPad + plotW, y),
                     strokeWidth = if (isZero) 1.dp.toPx() else 0.8.dp.toPx(),
@@ -1302,7 +1302,7 @@ private fun EqualizerResponseCanvas(
 
             val preampY = dbToY(state.resolvedPreampDb).coerceIn(topPad, topPad + plotH)
             drawLine(
-                color = Color.White.copy(alpha = if (enabled) 0.42f else 0.2f),
+                color = SonoraTextPrimary.copy(alpha = if (enabled) 0.42f else 0.2f),
                 start = Offset(leftPad, preampY),
                 end = Offset(leftPad + plotW, preampY),
                 strokeWidth = 1.dp.toPx(),
@@ -1363,7 +1363,7 @@ private fun EqualizerResponseCanvas(
                 val nodeColor = when {
                     !enabled || !node.enabled -> SonoraTextMuted
                     isSelected -> SonoraTextPrimary
-                    else -> Color(0xFFD4D4D4)
+                    else -> SonoraTextPrimary.copy(alpha = 0.84f)
                 }
                 if (isSelected) {
                     drawCircle(

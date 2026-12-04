@@ -3208,7 +3208,7 @@ fn subsonic_library(
     Ok(subsonic_search_all(client, server, username, token, salt, "")?.tracks)
 }
 
-fn subsonic_get_json(
+pub(crate) fn subsonic_get_json(
     client: &reqwest::blocking::Client,
     server: &str,
     endpoint: &str,
@@ -3656,7 +3656,7 @@ fn parse_subsonic_songs(
 
 // ---------- Jellyfin ----------
 
-fn jellyfin_get_json(
+pub(crate) fn jellyfin_get_json(
     client: &reqwest::blocking::Client,
     server: &str,
     path: &str,
@@ -4095,7 +4095,7 @@ fn jellyfin_artist_detail(
 
 // ---------- Plex ----------
 
-fn plex_resolve_music_section(
+pub(crate) fn plex_resolve_music_section(
     client: &reqwest::blocking::Client,
     data_dir: &str,
     account_token: &str,
@@ -4174,7 +4174,7 @@ fn plex_resolve_music_section(
     })
 }
 
-fn plex_get_json(
+pub(crate) fn plex_get_json(
     client: &reqwest::blocking::Client,
     uri: &str,
     srv_token: &str,

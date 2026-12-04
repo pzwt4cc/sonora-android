@@ -2,10 +2,11 @@ package io.github.pzwt4cc.sonora_android.ui
 
 import io.github.pzwt4cc.sonora_android.R
 import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
+import io.github.pzwt4cc.sonora_android.i18n.Stage3Strings
+import io.github.pzwt4cc.sonora_android.i18n.stage3StringsFor
 import io.github.pzwt4cc.sonora_android.player.AudioRouteMonitor
 
-import android.graphics.Bitmap
-import android.graphics.drawable.BitmapDrawable
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
@@ -110,31 +111,28 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
-import coil.Coil
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import coil.request.SuccessResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.sonora_ffi.LyricsData
+import uniffi.sonora_ffi.LyricsQueryRequest
+import uniffi.sonora_ffi.LyricsWord
 import uniffi.sonora_ffi.eqGetSpectrumBands
 import uniffi.sonora_ffi.eqSetSpectrumListening
 import uniffi.sonora_ffi.fetchLyrics
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.atan2
-import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 internal data class NowPlayingState(
     val mediaId: String,
@@ -339,85 +337,46 @@ private fun buildProgressiveLyricString(
     }
 }
 
-// Mirrors crates/ui/src/palette.rs + Theme::primary_of for dark surfaces.
-private fun extractCoverAccent(bitmap: Bitmap): Color? {
-    val width = bitmap.width
-    val height = bitmap.height
-    if (width <= 0 || height <= 0) return null
+private fun computeFfiWordCharCursor(
+    text: String,
+    words: List<LyricsWord>,
+    positionMs: Long,
+): Float {
+    if (words.isEmpty() || text.isEmpty()) return 0f
+    if (positionMs <= words.first().startMs.toLong()) return 0f
+    if (positionMs >= words.last().endMs.toLong()) return text.length.toFloat() + 2f
 
-    val bins = 24
-    val binWeight = FloatArray(bins)
-    val binX = FloatArray(bins)
-    val binY = FloatArray(bins)
-    val binSat = FloatArray(bins)
-
-    val pixels = IntArray(width * height)
-    bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-    val stride = (pixels.size / 2000).coerceAtLeast(1)
-    var sampled = 0f
-
-    var i = 0
-    while (i < pixels.size) {
-        val px = pixels[i]
-        i += stride
-        val alpha = (px ushr 24) and 0xFF
-        if (alpha < 128) continue
-        sampled += 1f
-
-        val r = ((px ushr 16) and 0xFF) / 255f
-        val g = ((px ushr 8) and 0xFF) / 255f
-        val b = (px and 0xFF) / 255f
-
-        val max = maxOf(r, g, b)
-        val min = minOf(r, g, b)
-        val l = (max + min) * 0.5f
-        val delta = max - min
-        if (delta == 0f) continue
-
-        val s = delta / (1f - abs(2f * l - 1f))
-        if (s < 0.14f || l < 0.10f || l > 0.94f) continue
-
-        val hNorm = when (max) {
-            r -> ((g - b) / delta + (if (g < b) 6f else 0f)) / 6f
-            g -> ((b - r) / delta + 2f) / 6f
-            else -> ((r - g) / delta + 4f) / 6f
+    var searchFrom = 0
+    for (word in words) {
+        val token = word.text
+        val startChar: Int
+        val endChar: Int
+        if (token.isEmpty()) {
+            startChar = searchFrom
+            endChar = searchFrom
+        } else {
+            val found = text.indexOf(token, searchFrom)
+            if (found >= 0) {
+                startChar = found
+                endChar = found + token.length
+                searchFrom = endChar
+            } else {
+                startChar = searchFrom
+                endChar = (searchFrom + token.length).coerceAtMost(text.length)
+                searchFrom = endChar
+            }
         }
-        val idx = (hNorm * bins).toInt().coerceIn(0, bins - 1)
-        val weight = s * (0.3f + 0.7f * l)
-        val angle = hNorm * (2.0 * PI).toFloat()
-        binWeight[idx] += weight
-        binX[idx] += cos(angle) * weight
-        binY[idx] += sin(angle) * weight
-        binSat[idx] += s * weight
-    }
-
-    if (sampled <= 0f) return null
-
-    fun binScore(idx: Int): Float =
-        binWeight[idx] + (binWeight[(idx + bins - 1) % bins] + binWeight[(idx + 1) % bins]) * 0.5f
-
-    var peak = 0
-    var peakScore = -1f
-    for (idx in 0 until bins) {
-        val sc = binScore(idx)
-        if (sc > peakScore) {
-            peakScore = sc
-            peak = idx
+        val wStart = word.startMs.toLong()
+        val wEnd = word.endMs.toLong().coerceAtLeast(wStart + 1L)
+        if (positionMs < wStart) {
+            return startChar.toFloat()
+        }
+        if (positionMs <= wEnd) {
+            val frac = ((positionMs - wStart).toFloat() / (wEnd - wStart).toFloat()).coerceIn(0f, 1f)
+            return startChar.toFloat() + frac * (endChar - startChar).toFloat()
         }
     }
-    if (peakScore < (sampled * 0.01f).coerceAtLeast(10f)) return null
-
-    val prev = (peak + bins - 1) % bins
-    val next = (peak + 1) % bins
-    val w = binWeight[peak] + binWeight[prev] + binWeight[next]
-    if (w <= 0f) return null
-
-    val x = binX[peak] + binX[prev] + binX[next]
-    val y = binY[peak] + binY[prev] + binY[next]
-    val sat = ((binSat[peak] + binSat[prev] + binSat[next]) / w).coerceIn(0.60f, 0.85f)
-    val hueDeg = ((atan2(y, x) / (2.0 * PI).toFloat()).let { if (it < 0f) it + 1f else it }) * 360f
-
-    return Color.hsl(hue = hueDeg, saturation = sat, lightness = 0.72f)
+    return text.length.toFloat() + 2f
 }
 
 @Composable
@@ -432,6 +391,21 @@ internal fun NowPlayingScreen(
     dynamicAccent: Boolean,
     showTimeLeft: Boolean,
     keepScreenOn: Boolean,
+    coverTint: CoverTint? = null,
+    trackId: String? = null,
+    trackProvider: String? = null,
+    localContentUri: Uri? = null,
+    lyricsEnabled: Boolean = true,
+    karaokeLyrics: Boolean = true,
+    blurLyrics: Boolean = true,
+    scrollPlainLyrics: Boolean = true,
+    romanizedLyrics: Boolean = false,
+    romanizationScripts: Set<String> = DEFAULT_ROMANIZATION_SCRIPTS,
+    fullscreenLyricsScale: Float = 1.0f,
+    lyricsForLocalFiles: Boolean = true,
+    lyricsWordSyncedFirst: Boolean = false,
+    lyricsProviderOrder: List<String> = DEFAULT_LYRICS_PROVIDERS,
+    enabledLyricsProviders: Set<String> = DEFAULT_LYRICS_PROVIDERS.toSet(),
     isOpen: Boolean = true,
     expandProgressProvider: () -> Float = { 1f },
     miniArtBounds: Rect? = null,
@@ -455,10 +429,38 @@ internal fun NowPlayingScreen(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
+    val appStrings = LocalAppStrings.current
+    val s3 = remember(appStrings.localeTag) { stage3StringsFor(appStrings.localeTag) }
+    val resolvedDataDir = remember(dataDir, context) { dataDir.ifBlank { context.filesDir.absolutePath } }
     var isSeeking by remember { mutableStateOf(false) }
     var sliderFraction by remember { mutableFloatStateOf(0f) }
-    var targetAccent by remember { mutableStateOf(SonoraProgressBar) }
-    var lyricsState by remember(state.mediaId) { mutableStateOf<LyricsUiState>(LyricsUiState.Idle) }
+    val paletteIsDark = SonoraThemeState.palette.isDark
+    val paletteProgressBar = SonoraProgressBar
+    val targetAccent = if (dynamicAccent && coverTint != null) {
+        coverTint.accentForPalette(paletteIsDark)
+    } else {
+        paletteProgressBar
+    }
+    val lyricsFetchKey = remember(
+        state.mediaId,
+        trackId,
+        trackProvider,
+        lyricsForLocalFiles,
+        lyricsWordSyncedFirst,
+        lyricsProviderOrder,
+        enabledLyricsProviders,
+    ) {
+        listOf(
+            state.mediaId,
+            trackId.orEmpty(),
+            trackProvider.orEmpty(),
+            lyricsForLocalFiles.toString(),
+            lyricsWordSyncedFirst.toString(),
+            lyricsProviderOrder.joinToString(","),
+            enabledLyricsProviders.sorted().joinToString(","),
+        )
+    }
+    var lyricsState by remember(lyricsFetchKey) { mutableStateOf<LyricsUiState>(LyricsUiState.Idle) }
     val dragScope = rememberCoroutineScope()
     var isDraggingSheet by remember { mutableStateOf(false) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
@@ -565,49 +567,61 @@ internal fun NowPlayingScreen(
         label = "controlsAlpha",
     ) { lyrics -> if (lyrics) 0.85f else 1.0f }
 
-    LaunchedEffect(state.mediaId, showLyrics) {
+    LaunchedEffect(lyricsFetchKey, showLyrics, lyricsEnabled) {
+        if (!lyricsEnabled) {
+            lyricsState = LyricsUiState.Idle
+            return@LaunchedEffect
+        }
         if (!showLyrics) return@LaunchedEffect
         if (lyricsState is LyricsUiState.Loaded || lyricsState is LyricsUiState.NotFound) {
+            return@LaunchedEffect
+        }
+        if (enabledLyricsProviders.isEmpty()) {
+            lyricsState = LyricsUiState.NotFound
             return@LaunchedEffect
         }
         lyricsState = LyricsUiState.Loading
         val durationSecs = (safeDuration / 1000L).coerceAtLeast(0L).toULong()
         val fetched = withContext(Dispatchers.IO) {
+            var localFd: Int? = null
+            if (localContentUri != null && "Local" in enabledLyricsProviders && trackProvider == "offline") {
+                runCatching {
+                    val pfd = context.contentResolver.openFileDescriptor(localContentUri, "r")
+                    if (pfd != null) {
+                        localFd = try {
+                            pfd.detachFd()
+                        } catch (err: Throwable) {
+                            runCatching { pfd.close() }
+                            null
+                        }
+                    }
+                }
+            }
+            val request = LyricsQueryRequest(
+                title = state.title,
+                artist = state.artist,
+                album = state.album.ifBlank { null },
+                durationSecs = durationSecs,
+                trackId = trackId,
+                trackProvider = trackProvider,
+                localFd = localFd,
+                lookupLocal = lyricsForLocalFiles,
+                wordSyncedFirst = lyricsWordSyncedFirst,
+                providerPriority = lyricsProviderOrder,
+                enabledProviders = enabledLyricsProviders.toList(),
+            )
             runCatching {
                 fetchLyrics(
-                    title = state.title,
-                    artist = state.artist,
-                    album = state.album.ifBlank { null },
-                    durationSecs = durationSecs,
+                    dataDir = resolvedDataDir,
+                    request = request,
                 )
             }.getOrNull()
         }
-        lyricsState = if (fetched != null && fetched.lines.isNotEmpty()) {
+        lyricsState = if (fetched != null && (fetched.lines.isNotEmpty() || fetched.isInstrumental)) {
             LyricsUiState.Loaded(fetched)
         } else {
             LyricsUiState.NotFound
         }
-    }
-
-    LaunchedEffect(state.artworkUri, dynamicAccent) {
-        val uri = state.artworkUri
-        if (!dynamicAccent || uri == null) {
-            targetAccent = SonoraProgressBar
-            return@LaunchedEffect
-        }
-        val extracted = withContext(Dispatchers.IO) {
-            runCatching {
-                val request = ImageRequest.Builder(context)
-                    .data(uri)
-                    .size(64)
-                    .allowHardware(false)
-                    .build()
-                val result = Coil.imageLoader(context).execute(request) as? SuccessResult
-                val bitmap = (result?.drawable as? BitmapDrawable)?.bitmap ?: return@runCatching null
-                extractCoverAccent(bitmap)
-            }.getOrNull()
-        }
-        targetAccent = extracted ?: SonoraProgressBar
     }
 
     val accentColor by animateColorAsState(
@@ -910,35 +924,37 @@ internal fun NowPlayingScreen(
                     )
                 }
 
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.08f * lyricsProgress))
-                        .then(
-                            if (lyricsProgress > 0.01f) {
-                                Modifier.border(
-                                    1.dp,
-                                    accentColor.copy(alpha = 0.35f * lyricsProgress),
-                                    CircleShape,
-                                )
-                            } else {
-                                Modifier
-                            },
+                if (lyricsEnabled) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(SonoraTextPrimary.copy(alpha = 0.08f * lyricsProgress))
+                            .then(
+                                if (lyricsProgress > 0.01f) {
+                                    Modifier.border(
+                                        1.dp,
+                                        accentColor.copy(alpha = 0.35f * lyricsProgress),
+                                        CircleShape,
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { onShowLyricsChange(!showLyrics) },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_sonora_lyrics),
+                            contentDescription = if (showLyrics) "Show artwork" else "Show lyrics",
+                            tint = lerp(SonoraTextSecondary, accentColor, lyricsProgress),
+                            modifier = Modifier.size(20.dp),
                         )
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = { onShowLyricsChange(!showLyrics) },
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_sonora_lyrics),
-                        contentDescription = if (showLyrics) "Show artwork" else "Show lyrics",
-                        tint = lerp(SonoraTextSecondary, accentColor, lyricsProgress),
-                        modifier = Modifier.size(20.dp),
-                    )
+                    }
                 }
             }
 
@@ -1004,7 +1020,7 @@ internal fun NowPlayingScreen(
                                                 if (p > 0.02f) {
                                                     val cornerPx = 12.dp.toPx()
                                                     drawRoundRect(
-                                                        color = Color.White.copy(alpha = 0.10f * p),
+                                                        color = SonoraTextPrimary.copy(alpha = 0.10f * p),
                                                         cornerRadius = CornerRadius(cornerPx, cornerPx),
                                                         style = Stroke(width = 1.dp.toPx()),
                                                     )
@@ -1024,7 +1040,7 @@ internal fun NowPlayingScreen(
                             }
                         }
 
-                        if (lyricsProgress > 0.01f) {
+                        if (lyricsEnabled && lyricsProgress > 0.01f) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -1039,6 +1055,18 @@ internal fun NowPlayingScreen(
                                     state = lyricsState,
                                     positionMs = smoothPositionMs,
                                     totalDurationMs = safeDuration,
+                                    karaokeLyrics = karaokeLyrics,
+                                    blurLyrics = blurLyrics,
+                                    scrollPlainLyrics = scrollPlainLyrics,
+                                    romanizedLyrics = romanizedLyrics,
+                                    romanizationScripts = romanizationScripts,
+                                    textScale = fullscreenLyricsScale,
+                                    s3 = s3,
+                                    onOpenUrl = { url ->
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                        }
+                                    },
                                     onSeekTo = { targetMs ->
                                         smoothPositionMs = targetMs
                                         onSeekTo(targetMs)
@@ -1255,13 +1283,12 @@ internal fun NowPlayingScreen(
                             )
                         }
 
-                        // Frosted ghost play/pause control matching fullscreen transport in views/shared/transport.rs.
                         Box(
                             modifier = Modifier
                                 .size(playButtonSize)
                                 .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.08f))
-                                .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                                .background(SonoraTextPrimary.copy(alpha = 0.08f))
+                                .border(1.dp, SonoraBorder, CircleShape)
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
@@ -1385,8 +1412,24 @@ private fun LyricsDeck(
     state: LyricsUiState,
     positionMs: Long,
     totalDurationMs: Long,
+    karaokeLyrics: Boolean,
+    blurLyrics: Boolean,
+    scrollPlainLyrics: Boolean,
+    romanizedLyrics: Boolean,
+    romanizationScripts: Set<String>,
+    textScale: Float,
+    s3: Stage3Strings,
+    onOpenUrl: (String) -> Unit,
     onSeekTo: (Long) -> Unit,
 ) {
+    val scale = textScale.coerceIn(MIN_LYRICS_SCALE, MAX_LYRICS_SCALE)
+    val mainFontSize = (18f * scale).sp
+    val mainLineHeight = (25f * scale).sp
+    val secondaryFontSize = (14f * scale).sp
+    val secondaryLineHeight = (20f * scale).sp
+    val romanizedFontSize = (13f * scale).sp
+    val romanizedLineHeight = (18f * scale).sp
+
     when (state) {
         LyricsUiState.Idle,
         LyricsUiState.Loading -> {
@@ -1395,7 +1438,7 @@ private fun LyricsDeck(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "Searching lyrics...",
+                    text = s3.lyricsLoading,
                     fontSize = 14.sp,
                     color = SonoraTextSecondary,
                 )
@@ -1408,7 +1451,7 @@ private fun LyricsDeck(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "No lyrics found",
+                    text = s3.lyricsMissing,
                     fontSize = 14.sp,
                     color = SonoraTextSecondary,
                 )
@@ -1417,6 +1460,28 @@ private fun LyricsDeck(
 
         is LyricsUiState.Loaded -> {
             val data = state.data
+            if (data.isInstrumental && data.lines.isEmpty()) {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_sonora_music_note),
+                        contentDescription = null,
+                        tint = SonoraTextSecondary,
+                        modifier = Modifier.size(32.dp),
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = s3.lyricsInstrumental,
+                        fontSize = 15.sp,
+                        color = SonoraTextSecondary,
+                    )
+                }
+                return
+            }
+
             val listState = rememberLazyListState()
             var hasPositioned by remember(data) { mutableStateOf(false) }
             var lastUserScrollMs by remember(data) { mutableLongStateOf(0L) }
@@ -1445,19 +1510,28 @@ private fun LyricsDeck(
                     found
                 }
             }
+            val plainTargetIndex = remember(data, positionMs, totalDurationMs, scrollPlainLyrics) {
+                if (data.isSynced || !scrollPlainLyrics || data.lines.isEmpty() || totalDurationMs <= 0L) {
+                    -1
+                } else {
+                    val frac = (positionMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
+                    (frac * (data.lines.size - 1)).roundToInt().coerceIn(0, data.lines.lastIndex)
+                }
+            }
+            val scrollTargetIndex = if (data.isSynced) activeIndex else plainTargetIndex
 
-            LaunchedEffect(activeIndex, data) {
-                if (activeIndex < 0) return@LaunchedEffect
+            LaunchedEffect(scrollTargetIndex, data) {
+                if (scrollTargetIndex < 0) return@LaunchedEffect
                 if (System.currentTimeMillis() - lastUserScrollMs < 3_500L) return@LaunchedEffect
                 val viewportHeight = listState.layoutInfo.viewportSize.height.takeIf { it > 0 }
                     ?: snapshotFlow { listState.layoutInfo.viewportSize.height }.first { it > 0 }
                 val targetOffset = (viewportHeight * 0.28f).roundToInt()
                 if (!hasPositioned) {
                     hasPositioned = true
-                    listState.scrollToItem(index = activeIndex, scrollOffset = -targetOffset)
+                    listState.scrollToItem(index = scrollTargetIndex, scrollOffset = -targetOffset)
                     return@LaunchedEffect
                 }
-                val visibleItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeIndex }
+                val visibleItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == scrollTargetIndex }
                 if (visibleItem != null) {
                     val delta = (visibleItem.offset - targetOffset).toFloat()
                     if (abs(delta) > 1f) {
@@ -1471,7 +1545,7 @@ private fun LyricsDeck(
                         )
                     }
                 } else {
-                    listState.animateScrollToItem(index = activeIndex, scrollOffset = -targetOffset)
+                    listState.animateScrollToItem(index = scrollTargetIndex, scrollOffset = -targetOffset)
                 }
             }
 
@@ -1494,7 +1568,7 @@ private fun LyricsDeck(
                         )
                     },
                 contentPadding = PaddingValues(top = 44.dp, bottom = 160.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy((16f * scale).coerceAtLeast(12f).dp),
             ) {
                 itemsIndexed(data.lines) { index, line ->
                     val isActive = data.isSynced && index == activeIndex
@@ -1523,25 +1597,34 @@ private fun LyricsDeck(
                     )
 
                     val lineStartMs = line.timeMs.toLong()
-                    val nextLineStartMs = if (index + 1 < data.lines.size) {
-                        data.lines[index + 1].timeMs.toLong()
-                    } else if (totalDurationMs > lineStartMs) {
-                        totalDurationMs
-                    } else {
-                        lineStartMs + 4500L
-                    }
+                    val nextLineStartMs = line.endMs?.toLong()?.takeIf { it > lineStartMs }
+                        ?: if (index + 1 < data.lines.size) {
+                            data.lines[index + 1].timeMs.toLong()
+                        } else if (totalDurationMs > lineStartMs) {
+                            totalDurationMs
+                        } else {
+                            lineStartMs + 4500L
+                        }
 
                     val inlineParsed = remember(line.text, lineStartMs, nextLineStartMs) {
                         parseInlineTimedLine(line.text, lineStartMs, nextLineStartMs)
                     }
                     val cleanDisplayText = inlineParsed?.displayText ?: line.text
+                    val blurDp = if (blurLyrics && data.isSynced && activeIndex >= 0 && !isActive) {
+                        (abs(index - activeIndex) * 0.9f).coerceIn(0f, 3.2f).dp
+                    } else {
+                        0.dp
+                    }
+                    val align = if (line.voiceCounter) TextAlign.End else TextAlign.Start
+                    val originX = if (line.voiceCounter) 1f else 0f
 
-                    val modifier = Modifier
+                    val lineModifier = Modifier
                         .fillMaxWidth()
+                        .then(if (blurDp > 0.dp) Modifier.blur(blurDp) else Modifier)
                         .graphicsLayer {
                             scaleX = lineScale
                             scaleY = lineScale
-                            transformOrigin = TransformOrigin(0f, 0.5f)
+                            transformOrigin = TransformOrigin(originX, 0.5f)
                         }
                         .then(
                             if (data.isSynced) {
@@ -1557,46 +1640,155 @@ private fun LyricsDeck(
                             },
                         )
 
-                    if (isActive || activeBlend > 0.01f) {
-                        val brightColor = lerp(inactiveColor, SonoraTextPrimary, activeBlend)
-                        val dimColor = lerp(inactiveColor, SonoraTextPrimary.copy(alpha = 0.38f), activeBlend)
+                    Column(
+                        modifier = lineModifier,
+                        horizontalAlignment = if (line.voiceCounter) Alignment.End else Alignment.Start,
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        if (isActive || activeBlend > 0.01f) {
+                            val brightColor = lerp(inactiveColor, SonoraTextPrimary, activeBlend)
+                            val dimColor = lerp(inactiveColor, SonoraTextPrimary.copy(alpha = 0.38f), activeBlend)
 
-                        val charCursor = if (!isActive) {
-                            cleanDisplayText.length.toFloat() + 2f
-                        } else if (inlineParsed != null) {
-                            computeInlineCharCursor(inlineParsed, positionMs)
+                            if (karaokeLyrics) {
+                                val charCursor = if (!isActive) {
+                                    cleanDisplayText.length.toFloat() + 2f
+                                } else if (inlineParsed != null) {
+                                    computeInlineCharCursor(inlineParsed, positionMs)
+                                } else if (line.words.isNotEmpty() && cleanDisplayText == line.text) {
+                                    computeFfiWordCharCursor(cleanDisplayText, line.words, positionMs)
+                                } else {
+                                    val rawGapMs = (nextLineStartMs - lineStartMs).coerceAtLeast(400L)
+                                    val estimatedSingDurationMs = (cleanDisplayText.length * 85L).coerceIn(1200L, 6500L)
+                                    val effectiveSingMs = minOf(estimatedSingDurationMs, rawGapMs)
+                                    val lineProgress = ((positionMs - lineStartMs).toFloat() / effectiveSingMs.toFloat())
+                                        .coerceIn(0f, 1f)
+                                    computeWordWeightedCharCursor(cleanDisplayText, lineProgress)
+                                }
+
+                                val styledText = buildProgressiveLyricString(
+                                    text = cleanDisplayText,
+                                    charCursor = charCursor,
+                                    brightColor = brightColor,
+                                    dimColor = dimColor,
+                                )
+
+                                Text(
+                                    text = styledText,
+                                    fontSize = mainFontSize,
+                                    lineHeight = mainLineHeight,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = align,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            } else {
+                                Text(
+                                    text = cleanDisplayText,
+                                    fontSize = mainFontSize,
+                                    lineHeight = mainLineHeight,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = brightColor,
+                                    textAlign = align,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                         } else {
-                            val rawGapMs = (nextLineStartMs - lineStartMs).coerceAtLeast(400L)
-                            val estimatedSingDurationMs = (cleanDisplayText.length * 85L).coerceIn(1200L, 6500L)
-                            val effectiveSingMs = minOf(estimatedSingDurationMs, rawGapMs)
-                            val lineProgress = ((positionMs - lineStartMs).toFloat() / effectiveSingMs.toFloat())
-                                .coerceIn(0f, 1f)
-                            computeWordWeightedCharCursor(cleanDisplayText, lineProgress)
+                            Text(
+                                text = cleanDisplayText,
+                                fontSize = mainFontSize,
+                                lineHeight = mainLineHeight,
+                                fontWeight = FontWeight.SemiBold,
+                                color = inactiveColor,
+                                textAlign = align,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
 
-                        val styledText = buildProgressiveLyricString(
-                            text = cleanDisplayText,
-                            charCursor = charCursor,
-                            brightColor = brightColor,
-                            dimColor = dimColor,
-                        )
+                        val lineRomanized = line.romanized
+                        if (romanizedLyrics && !lineRomanized.isNullOrBlank() &&
+                            (line.writingSystem ?: "Other") in romanizationScripts
+                        ) {
+                            Text(
+                                text = lineRomanized,
+                                fontSize = romanizedFontSize,
+                                lineHeight = romanizedLineHeight,
+                                color = if (isActive) {
+                                    SonoraTextSecondary.copy(alpha = 0.92f)
+                                } else {
+                                    inactiveColor.copy(alpha = (inactiveColor.alpha * 0.85f).coerceIn(0.2f, 0.8f))
+                                },
+                                textAlign = align,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
 
-                        Text(
-                            text = styledText,
-                            fontSize = 18.sp,
-                            lineHeight = 25.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = modifier,
-                        )
-                    } else {
-                        Text(
-                            text = cleanDisplayText,
-                            fontSize = 18.sp,
-                            lineHeight = 25.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = inactiveColor,
-                            modifier = modifier,
-                        )
+                        for (lane in line.secondaryLines) {
+                            if (lane.text.isNotBlank()) {
+                                val laneColor = if (isActive) {
+                                    SonoraTextSecondary
+                                } else {
+                                    inactiveColor.copy(alpha = (inactiveColor.alpha * 0.8f).coerceIn(0.2f, 0.75f))
+                                }
+                                Text(
+                                    text = lane.text,
+                                    fontSize = secondaryFontSize,
+                                    lineHeight = secondaryLineHeight,
+                                    color = laneColor,
+                                    textAlign = align,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                val laneRom = lane.romanized
+                                if (romanizedLyrics && !laneRom.isNullOrBlank() &&
+                                    (lane.writingSystem ?: "Other") in romanizationScripts
+                                ) {
+                                    Text(
+                                        text = laneRom,
+                                        fontSize = romanizedFontSize,
+                                        lineHeight = romanizedLineHeight,
+                                        color = laneColor.copy(alpha = 0.8f),
+                                        textAlign = align,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (data.source.isNotBlank() || !data.creditName.isNullOrBlank()) {
+                    item(key = "lyrics_source_footer") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            if (data.source.isNotBlank()) {
+                                val sourceText = if (data.source == "Local") {
+                                    s3.lyricsSourceLocal
+                                } else {
+                                    s3.formatLyricsSource(lyricsProviderLabel(data.source, s3))
+                                }
+                                Text(
+                                    text = sourceText,
+                                    fontSize = 12.sp,
+                                    color = SonoraTextMuted,
+                                )
+                            }
+                            val credit = data.creditName
+                            if (!credit.isNullOrBlank()) {
+                                val url = data.creditUrl
+                                Text(
+                                    text = credit,
+                                    fontSize = 12.sp,
+                                    color = SonoraTextSecondary,
+                                    modifier = if (!url.isNullOrBlank()) {
+                                        Modifier.clickable { onOpenUrl(url) }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1671,7 +1863,7 @@ private fun SonoraScrubber(
                     val w = (size.width * (endFrac - startFrac)).coerceAtLeast(h).coerceAtMost(size.width - x)
                     if (w > 0f) {
                         drawRoundRect(
-                            color = Color.White.copy(alpha = 0.48f),
+                            color = SonoraTextPrimary.copy(alpha = 0.42f),
                             topLeft = Offset(x, y),
                             size = Size(w, h),
                             cornerRadius = corner,

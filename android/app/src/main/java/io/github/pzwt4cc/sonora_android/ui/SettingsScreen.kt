@@ -8,8 +8,10 @@ import io.github.pzwt4cc.sonora_android.i18n.AppStrings
 import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
 import io.github.pzwt4cc.sonora_android.i18n.EqStrings
 import io.github.pzwt4cc.sonora_android.i18n.Stage2Strings
+import io.github.pzwt4cc.sonora_android.i18n.Stage3Strings
 import io.github.pzwt4cc.sonora_android.i18n.eqStringsFor
 import io.github.pzwt4cc.sonora_android.i18n.stage2StringsFor
+import io.github.pzwt4cc.sonora_android.i18n.stage3StringsFor
 import io.github.pzwt4cc.sonora_android.player.SonoraMediaCache
 
 import android.content.Context
@@ -33,6 +35,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,7 +48,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -74,6 +79,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -89,6 +95,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.sonora_ffi.ProviderSessionSummary
+import kotlin.math.roundToInt
 import uniffi.sonora_ffi.deleteProviderSession
 import uniffi.sonora_ffi.getSignedInProviders
 
@@ -115,8 +122,75 @@ private const val KEY_SUBSONIC_BITRATE = "subsonic_bitrate"
 private const val KEY_KEEP_TRACKS = "keep_tracks"
 private const val KEY_CACHE_GB = "cache_gb"
 private const val KEY_OFFLINE_MODE = "offline_mode"
+private const val KEY_THEME_ID = "theme_id"
+private const val KEY_ADAPTIVE_THEME = "adaptive_theme"
+private const val KEY_LYRICS_ENABLED = "lyrics_enabled"
+private const val KEY_KARAOKE_LYRICS = "karaoke_lyrics"
+private const val KEY_BLUR_LYRICS = "blur_lyrics"
+private const val KEY_SCROLL_PLAIN_LYRICS = "scroll_plain_lyrics"
+private const val KEY_ROMANIZED_LYRICS = "romanized_lyrics"
+private const val KEY_ROMANIZATION_SCRIPTS = "romanization_scripts"
+private const val KEY_FULLSCREEN_LYRICS_SCALE = "fullscreen_lyrics_scale"
+private const val KEY_LYRICS_FOR_LOCAL_FILES = "lyrics_for_local_files"
+private const val KEY_LYRICS_WORD_SYNCED_FIRST = "lyrics_word_synced_first"
+private const val KEY_LYRICS_PROVIDER_ORDER = "lyrics_provider_order"
+private const val KEY_ENABLED_LYRICS_PROVIDERS = "enabled_lyrics_providers"
+
+internal val DEFAULT_LYRICS_PROVIDERS: List<String> = listOf(
+    "Local",
+    "Subsonic",
+    "Jellyfin",
+    "Plex",
+    "YouTube Music",
+    "Apple Music",
+    "LrcLib",
+    "Kugou",
+    "NetEase",
+)
+
+internal val DEFAULT_ROMANIZATION_SCRIPTS: Set<String> = setOf(
+    "Japanese",
+    "Chinese",
+    "Korean",
+)
+
+internal const val MIN_LYRICS_SCALE = 0.6f
+internal const val MAX_LYRICS_SCALE = 2.0f
 
 internal const val PROVIDER_OFFLINE = "offline"
+
+internal enum class RomanizationScriptOption(val id: String) {
+    Japanese("Japanese"),
+    Chinese("Chinese"),
+    Korean("Korean"),
+    Cyrillic("Cyrillic"),
+    Greek("Greek"),
+    Arabic("Arabic"),
+    Other("Other");
+
+    fun label(s3: Stage3Strings): String = when (this) {
+        Japanese -> s3.scriptJapanese
+        Chinese -> s3.scriptChinese
+        Korean -> s3.scriptKorean
+        Cyrillic -> s3.scriptCyrillic
+        Greek -> s3.scriptGreek
+        Arabic -> s3.scriptArabic
+        Other -> s3.scriptOther
+    }
+}
+
+internal fun lyricsProviderLabel(provider: String, s3: Stage3Strings): String = when (provider) {
+    "Local" -> s3.providerLocal
+    "Subsonic" -> s3.providerSubsonic
+    "Jellyfin" -> s3.providerJellyfin
+    "Plex" -> s3.providerPlex
+    "YouTube Music" -> s3.providerYoutube
+    "Apple Music" -> s3.providerLrcRed
+    "LrcLib" -> s3.providerLrclib
+    "Kugou" -> s3.providerKugou
+    "NetEase" -> s3.providerNetease
+    else -> provider
+}
 
 private const val SOURCE_URL = "https://github.com/sonorahq/sonora"
 private const val FORK_URL = "https://github.com/pzwt4cc/sonora-android"
@@ -200,6 +274,19 @@ internal data class SonoraSettingsState(
     val keepTracks: Boolean = true,
     val cacheGb: Int = 2,
     val offlineMode: Boolean = false,
+    val themeId: String = ThemeKindOption.System.id,
+    val adaptiveTheme: Boolean = false,
+    val lyricsEnabled: Boolean = true,
+    val karaokeLyrics: Boolean = true,
+    val blurLyrics: Boolean = true,
+    val scrollPlainLyrics: Boolean = true,
+    val romanizedLyrics: Boolean = false,
+    val romanizationScripts: Set<String> = DEFAULT_ROMANIZATION_SCRIPTS,
+    val fullscreenLyricsScale: Float = 1.0f,
+    val lyricsForLocalFiles: Boolean = true,
+    val lyricsWordSyncedFirst: Boolean = false,
+    val lyricsProviderOrder: List<String> = DEFAULT_LYRICS_PROVIDERS,
+    val enabledLyricsProviders: Set<String> = DEFAULT_LYRICS_PROVIDERS.toSet(),
 )
 
 internal object SonoraPrefs {
@@ -239,6 +326,19 @@ internal object SonoraPrefs {
             keepTracks = prefs.getBoolean(KEY_KEEP_TRACKS, true),
             cacheGb = prefs.getInt(KEY_CACHE_GB, 2).coerceIn(1, 64),
             offlineMode = prefs.getBoolean(KEY_OFFLINE_MODE, false),
+            themeId = normalizeThemeId(prefs.getString(KEY_THEME_ID, ThemeKindOption.System.id)),
+            adaptiveTheme = prefs.getBoolean(KEY_ADAPTIVE_THEME, false),
+            lyricsEnabled = prefs.getBoolean(KEY_LYRICS_ENABLED, true),
+            karaokeLyrics = prefs.getBoolean(KEY_KARAOKE_LYRICS, true),
+            blurLyrics = prefs.getBoolean(KEY_BLUR_LYRICS, true),
+            scrollPlainLyrics = prefs.getBoolean(KEY_SCROLL_PLAIN_LYRICS, true),
+            romanizedLyrics = prefs.getBoolean(KEY_ROMANIZED_LYRICS, false),
+            romanizationScripts = normalizeRomanizationScripts(prefs.getStringSet(KEY_ROMANIZATION_SCRIPTS, null)),
+            fullscreenLyricsScale = normalizeLyricsScale(prefs.getFloat(KEY_FULLSCREEN_LYRICS_SCALE, 1.0f)),
+            lyricsForLocalFiles = prefs.getBoolean(KEY_LYRICS_FOR_LOCAL_FILES, true),
+            lyricsWordSyncedFirst = prefs.getBoolean(KEY_LYRICS_WORD_SYNCED_FIRST, false),
+            lyricsProviderOrder = normalizeProviderOrder(prefs.getString(KEY_LYRICS_PROVIDER_ORDER, null)),
+            enabledLyricsProviders = normalizeEnabledProviders(prefs.getStringSet(KEY_ENABLED_LYRICS_PROVIDERS, null)),
         )
     }
 
@@ -267,6 +367,19 @@ internal object SonoraPrefs {
             .putBoolean(KEY_KEEP_TRACKS, state.keepTracks)
             .putInt(KEY_CACHE_GB, state.cacheGb.coerceIn(1, 64))
             .putBoolean(KEY_OFFLINE_MODE, state.offlineMode)
+            .putString(KEY_THEME_ID, normalizeThemeId(state.themeId))
+            .putBoolean(KEY_ADAPTIVE_THEME, state.adaptiveTheme)
+            .putBoolean(KEY_LYRICS_ENABLED, state.lyricsEnabled)
+            .putBoolean(KEY_KARAOKE_LYRICS, state.karaokeLyrics)
+            .putBoolean(KEY_BLUR_LYRICS, state.blurLyrics)
+            .putBoolean(KEY_SCROLL_PLAIN_LYRICS, state.scrollPlainLyrics)
+            .putBoolean(KEY_ROMANIZED_LYRICS, state.romanizedLyrics)
+            .putStringSet(KEY_ROMANIZATION_SCRIPTS, normalizeRomanizationScripts(state.romanizationScripts))
+            .putFloat(KEY_FULLSCREEN_LYRICS_SCALE, normalizeLyricsScale(state.fullscreenLyricsScale))
+            .putBoolean(KEY_LYRICS_FOR_LOCAL_FILES, state.lyricsForLocalFiles)
+            .putBoolean(KEY_LYRICS_WORD_SYNCED_FIRST, state.lyricsWordSyncedFirst)
+            .putString(KEY_LYRICS_PROVIDER_ORDER, normalizeProviderOrder(state.lyricsProviderOrder).joinToString(","))
+            .putStringSet(KEY_ENABLED_LYRICS_PROVIDERS, normalizeEnabledProviders(state.enabledLyricsProviders))
             .apply()
     }
 }
@@ -320,6 +433,7 @@ internal fun SettingsScreen(
     val strings = LocalAppStrings.current
     val eqStrings = remember(strings.localeTag) { eqStringsFor(strings.localeTag) }
     val s2 = remember(strings.localeTag) { stage2StringsFor(strings.localeTag) }
+    val s3 = remember(strings.localeTag) { stage3StringsFor(strings.localeTag) }
     var selectedTab by rememberSaveable { mutableStateOf(SettingsTabItem.General) }
     var signedInProviders by remember { mutableStateOf<Map<String, ProviderSessionSummary>>(emptyMap()) }
     var authTargetProvider by remember { mutableStateOf<MusicProviderOption?>(null) }
@@ -328,6 +442,9 @@ internal fun SettingsScreen(
     var showFormatPicker by remember { mutableStateOf(false) }
     var showBitratePicker by remember { mutableStateOf(false) }
     var confirmRemoveDownloads by remember { mutableStateOf(false) }
+    var variantPickerFamily by remember { mutableStateOf<BundledThemeFamily?>(null) }
+    var showWritingSystemsPicker by remember { mutableStateOf(false) }
+    var showLyricsSourcesDialog by remember { mutableStateOf(false) }
     var cacheUsedBytes by remember { mutableStateOf<Long?>(null) }
     var downloadsUsedBytes by remember { mutableStateOf<Long?>(null) }
     var usageRefreshNonce by remember { mutableIntStateOf(0) }
@@ -407,7 +524,6 @@ internal fun SettingsScreen(
                 )
             }
 
-            // Wrapped Sonora tab container so all tabs remain accessible without horizontal scrolling.
             FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -430,7 +546,7 @@ internal fun SettingsScreen(
                                 if (selected) {
                                     Modifier.border(
                                         1.dp,
-                                        Color.White.copy(alpha = 0.08f),
+                                        SonoraBorder,
                                         RoundedCornerShape(6.dp),
                                     )
                                 } else {
@@ -526,6 +642,43 @@ internal fun SettingsScreen(
                     }
 
                     SettingsTabItem.Appearance -> {
+                        SettingsGroup(title = s3.themeTitle) {
+                            ThemeSelectorRow(
+                                selectedThemeId = settings.themeId,
+                                adaptiveTheme = settings.adaptiveTheme,
+                                s3 = s3,
+                                onSelectThemeId = { newThemeId ->
+                                    onSettingsChange(settings.copy(themeId = newThemeId))
+                                },
+                                onPickFamily = { family ->
+                                    if (family.variants.size == 1) {
+                                        onSettingsChange(settings.copy(themeId = family.variants.first().id))
+                                    } else {
+                                        variantPickerFamily = family
+                                    }
+                                },
+                            )
+                            SettingsDivider()
+                            SettingsSwitchRow(
+                                title = s3.adaptiveTheme,
+                                subtitle = s3.adaptiveThemeDetail,
+                                checked = settings.adaptiveTheme,
+                                onCheckedChange = { adaptive ->
+                                    val updatedTheme = if (adaptive && !isNeutralThemeId(settings.themeId)) {
+                                        ThemeKindOption.Dark.id
+                                    } else {
+                                        settings.themeId
+                                    }
+                                    onSettingsChange(
+                                        settings.copy(
+                                            adaptiveTheme = adaptive,
+                                            themeId = updatedTheme,
+                                        ),
+                                    )
+                                },
+                            )
+                        }
+
                         SettingsGroup(title = strings.interfaceGroup) {
                             SettingsSwitchRow(
                                 title = strings.compactTrackList,
@@ -735,12 +888,97 @@ internal fun SettingsScreen(
                     SettingsTabItem.Lyrics -> {
                         SettingsGroup(title = strings.lyricsTitle) {
                             SettingsSwitchRow(
-                                title = strings.syncedLyrics,
-                                subtitle = strings.syncedLyricsSub,
-                                checked = true,
-                                enabled = false,
-                                onCheckedChange = {},
+                                title = s3.lyricsShow,
+                                subtitle = s3.lyricsShowDetail,
+                                checked = settings.lyricsEnabled,
+                                onCheckedChange = { enabled ->
+                                    onSettingsChange(settings.copy(lyricsEnabled = enabled))
+                                },
                             )
+                        }
+
+                        if (settings.lyricsEnabled) {
+                            SettingsGroup(title = s3.groupDisplay) {
+                                SettingsSwitchRow(
+                                    title = s3.karaokeLyrics,
+                                    subtitle = s3.karaokeLyricsDetail,
+                                    checked = settings.karaokeLyrics,
+                                    onCheckedChange = { on ->
+                                        onSettingsChange(settings.copy(karaokeLyrics = on))
+                                    },
+                                )
+                                SettingsDivider()
+                                SettingsSwitchRow(
+                                    title = s3.blurLyrics,
+                                    subtitle = s3.blurLyricsDetail,
+                                    checked = settings.blurLyrics,
+                                    onCheckedChange = { on ->
+                                        onSettingsChange(settings.copy(blurLyrics = on))
+                                    },
+                                )
+                                SettingsDivider()
+                                SettingsSwitchRow(
+                                    title = s3.scrollPlainLyrics,
+                                    subtitle = s3.scrollPlainLyricsDetail,
+                                    checked = settings.scrollPlainLyrics,
+                                    onCheckedChange = { on ->
+                                        onSettingsChange(settings.copy(scrollPlainLyrics = on))
+                                    },
+                                )
+                                SettingsDivider()
+                                SettingsSwitchRow(
+                                    title = s3.romanizedLyrics,
+                                    subtitle = s3.romanizedLyricsDetail,
+                                    checked = settings.romanizedLyrics,
+                                    onCheckedChange = { on ->
+                                        onSettingsChange(settings.copy(romanizedLyrics = on))
+                                    },
+                                )
+                                if (settings.romanizedLyrics) {
+                                    SettingsDivider()
+                                    val selectedScriptsSummary = RomanizationScriptOption.entries
+                                        .filter { it.id in settings.romanizationScripts }
+                                        .joinToString(", ") { it.label(s3) }
+                                        .ifEmpty { "—" }
+                                    SettingsActionRow(
+                                        title = s3.romanizationWritingSystems,
+                                        subtitle = selectedScriptsSummary,
+                                        actionLabel = s3.formatProvidersSelected(settings.romanizationScripts.size),
+                                        onClick = { showWritingSystemsPicker = true },
+                                    )
+                                }
+                                SettingsDivider()
+                                LyricsScaleStepperRow(
+                                    title = s3.fullscreenLyricsSize,
+                                    subtitle = s3.fullscreenLyricsSizeDetail,
+                                    scale = settings.fullscreenLyricsScale,
+                                    smallerDesc = s3.fontSmaller,
+                                    largerDesc = s3.fontLarger,
+                                    valueLabel = s3.formatPercent((settings.fullscreenLyricsScale * 100f).roundToInt()),
+                                    onScaleChange = { newScale ->
+                                        onSettingsChange(settings.copy(fullscreenLyricsScale = newScale))
+                                    },
+                                )
+                            }
+
+                            SettingsGroup(title = s3.groupSources) {
+                                val enabledCount = DEFAULT_LYRICS_PROVIDERS.count { it in settings.enabledLyricsProviders }
+                                SettingsActionRow(
+                                    title = s3.lyricsSources,
+                                    subtitle = s3.lyricsProvidersDetail,
+                                    actionLabel = s3.formatProvidersSelected(enabledCount),
+                                    onClick = { showLyricsSourcesDialog = true },
+                                )
+                                SettingsDivider()
+                                SettingsSwitchRow(
+                                    title = s3.lyricsForLocalFiles,
+                                    subtitle = s3.lyricsForLocalFilesDetail,
+                                    checked = settings.lyricsForLocalFiles,
+                                    onCheckedChange = { on ->
+                                        onSettingsChange(settings.copy(lyricsForLocalFiles = on))
+                                    },
+                                )
+                            }
                         }
                     }
 
@@ -898,7 +1136,7 @@ internal fun SettingsScreen(
                                     .clip(CircleShape)
                                     .border(
                                         width = 1.5.dp,
-                                        color = if (selected) SonoraTextPrimary else Color.White.copy(alpha = 0.25f),
+                                        color = if (selected) SonoraTextPrimary else SonoraTextMuted.copy(alpha = 0.5f),
                                         shape = CircleShape,
                                     ),
                                 contentAlignment = Alignment.Center,
@@ -982,6 +1220,153 @@ internal fun SettingsScreen(
                 onSettingsChange(settings.copy(subsonicBitrate = normalizeTranscodeBitrate(id.toIntOrNull() ?: 0)))
             },
             onDismiss = { showBitratePicker = false },
+        )
+    }
+
+    val targetFamily = variantPickerFamily
+    if (targetFamily != null) {
+        val currentPalette = SonoraThemeState.palette
+        AlertDialog(
+            onDismissRequest = { variantPickerFamily = null },
+            containerColor = SonoraPopover,
+            title = {
+                Text(
+                    text = targetFamily.name,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = SonoraTextPrimary,
+                )
+            },
+            text = {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(targetFamily.variants, key = { it.id }) { variant ->
+                        val selected = settings.themeId == variant.id
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (selected) SonoraMuted else SonoraSurface)
+                                .border(1.dp, SonoraBorder, RoundedCornerShape(8.dp))
+                                .clickable {
+                                    variantPickerFamily = null
+                                    onSettingsChange(settings.copy(themeId = variant.id))
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(variant.palette.background)
+                                    .border(1.dp, currentPalette.border, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(variant.palette.primary),
+                                )
+                            }
+                            Text(
+                                text = variant.title,
+                                fontSize = 14.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) SonoraTextPrimary else SonoraTextSecondary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .border(
+                                        width = 1.5.dp,
+                                        color = if (selected) SonoraTextPrimary else SonoraTextMuted.copy(alpha = 0.5f),
+                                        shape = CircleShape,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (selected) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(SonoraTextPrimary),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { variantPickerFamily = null }) {
+                    Text(strings.closeAction, color = SonoraTextPrimary)
+                }
+            },
+        )
+    }
+
+    if (showWritingSystemsPicker) {
+        WritingSystemsDialog(
+            selectedScripts = settings.romanizationScripts,
+            s3 = s3,
+            closeLabel = strings.closeAction,
+            onToggleScript = { scriptId ->
+                val next = settings.romanizationScripts.toMutableSet()
+                if (!next.add(scriptId)) {
+                    next.remove(scriptId)
+                }
+                onSettingsChange(settings.copy(romanizationScripts = next))
+            },
+            onDismiss = { showWritingSystemsPicker = false },
+        )
+    }
+
+    if (showLyricsSourcesDialog) {
+        LyricsSourcesDialog(
+            providerOrder = settings.lyricsProviderOrder,
+            enabledProviders = settings.enabledLyricsProviders,
+            wordSyncedFirst = settings.lyricsWordSyncedFirst,
+            s3 = s3,
+            closeLabel = strings.closeAction,
+            onWordSyncedFirstChange = { on ->
+                onSettingsChange(settings.copy(lyricsWordSyncedFirst = on))
+            },
+            onToggleProvider = { provider, enabled ->
+                val nextEnabled = settings.enabledLyricsProviders.toMutableSet()
+                if (enabled) nextEnabled.add(provider) else nextEnabled.remove(provider)
+                val baseOrder = normalizeProviderOrder(settings.lyricsProviderOrder).toMutableList()
+                if (enabled && provider !in baseOrder) {
+                    baseOrder.add(provider)
+                }
+                onSettingsChange(
+                    settings.copy(
+                        enabledLyricsProviders = nextEnabled,
+                        lyricsProviderOrder = baseOrder,
+                    ),
+                )
+            },
+            onMoveEnabledProvider = { provider, delta ->
+                val ordered = normalizeProviderOrder(settings.lyricsProviderOrder)
+                val enabledList = ordered.filter { it in settings.enabledLyricsProviders }.toMutableList()
+                val disabledList = ordered.filter { it !in settings.enabledLyricsProviders }
+                val idx = enabledList.indexOf(provider)
+                val target = idx + delta
+                if (idx >= 0 && target in enabledList.indices) {
+                    val moved = enabledList.removeAt(idx)
+                    enabledList.add(target, moved)
+                    onSettingsChange(settings.copy(lyricsProviderOrder = enabledList + disabledList))
+                }
+            },
+            onDismiss = { showLyricsSourcesDialog = false },
         )
     }
 
@@ -1251,7 +1636,7 @@ private fun LanguagePickerDialog(
                                         .clip(CircleShape)
                                         .border(
                                             width = 1.5.dp,
-                                            color = if (isSelected) SonoraTextPrimary else Color.White.copy(alpha = 0.25f),
+                                            color = if (isSelected) SonoraTextPrimary else SonoraTextMuted.copy(alpha = 0.5f),
                                             shape = CircleShape,
                                         ),
                                     contentAlignment = Alignment.Center,
@@ -1371,7 +1756,7 @@ private fun ProviderListSection(
                         .clip(CircleShape)
                         .border(
                             width = 1.5.dp,
-                            color = if (selected) SonoraTextPrimary else Color.White.copy(alpha = 0.25f),
+                            color = if (selected) SonoraTextPrimary else SonoraTextMuted.copy(alpha = 0.5f),
                             shape = CircleShape,
                         ),
                     contentAlignment = Alignment.Center,
@@ -1745,7 +2130,7 @@ private fun RadioOptionDialog(
                                 .clip(CircleShape)
                                 .border(
                                     width = 1.5.dp,
-                                    color = if (selected) SonoraTextPrimary else Color.White.copy(alpha = 0.25f),
+                                    color = if (selected) SonoraTextPrimary else SonoraTextMuted.copy(alpha = 0.5f),
                                     shape = CircleShape,
                                 ),
                             contentAlignment = Alignment.Center,
@@ -2036,4 +2421,527 @@ private fun SettingsLinkRow(
             modifier = Modifier.size(16.dp),
         )
     }
+}
+
+
+private fun normalizeLyricsScale(raw: Float): Float {
+    val clamped = if (raw.isFinite()) raw.coerceIn(MIN_LYRICS_SCALE, MAX_LYRICS_SCALE) else 1.0f
+    return (clamped * 10f).roundToInt() / 10f
+}
+
+private fun normalizeRomanizationScripts(raw: Set<String>?): Set<String> {
+    if (raw == null) return DEFAULT_ROMANIZATION_SCRIPTS
+    val allowed = RomanizationScriptOption.entries.mapTo(HashSet()) { it.id }
+    return raw.filterTo(LinkedHashSet()) { it in allowed }
+}
+
+private fun normalizeProviderOrder(raw: String?): List<String> {
+    val parts = raw?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+    return normalizeProviderOrder(parts)
+}
+
+private fun normalizeProviderOrder(raw: List<String>): List<String> {
+    val seen = LinkedHashSet<String>()
+    for (p in raw) {
+        if (p in DEFAULT_LYRICS_PROVIDERS) {
+            seen.add(p)
+        }
+    }
+    for (p in DEFAULT_LYRICS_PROVIDERS) {
+        seen.add(p)
+    }
+    return seen.toList()
+}
+
+private fun normalizeEnabledProviders(raw: Set<String>?): Set<String> {
+    if (raw == null) return DEFAULT_LYRICS_PROVIDERS.toSet()
+    return raw.filterTo(LinkedHashSet()) { it in DEFAULT_LYRICS_PROVIDERS }
+}
+
+@Composable
+private fun ThemeSelectorRow(
+    selectedThemeId: String,
+    adaptiveTheme: Boolean,
+    s3: Stage3Strings,
+    onSelectThemeId: (String) -> Unit,
+    onPickFamily: (BundledThemeFamily) -> Unit,
+) {
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        items(ThemeKindOption.entries, key = { it.id }) { kind ->
+            val selected = selectedThemeId == kind.id
+            val previewPalettes = when (kind) {
+                ThemeKindOption.System -> listOf(SonoraDarkPalette, SonoraLightPalette)
+                ThemeKindOption.Dark -> listOf(SonoraDarkPalette)
+                ThemeKindOption.Light -> listOf(SonoraLightPalette)
+            }
+            ThemePreviewCard(
+                label = kind.label(s3),
+                palettes = previewPalettes,
+                selected = selected,
+                enabled = true,
+                onClick = { onSelectThemeId(kind.id) },
+            )
+        }
+        items(BUNDLED_THEME_FAMILIES, key = { it.id }) { family ->
+            val activeVariant = family.variants.firstOrNull { it.id == selectedThemeId }
+            val selected = activeVariant != null
+            val label = if (activeVariant != null && family.variants.size > 1) {
+                "${family.name} · ${activeVariant.name}"
+            } else {
+                family.name
+            }
+            ThemePreviewCard(
+                label = label,
+                palettes = family.variants.take(4).map { it.palette },
+                selected = selected,
+                enabled = !adaptiveTheme,
+                onClick = { onPickFamily(family) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ThemePreviewCard(
+    label: String,
+    palettes: List<SonoraPalette>,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .width(88.dp)
+            .alpha(if (enabled) 1f else 0.42f)
+            .clip(RoundedCornerShape(10.dp))
+            .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .border(
+                    width = if (selected) 2.dp else 1.dp,
+                    color = if (selected) SonoraPrimary else SonoraBorder,
+                    shape = RoundedCornerShape(8.dp),
+                ),
+        ) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                palettes.forEach { pal ->
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                            .background(pal.background),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(5.dp),
+                            verticalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.75f)
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(pal.textPrimary.copy(alpha = 0.85f)),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(10.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(pal.surface),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.55f)
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(pal.primary),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) SonoraTextPrimary else SonoraTextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun LyricsScaleStepperRow(
+    title: String,
+    subtitle: String,
+    scale: Float,
+    smallerDesc: String,
+    largerDesc: String,
+    valueLabel: String,
+    onScaleChange: (Float) -> Unit,
+) {
+    val downScale = normalizeLyricsScale(scale - 0.1f)
+    val upScale = normalizeLyricsScale(scale + 0.1f)
+    val canDecrease = scale > MIN_LYRICS_SCALE + 0.01f
+    val canIncrease = scale < MAX_LYRICS_SCALE - 0.01f
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = SonoraTextPrimary,
+            )
+            Text(
+                text = subtitle,
+                fontSize = 12.sp,
+                color = SonoraTextSecondary,
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = SonoraSurface,
+                border = BorderStroke(1.dp, SonoraBorder),
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .then(if (canDecrease) Modifier.clickable { onScaleChange(downScale) } else Modifier),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "\u2212",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (canDecrease) SonoraTextPrimary else SonoraTextMuted,
+                    )
+                }
+            }
+            Text(
+                text = valueLabel,
+                style = TextStyle(
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = SonoraTextPrimary,
+                modifier = Modifier.width(42.dp),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = SonoraSurface,
+                border = BorderStroke(1.dp, SonoraBorder),
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .then(if (canIncrease) Modifier.clickable { onScaleChange(upScale) } else Modifier),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "+",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (canIncrease) SonoraTextPrimary else SonoraTextMuted,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WritingSystemsDialog(
+    selectedScripts: Set<String>,
+    s3: Stage3Strings,
+    closeLabel: String,
+    onToggleScript: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SonoraPopover,
+        title = {
+            Text(
+                text = s3.romanizationWritingSystems,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = SonoraTextPrimary,
+            )
+        },
+        text = {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(RomanizationScriptOption.entries, key = { it.id }) { script ->
+                    val checked = script.id in selectedScripts
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (checked) SonoraMuted else SonoraSurface)
+                            .border(1.dp, SonoraBorder, RoundedCornerShape(8.dp))
+                            .clickable { onToggleScript(script.id) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = script.label(s3),
+                            fontSize = 14.sp,
+                            fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (checked) SonoraTextPrimary else SonoraTextSecondary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(if (checked) SonoraTextPrimary else Color.Transparent)
+                                .border(
+                                    width = 1.5.dp,
+                                    color = if (checked) SonoraTextPrimary else SonoraTextMuted.copy(alpha = 0.5f),
+                                    shape = RoundedCornerShape(4.dp),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (checked) {
+                                Text(
+                                    text = "\u2713",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SonoraBg,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(closeLabel, color = SonoraTextPrimary)
+            }
+        },
+    )
+}
+
+@Composable
+private fun LyricsSourcesDialog(
+    providerOrder: List<String>,
+    enabledProviders: Set<String>,
+    wordSyncedFirst: Boolean,
+    s3: Stage3Strings,
+    closeLabel: String,
+    onWordSyncedFirstChange: (Boolean) -> Unit,
+    onToggleProvider: (String, Boolean) -> Unit,
+    onMoveEnabledProvider: (String, Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val ordered = normalizeProviderOrder(providerOrder)
+    val enabledList = ordered.filter { it in enabledProviders }
+    val disabledList = ordered.filter { it !in enabledProviders }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SonoraPopover,
+        title = {
+            Text(
+                text = s3.lyricsSources,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = SonoraTextPrimary,
+            )
+        },
+        text = {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item(key = "word_synced_first") {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = SonoraSurface,
+                        border = BorderStroke(1.dp, SonoraBorder),
+                    ) {
+                        SettingsSwitchRow(
+                            title = s3.wordSyncedFirst,
+                            subtitle = s3.wordSyncedFirstDetail,
+                            checked = wordSyncedFirst,
+                            onCheckedChange = onWordSyncedFirstChange,
+                        )
+                    }
+                }
+                item(key = "priority_header") {
+                    Column(
+                        modifier = Modifier.padding(top = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = s3.groupPriority,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = SonoraTextMuted,
+                        )
+                        Text(
+                            text = s3.lyricsPriorityDetail,
+                            fontSize = 11.sp,
+                            color = SonoraTextSecondary,
+                        )
+                    }
+                }
+                itemsIndexed(enabledList, key = { _, p -> "en_" + p }) { index, provider ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(SonoraSurface)
+                            .border(1.dp, SonoraBorder, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = (index + 1).toString(),
+                            style = TextStyle(
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = SonoraTextMuted,
+                            modifier = Modifier.width(16.dp),
+                        )
+                        Text(
+                            text = lyricsProviderLabel(provider, s3),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = SonoraTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (enabledList.size > 1) {
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(SonoraMuted)
+                                    .then(
+                                        if (index > 0) {
+                                            Modifier.clickable { onMoveEnabledProvider(provider, -1) }
+                                        } else {
+                                            Modifier.alpha(0.35f)
+                                        },
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "\u2191",
+                                    fontSize = 13.sp,
+                                    color = SonoraTextPrimary,
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(SonoraMuted)
+                                    .then(
+                                        if (index < enabledList.lastIndex) {
+                                            Modifier.clickable { onMoveEnabledProvider(provider, 1) }
+                                        } else {
+                                            Modifier.alpha(0.35f)
+                                        },
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "\u2193",
+                                    fontSize = 13.sp,
+                                    color = SonoraTextPrimary,
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = true,
+                            onCheckedChange = { onToggleProvider(provider, false) },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = SonoraOnPrimary,
+                                checkedTrackColor = SonoraTextPrimary,
+                                checkedBorderColor = SonoraTextPrimary,
+                            ),
+                        )
+                    }
+                }
+                items(disabledList, key = { p -> "dis_" + p }) { provider ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(SonoraSurface.copy(alpha = 0.6f))
+                            .border(1.dp, SonoraBorder, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = lyricsProviderLabel(provider, s3),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = SonoraTextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                            checked = false,
+                            onCheckedChange = { onToggleProvider(provider, true) },
+                            colors = SwitchDefaults.colors(
+                                uncheckedThumbColor = SonoraTextSecondary,
+                                uncheckedTrackColor = SonoraMuted,
+                                uncheckedBorderColor = SonoraBorder,
+                            ),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(closeLabel, color = SonoraTextPrimary)
+            }
+        },
+    )
 }

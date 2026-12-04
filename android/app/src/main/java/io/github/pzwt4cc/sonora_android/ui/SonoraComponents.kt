@@ -125,30 +125,19 @@ import uniffi.sonora_ffi.RemotePlaylist
 import uniffi.sonora_ffi.RemoteTrack
 import uniffi.sonora_ffi.SonoraException
 
-// Exact neutral palette from crates/ui/src/theme.rs (Theme::dark).
-internal val SonoraBg = Color(0xFF0B0B0B)
-internal val SonoraPopover = Color(0xFF141414)
-internal val SonoraSurface = Color(0xFF171717)
-internal val SonoraMuted = Color(0xFF262626)
-internal val SonoraBorder = Color.White.copy(alpha = 0.09f)
-internal val SonoraRowDivider = Color(0xB3262626)
-internal val SonoraTextPrimary = Color(0xFFFAFAFA)
-internal val SonoraTextSecondary = Color(0xFF919191)
-internal val SonoraTextMuted = Color(0xFF8A8A8A)
-internal val SonoraOnPrimary = Color(0xFF171717)
-internal val SonoraProgressBar = Color(0xFFF5F5F5)
-
-internal val SonoraDarkScheme = darkColorScheme(
-    background = SonoraBg,
-    surface = SonoraPopover,
-    surfaceVariant = SonoraSurface,
-    primary = SonoraTextPrimary,
-    onPrimary = SonoraOnPrimary,
-    onBackground = SonoraTextPrimary,
-    onSurface = SonoraTextPrimary,
-    onSurfaceVariant = SonoraTextSecondary,
-    outline = SonoraBorder,
-)
+internal val SonoraBg: Color get() = SonoraThemeState.palette.background
+internal val SonoraPopover: Color get() = SonoraThemeState.palette.popover
+internal val SonoraSurface: Color get() = SonoraThemeState.palette.surface
+internal val SonoraMuted: Color get() = SonoraThemeState.palette.muted
+internal val SonoraBorder: Color get() = SonoraThemeState.palette.border
+internal val SonoraRowDivider: Color get() = SonoraThemeState.palette.rowDivider
+internal val SonoraTextPrimary: Color get() = SonoraThemeState.palette.textPrimary
+internal val SonoraTextSecondary: Color get() = SonoraThemeState.palette.textSecondary
+internal val SonoraTextMuted: Color get() = SonoraThemeState.palette.textMuted
+internal val SonoraPrimary: Color get() = SonoraThemeState.palette.primary
+internal val SonoraOnPrimary: Color get() = SonoraThemeState.palette.onPrimary
+internal val SonoraProgressBar: Color get() = SonoraThemeState.palette.progressBar
+internal val SonoraDanger: Color get() = SonoraThemeState.palette.danger
 
 internal data class RecentlyPlayedCardItem(
     val key: String,
@@ -211,7 +200,7 @@ internal fun RecentlyPlayedSection(
                     color = SonoraPopover,
                     border = BorderStroke(
                         width = 1.dp,
-                        color = if (isCurrent) Color.White.copy(alpha = 0.24f) else SonoraBorder,
+                        color = if (isCurrent) SonoraPrimary.copy(alpha = 0.55f) else SonoraBorder,
                     ),
                     modifier = Modifier
                         .width(128.dp)
@@ -1620,16 +1609,15 @@ internal fun MiniPlayer(
             },
         shape = RoundedCornerShape(12.dp),
         color = SonoraPopover,
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+        border = BorderStroke(1.dp, SonoraBorder),
         shadowElevation = 14.dp,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Slim progress line inspired by Sonora floating bar timeline.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(2.dp)
-                    .background(Color.White.copy(alpha = 0.08f)),
+                    .background(SonoraMuted),
             ) {
                 Box(
                     modifier = Modifier

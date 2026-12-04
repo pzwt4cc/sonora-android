@@ -216,7 +216,7 @@ private fun Modifier.sonoraLatticeBackdrop(): Modifier {
                 var x = stepPx * 0.5f
                 while (x < size.width) {
                     drawCircle(
-                        color = Color.White.copy(alpha = 0.09f),
+                        color = SonoraTextPrimary.copy(alpha = 0.09f),
                         radius = dotRadius,
                         center = Offset(x, y),
                     )
@@ -261,7 +261,7 @@ internal fun WelcomeScreen(
                     .widthIn(max = 400.dp),
                 shape = RoundedCornerShape(14.dp),
                 color = SonoraBg.copy(alpha = 0.64f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.09f)),
+                border = BorderStroke(1.dp, SonoraBorder),
             ) {
                 Column(
                     modifier = Modifier
@@ -395,7 +395,7 @@ internal fun WelcomeScreen(
                             .clickable(onClick = onSelectOffline),
                         shape = RoundedCornerShape(8.dp),
                         color = Color.Transparent,
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                        border = BorderStroke(1.dp, SonoraBorder),
                     ) {
                         Row(
                             modifier = Modifier

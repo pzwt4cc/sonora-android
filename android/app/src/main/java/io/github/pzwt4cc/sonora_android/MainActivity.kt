@@ -14,6 +14,10 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
+import android.graphics.drawable.BitmapDrawable
+import coil.Coil
+import coil.request.ImageRequest
+import coil.request.SuccessResult
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
@@ -40,6 +44,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -188,12 +193,24 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
         )
         setContent {
-            MaterialTheme(colorScheme = SonoraDarkScheme) {
+            MaterialTheme(colorScheme = SonoraThemeState.materialColorScheme()) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
                 ) {
-                    SonoraLibraryScreen()
+                    SonoraLibraryScreen(
+                        onSystemBarStyleChange = { isDark ->
+                            val barStyle = if (isDark) {
+                                SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                            } else {
+                                SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                            }
+                            enableEdgeToEdge(
+                                statusBarStyle = barStyle,
+                                navigationBarStyle = barStyle,
+                            )
+                        },
+                    )
                 }
             }
         }
@@ -231,7 +248,9 @@ private fun MediaItem.toNowPlaying(): NowPlayingState =
     )
 
 @Composable
-private fun SonoraLibraryScreen() {
+private fun SonoraLibraryScreen(
+    onSystemBarStyleChange: (Boolean) -> Unit = {},
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val dataDir = remember(context) { context.filesDir.absolutePath }
@@ -251,6 +270,7 @@ private fun SonoraLibraryScreen() {
     var eqEnabled by remember { mutableStateOf(false) }
     var showNowPlaying by remember { mutableStateOf(false) }
     var showNowPlayingLyrics by remember { mutableStateOf(false) }
+    var activeCoverTint by remember { mutableStateOf<CoverTint?>(null) }
     var miniPlayerArtBounds by remember { mutableStateOf<Rect?>(null) }
     var showQueue by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -318,6 +338,31 @@ private fun SonoraLibraryScreen() {
     var shuffleEnabled by remember { mutableStateOf(false) }
     var repeatMode by remember { mutableStateOf(Player.REPEAT_MODE_OFF) }
 
+    val systemDark = isSystemInDarkTheme()
+    val resolvedPalette = remember(
+        settings.themeId,
+        systemDark,
+        settings.adaptiveTheme,
+        activeCoverTint,
+    ) {
+        resolvePalette(
+            themeId = settings.themeId,
+            systemDark = systemDark,
+            adaptiveTheme = settings.adaptiveTheme,
+            coverTint = activeCoverTint,
+        )
+    }
+    LaunchedEffect(resolvedPalette) {
+        SonoraThemeState.update(resolvedPalette)
+        onSystemBarStyleChange(resolvedPalette.isDark)
+    }
+
+    LaunchedEffect(settings.lyricsEnabled) {
+        if (!settings.lyricsEnabled && showNowPlayingLyrics) {
+            showNowPlayingLyrics = false
+        }
+    }
+
     val effectiveLanguage = remember(settings.appLanguage) {
         AppLanguage.resolveEffective(settings.appLanguage)
     }
@@ -337,6 +382,26 @@ private fun SonoraLibraryScreen() {
     }
     LaunchedEffect(settings.keepTracks, settings.cacheGb) {
         SonoraMediaCache.configure(settings.keepTracks, settings.cacheGb)
+    }
+
+    LaunchedEffect(nowPlaying?.artworkUri, settings.adaptiveTheme, settings.dynamicAccent) {
+        val uri = nowPlaying?.artworkUri
+        if (uri == null || (!settings.adaptiveTheme && !settings.dynamicAccent)) {
+            activeCoverTint = null
+            return@LaunchedEffect
+        }
+        activeCoverTint = withContext(Dispatchers.IO) {
+            runCatching {
+                val request = ImageRequest.Builder(context)
+                    .data(uri)
+                    .size(64)
+                    .allowHardware(false)
+                    .build()
+                val result = Coil.imageLoader(context).execute(request) as? SuccessResult
+                val bitmap = (result?.drawable as? BitmapDrawable)?.bitmap ?: return@runCatching null
+                extractCoverTint(bitmap)
+            }.getOrNull()
+        }
     }
 
     val isNetworkOnline = rememberIsNetworkOnline(context)
@@ -2372,6 +2437,12 @@ private fun SonoraLibraryScreen() {
 
         if (isNowPlayingMounted) {
             nowPlaying?.let { current ->
+                val activeRemote = activeRemoteQueue.getOrNull(activeRemoteIndex)
+                val localTrack = if (activeRemote == null) {
+                    trackById[current.mediaId] ?: trackByUri[current.mediaId]
+                } else {
+                    null
+                }
                 NowPlayingScreen(
                     state = current,
                     isPlaying = isPlaying,
@@ -2383,10 +2454,25 @@ private fun SonoraLibraryScreen() {
                     dynamicAccent = settings.dynamicAccent,
                     showTimeLeft = settings.showTimeLeft,
                     keepScreenOn = settings.keepScreenOn,
+                    coverTint = activeCoverTint,
+                    trackId = activeRemote?.id ?: current.mediaId,
+                    trackProvider = activeRemote?.provider ?: "offline",
+                    localContentUri = localTrack?.contentUri,
+                    lyricsEnabled = settings.lyricsEnabled,
+                    karaokeLyrics = settings.karaokeLyrics,
+                    blurLyrics = settings.blurLyrics,
+                    scrollPlainLyrics = settings.scrollPlainLyrics,
+                    romanizedLyrics = settings.romanizedLyrics,
+                    romanizationScripts = settings.romanizationScripts,
+                    fullscreenLyricsScale = settings.fullscreenLyricsScale,
+                    lyricsForLocalFiles = settings.lyricsForLocalFiles,
+                    lyricsWordSyncedFirst = settings.lyricsWordSyncedFirst,
+                    lyricsProviderOrder = settings.lyricsProviderOrder,
+                    enabledLyricsProviders = settings.enabledLyricsProviders,
                     isOpen = showNowPlaying,
                     expandProgressProvider = { playerExpandAnim.value },
                     miniArtBounds = miniPlayerArtBounds,
-                    showLyrics = showNowPlayingLyrics,
+                    showLyrics = showNowPlayingLyrics && settings.lyricsEnabled,
                     onShowLyricsChange = { showNowPlayingLyrics = it },
                     onDismiss = { showNowPlaying = false },
                     onTogglePlayPause = {

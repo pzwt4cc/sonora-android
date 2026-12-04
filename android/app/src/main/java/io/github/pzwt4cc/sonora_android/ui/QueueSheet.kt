@@ -175,7 +175,7 @@ internal fun QueueOverlay(
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = SonoraSurface,
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                        border = BorderStroke(1.dp, SonoraBorder),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp),

@@ -110,7 +110,7 @@ internal fun SonoraBottomBar(
                         .background(if (selected) SonoraMuted else Color.Transparent)
                         .border(
                             width = 1.dp,
-                            color = if (selected) Color.White.copy(alpha = 0.08f) else Color.Transparent,
+                            color = if (selected) SonoraBorder else Color.Transparent,
                             shape = RoundedCornerShape(8.dp),
                         )
                         .clickable { onSelectSection(section) }

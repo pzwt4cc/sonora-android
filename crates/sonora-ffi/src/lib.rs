@@ -5,6 +5,7 @@ mod eq_ffi;
 mod equalizer;
 mod lyrics;
 mod playlists;
+mod romanize;
 mod provider;
 mod sponsorblock;
 #[path = "../../sound/src/spectrum/mod.rs"]
@@ -22,7 +23,7 @@ pub use eq_ffi::{
     EqMeterSnapshot, EqPresetItem, EqProfileItem, EqResponsePoint, EqSpectrumFrame,
     EqStateSnapshot,
 };
-pub use lyrics::{LyricsData, LyricsLine};
+pub use lyrics::{LyricsData, LyricsLane, LyricsLine, LyricsQueryRequest, LyricsWord};
 pub use playlists::PlaylistRecord;
 pub use provider::{
     RemoteAlbum, RemoteArtist, RemoteArtistDetail, RemotePlaylist, RemoteSearchResults,
@@ -80,14 +81,13 @@ pub fn check_storage(data_dir: String) -> String {
 }
 
 #[uniffi::export]
-pub fn fetch_lyrics(
-    title: String,
-    artist: String,
-    album: Option<String>,
-    duration_secs: u64,
-) -> Option<LyricsData> {
-    let cache_dir = DATA_DIR.get().map(PathBuf::as_path);
-    lyrics::fetch_lyrics_with_cache(cache_dir, title, artist, album, duration_secs)
+pub fn fetch_lyrics(data_dir: String, request: LyricsQueryRequest) -> Option<LyricsData> {
+    let resolved = if !data_dir.is_empty() {
+        Some(PathBuf::from(data_dir))
+    } else {
+        DATA_DIR.get().cloned()
+    };
+    lyrics::fetch_lyrics_with_options(resolved.as_deref(), request)
 }
 
 #[uniffi::export]

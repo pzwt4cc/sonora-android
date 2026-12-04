@@ -7524,9 +7524,14 @@ name = "sonora-ffi"
 version = "0.51.1"
 dependencies = [
  "base64 0.23.1",
+ "deunicode",
+ "flate2",
+ "kakasi",
  "lofty",
  "log",
+ "pinyin",
  "reqwest 0.13.5",
+ "roxmltree 0.21.2",
  "rtrb",
  "rusqlite",
  "rustfft",
