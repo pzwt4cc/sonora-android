@@ -190,7 +190,14 @@ impl Hit {
         Some(max_ms as f64 / 1000.0)
     }
 
-    fn into_data(self) -> LyricsData {
+    fn into_data(mut self) -> LyricsData {
+        let already_romanized = self.lines.iter().any(|l| {
+            l.romanized.is_some()
+                || l.secondary_lines.iter().any(|s| s.romanized.is_some())
+        });
+        if !already_romanized {
+            romanize::apply(&mut self.lines);
+        }
         let (credit_name, credit_url) = if self.source == LRCRED_NAME {
             (
                 Some(LRCRED_CREDIT_NAME.to_owned()),
@@ -1645,6 +1652,18 @@ fn fetch_lrclib(query: &Query<'_>) -> Vec<Hit> {
     };
     items
         .into_iter()
+        .filter(|item| {
+            let dur = item
+                .duration
+                .filter(|d| d.is_finite() && *d > 0.0)
+                .map(|d| d.round() as u64);
+            matched_meta(
+                query,
+                item.track_name.as_deref().unwrap_or(query.title),
+                item.artist_name.as_deref().unwrap_or(query.artist),
+                dur,
+            )
+        })
         .filter_map(|item| parse_lrclib_item(item, query))
         .collect()
 }
@@ -1794,6 +1813,14 @@ fn fetch_kugou(query: &Query<'_>) -> Vec<Hit> {
     std::thread::scope(|s| {
         let handles: Vec<_> = songs
             .into_iter()
+            .filter(|song| {
+                matched_meta(
+                    query,
+                    &song.name,
+                    &song.singer,
+                    (song.duration > 0).then_some(song.duration),
+                )
+            })
             .map(|song| {
                 s.spawn(move || {
                     let dur_ms = (song.duration * 1000).to_string();
@@ -2034,6 +2061,20 @@ fn fetch_netease(query: &Query<'_>) -> Vec<Hit> {
     std::thread::scope(|s| {
         let handles: Vec<_> = songs
             .into_iter()
+            .filter(|song| {
+                let artist = song
+                    .artists
+                    .iter()
+                    .filter_map(|a| a.name.as_deref())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                matched_meta(
+                    query,
+                    &song.name,
+                    &artist,
+                    (song.duration > 0).then_some(song.duration / 1000),
+                )
+            })
             .map(|song| {
                 s.spawn(move || {
                     let id_str = song.id.to_string();
@@ -2435,14 +2476,23 @@ fn eligible(query: &Query<'_>, hit: &Hit) -> bool {
     matched(query, hit) && !hit.is_empty() && !low_quality(&hit.lines, hit.is_synced)
 }
 
-fn matched(query: &Query<'_>, hit: &Hit) -> bool {
-    if !alike(&hit.title, query.title)
-        || (!query.artist.is_empty() && !artists_alike(&hit.artist, query.artist))
+fn matched_meta(
+    query: &Query<'_>,
+    title: &str,
+    artist: &str,
+    duration_secs: Option<u64>,
+) -> bool {
+    if !alike(title, query.title)
+        || (!query.artist.is_empty() && !artists_alike(artist, query.artist))
     {
         return false;
     }
-    hit.duration_secs
+    duration_secs
         .is_none_or(|d| query.duration_secs == 0 || d.abs_diff(query.duration_secs) <= WAY_OFF)
+}
+
+fn matched(query: &Query<'_>, hit: &Hit) -> bool {
+    matched_meta(query, &hit.title, &hit.artist, hit.duration_secs)
 }
 
 fn score_hit(query: &Query<'_>, hit: &Hit) -> i64 {
@@ -2957,7 +3007,7 @@ pub fn parse_lrc(lrc: &str) -> Vec<LyricsLine> {
 }
 
 fn parse_plain(plain: &str) -> Vec<LyricsLine> {
-    let mut lines: Vec<LyricsLine> = plain
+    let lines: Vec<LyricsLine> = plain
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !is_header_tag(line))
@@ -2975,7 +3025,6 @@ fn parse_plain(plain: &str) -> Vec<LyricsLine> {
     if is_instrumental(&lines) {
         return Vec::new();
     }
-    romanize::apply(&mut lines);
     lines
 }
 
@@ -3053,7 +3102,6 @@ fn normalize(lines: &mut Vec<LyricsLine>) {
     unwiden(&mut normalized);
     bracket(&mut normalized);
     recapitalize(&mut normalized);
-    romanize::apply(&mut normalized);
     *lines = normalized;
 }
 
@@ -3939,5 +3987,37 @@ mod tests {
 
         let by_worded = rank_hits(&query, vec![synced, worded], &priority, true);
         assert_eq!(by_worded[0].source, "Kugou");
+    }
+
+    #[test]
+    fn romanizes_only_when_converting_winning_hit_and_prefilters_meta() {
+        let query = Query {
+            title: "Yoru ni Kakeru",
+            artist: "YOASOBI",
+            album: None,
+            duration_secs: 260,
+            track_id: None,
+            track_provider: None,
+            data_dir: None,
+        };
+        assert!(matched_meta(&query, "Yoru ni Kakeru", "YOASOBI", Some(261)));
+        assert!(!matched_meta(&query, "Other Song", "YOASOBI", Some(261)));
+        assert!(!matched_meta(&query, "Yoru ni Kakeru", "YOASOBI", Some(120)));
+
+        let lines = parse_plain("こんにちは世界");
+        assert_eq!(lines[0].romanized, None);
+        let hit = Hit {
+            source: "LrcLib",
+            trust: 0,
+            lines,
+            is_synced: false,
+            instrumental: false,
+            title: "Yoru ni Kakeru".to_owned(),
+            artist: "YOASOBI".to_owned(),
+            album: None,
+            duration_secs: Some(260),
+        };
+        let data = hit.into_data();
+        assert_eq!(data.lines[0].romanized.as_deref(), Some("konnichiwa sekai"));
     }
 }

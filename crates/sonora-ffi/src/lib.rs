@@ -673,3 +673,8 @@ pub fn eq_audio_reset() {
 pub fn eq_audio_process_pcm_ptr(ptr: u64, byte_len: u32, encoding: u32, channels: u32) {
     eq_ffi::eq_audio_process_pcm_ptr_impl(ptr, byte_len, encoding, channels);
 }
+
+#[uniffi::export]
+pub fn report_youtube_play(data_dir: String, video_id: String) {
+    provider::report_youtube_play_impl(&data_dir, &video_id);
+}

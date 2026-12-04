@@ -5415,7 +5415,7 @@ fn youtube_player_request(
             target.insert(k.clone(), v.clone());
         }
     }
-    let payload = json!({
+    let mut payload = json!({
         "context": {
             "client": client_obj,
             "user": { "enableSafetyMode": false, "lockedSafetyMode": false },
@@ -5425,6 +5425,11 @@ fn youtube_player_request(
         "contentCheckOk": true,
         "racyCheckOk": true,
     });
+    if cookies.is_none() {
+        payload["playbackContext"] = json!({
+            "contentPlaybackContext": { "html5Preference": "HTML5_PREF_WANTS" }
+        });
+    }
     let mut req = client
         .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false&alt=json")
         .header("Accept", "*/*")
@@ -5570,6 +5575,66 @@ fn select_youtube_direct_audio(
     })
 }
 
+fn youtube_url_serves(client: &reqwest::blocking::Client, info: &StreamInfo) -> bool {
+    let mut req = client.get(&info.url).header("Range", "bytes=0-0");
+    for (k, v) in &info.headers {
+        req = req.header(k, v);
+    }
+    matches!(req.send(), Ok(resp) if resp.status().is_success())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn youtube_guest_stream(
+    client: &reqwest::blocking::Client,
+    client_name: &str,
+    client_version: &str,
+    client_id: &str,
+    user_agent: &str,
+    extra_client: Value,
+    video_id: &str,
+    authuser: usize,
+    page_id: Option<&str>,
+    ceiling_bps: Option<u64>,
+) -> Option<StreamInfo> {
+    let mut body = youtube_player_request(
+        client,
+        client_name,
+        client_version,
+        client_id,
+        user_agent,
+        extra_client.clone(),
+        video_id,
+        None,
+        None,
+        authuser,
+        page_id,
+    )
+    .ok()?;
+    if body.pointer("/playabilityStatus/status").and_then(Value::as_str) == Some("LOGIN_REQUIRED")
+        && let Some(visitor) = body
+            .pointer("/responseContext/visitorData")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        && let Ok(retried) = youtube_player_request(
+            client,
+            client_name,
+            client_version,
+            client_id,
+            user_agent,
+            extra_client,
+            video_id,
+            Some(&visitor),
+            None,
+            authuser,
+            page_id,
+        )
+    {
+        body = retried;
+    }
+    let info = select_youtube_direct_audio(&body, user_agent, ceiling_bps).ok()?;
+    youtube_url_serves(client, &info).then_some(info)
+}
+
 fn youtube_stream(
     client: &reqwest::blocking::Client,
     cookies: &str,
@@ -5579,7 +5644,6 @@ fn youtube_stream(
     stream_quality: &str,
 ) -> Result<StreamInfo, SonoraError> {
     let ceiling_bps = youtube_quality_ceiling(stream_quality);
-    // 1. Desktop Sonora uses VISIONOS guest client first because it yields direct un-ciphered URLs.
     const VISIONOS_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
     let visionos_extra = json!({
         "deviceMake": "Apple",
@@ -5587,46 +5651,43 @@ fn youtube_stream(
         "osName": "visionOS",
         "osVersion": "26.5.23O471",
     });
-    if let Ok(mut body) = youtube_player_request(
+    if let Some(info) = youtube_guest_stream(
         client,
         "VISIONOS",
         "1.02",
         "101",
         VISIONOS_UA,
-        visionos_extra.clone(),
+        visionos_extra,
         video_id,
-        None,
-        None,
         authuser,
         page_id,
+        ceiling_bps,
     ) {
-        if body.pointer("/playabilityStatus/status").and_then(Value::as_str) == Some("LOGIN_REQUIRED")
-            && let Some(visitor) = body
-                .pointer("/responseContext/visitorData")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-            && let Ok(retried) = youtube_player_request(
-                client,
-                "VISIONOS",
-                "1.02",
-                "101",
-                VISIONOS_UA,
-                visionos_extra,
-                video_id,
-                Some(&visitor),
-                None,
-                authuser,
-                page_id,
-            )
-        {
-            body = retried;
-        }
-        if let Ok(info) = select_youtube_direct_audio(&body, VISIONOS_UA, ceiling_bps) {
-            return Ok(info);
-        }
+        return Ok(info);
     }
 
-    // 2. Fallback to iOS client (supports authenticated cookies for age/member-gated tracks).
+    const IOS_PRODUCER_UA: &str = "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
+    let ios_producer_extra = json!({
+        "deviceMake": "Apple",
+        "deviceModel": "iPhone16,2",
+        "osName": "iPhone",
+        "osVersion": "18.3.2.22D82",
+    });
+    if let Some(info) = youtube_guest_stream(
+        client,
+        "IOS_PRODUCER",
+        "0.147.945",
+        "92",
+        IOS_PRODUCER_UA,
+        ios_producer_extra,
+        video_id,
+        authuser,
+        page_id,
+        ceiling_bps,
+    ) {
+        return Ok(info);
+    }
+
     const IOS_UA: &str = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)";
     let ios_extra = json!({
         "deviceMake": "Apple",
@@ -5648,6 +5709,96 @@ fn youtube_stream(
         page_id,
     )?;
     select_youtube_direct_audio(&ios_body, IOS_UA, ceiling_bps)
+}
+
+fn youtube_cpn_nonce() -> String {
+    const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_";
+    let mut state = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0x9e37_79b9_7f4a_7c15)
+        ^ (std::process::id() as u64).rotate_left(17);
+    if state == 0 {
+        state = 0x517c_c1b7_2722_0a95;
+    }
+    let mut out = String::with_capacity(16);
+    for _ in 0..16 {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        out.push(char::from(ALPHABET[(state as usize) & 63]));
+    }
+    out
+}
+
+fn youtube_playback_ping_url(response: &Value, cpn: &str) -> Option<String> {
+    let base = response
+        .pointer("/playbackTracking/videostatsPlaybackUrl/baseUrl")
+        .and_then(Value::as_str)?;
+    let mut url = reqwest::Url::parse(base).ok()?;
+    url.set_host(Some("music.youtube.com")).ok()?;
+    url.query_pairs_mut()
+        .append_pair("ver", "2")
+        .append_pair("c", "WEB_REMIX")
+        .append_pair("cpn", cpn);
+    Some(url.into())
+}
+
+pub(crate) fn report_youtube_play_impl(data_dir: &str, video_id: &str) {
+    let vid = video_id.trim();
+    if vid.is_empty() {
+        return;
+    }
+    let Some(StoredSession::Youtube {
+        cookies,
+        authuser,
+        page_id,
+        ..
+    }) = load_session(data_dir, "youtube")
+    else {
+        return;
+    };
+    let Some(auth) = youtube_sapisid_hash_for_origin(&cookies, now_secs(), YT_ORIGIN) else {
+        return;
+    };
+    let Ok(client) = http_client() else {
+        return;
+    };
+    let cpn = youtube_cpn_nonce();
+    let payload = json!({
+        "videoId": vid,
+        "cpn": cpn,
+        "contentCheckOk": true,
+        "racyCheckOk": true,
+    });
+    let Ok(response) = youtube_post(
+        client,
+        "https://music.youtube.com/youtubei/v1/player?prettyPrint=false&alt=json",
+        &cookies,
+        authuser,
+        page_id.as_deref(),
+        payload,
+    ) else {
+        return;
+    };
+    let Some(ping_url) = youtube_playback_ping_url(&response, &cpn) else {
+        return;
+    };
+    let mut req = client
+        .get(&ping_url)
+        .header("Origin", YT_ORIGIN)
+        .header("X-Origin", YT_ORIGIN)
+        .header("Referer", format!("{YT_ORIGIN}/"))
+        .header("User-Agent", YT_CHROME_UA)
+        .header("X-Youtube-Client-Name", "67")
+        .header("X-Youtube-Client-Version", YT_CLIENT_VERSION)
+        .header("Cookie", cookies)
+        .header("Authorization", auth)
+        .header("X-Goog-AuthUser", authuser.to_string());
+    if let Some(page) = page_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        req = req.header("X-Goog-PageId", page);
+    }
+    let _ = req.send();
 }
 
 fn decode_tidal_manifest_url(mime: &str, encoded: &str) -> Result<(String, Option<String>), SonoraError> {
@@ -6570,5 +6721,24 @@ mod tests {
             encrypted[aligned..].to_vec(),
         );
         assert_eq!(partial, plain[aligned..]);
+    }
+
+    #[test]
+    fn youtube_playback_ping_rewrites_host_and_appends_nonce() {
+        let response = json!({
+            "playbackTracking": {
+                "videostatsPlaybackUrl": {
+                    "baseUrl": "https://s.youtube.com/api/stats/playback?cl=1&docid=abc&ei=x"
+                }
+            }
+        });
+        let ping = youtube_playback_ping_url(&response, "nonce123").unwrap();
+        assert_eq!(
+            ping,
+            "https://music.youtube.com/api/stats/playback?cl=1&docid=abc&ei=x&ver=2&c=WEB_REMIX&cpn=nonce123"
+        );
+        assert!(youtube_playback_ping_url(&json!({}), "nonce123").is_none());
+        let cpn = youtube_cpn_nonce();
+        assert_eq!(cpn.len(), 16);
     }
 }

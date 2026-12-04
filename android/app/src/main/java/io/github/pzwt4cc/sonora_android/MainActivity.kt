@@ -135,6 +135,7 @@ import uniffi.sonora_ffi.fetchUpNextTracks
 import uniffi.sonora_ffi.getPlaylists
 import uniffi.sonora_ffi.getSignedInProviders
 import uniffi.sonora_ffi.removeTrackFromPlaylist
+import uniffi.sonora_ffi.reportYoutubePlay
 import uniffi.sonora_ffi.resolveTrackStream
 import uniffi.sonora_ffi.scrobbleFlushBacklog
 import uniffi.sonora_ffi.scrobbleNowPlaying
@@ -1111,6 +1112,12 @@ private fun SonoraLibraryScreen(
         ) {
             scope.launch(Dispatchers.IO) {
                 runCatching { scrobbleNowPlaying(dataDir, nextInput, 0uL) }
+            }
+        }
+        if (nextProvider == "youtube" && canUseNetwork) {
+            val ytVideoId = currentNp.mediaId
+            scope.launch(Dispatchers.IO) {
+                runCatching { reportYoutubePlay(dataDir, ytVideoId) }
             }
         }
     }
