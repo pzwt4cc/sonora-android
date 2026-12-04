@@ -9,12 +9,18 @@ internal data class PlayHistoryEntry(
     val uri: String,
     val lastPlayedAt: Long,
     val playCount: Int,
+    val title: String = "",
+    val artist: String = "",
+    val album: String = "",
+    val artworkUri: String = "",
+    val durationMs: Long = 0L,
+    val provider: String = "local",
 )
 
 internal object PlayHistoryStore {
     private const val PREFS_NAME = "sonora_play_history"
     private const val KEY_ENTRIES = "entries_json"
-    private const val MAX_ENTRIES = 20
+    private const val MAX_ENTRIES = 200
 
     fun load(context: Context): List<PlayHistoryEntry> {
         val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -37,6 +43,12 @@ internal object PlayHistoryStore {
                             uri = uri,
                             lastPlayedAt = lastPlayedAt,
                             playCount = playCount,
+                            title = obj.optString("title", ""),
+                            artist = obj.optString("artist", ""),
+                            album = obj.optString("album", ""),
+                            artworkUri = obj.optString("artworkUri", ""),
+                            durationMs = obj.optLong("durationMs", 0L),
+                            provider = obj.optString("provider", "local").ifBlank { "local" },
                         ),
                     )
                 }
@@ -51,6 +63,12 @@ internal object PlayHistoryStore {
         id: String,
         uri: String,
         playedAt: Long = System.currentTimeMillis(),
+        title: String = "",
+        artist: String = "",
+        album: String = "",
+        artworkUri: String = "",
+        durationMs: Long = 0L,
+        provider: String = "local",
     ): List<PlayHistoryEntry> {
         if (id.isBlank() && uri.isBlank()) return load(context)
         val current = load(context)
@@ -62,6 +80,12 @@ internal object PlayHistoryStore {
             uri = uri.ifBlank { existing?.uri.orEmpty() },
             lastPlayedAt = playedAt,
             playCount = (existing?.playCount ?: 0) + 1,
+            title = title.ifBlank { existing?.title.orEmpty() },
+            artist = artist.ifBlank { existing?.artist.orEmpty() },
+            album = album.ifBlank { existing?.album.orEmpty() },
+            artworkUri = artworkUri.ifBlank { existing?.artworkUri.orEmpty() },
+            durationMs = if (durationMs > 0L) durationMs else (existing?.durationMs ?: 0L),
+            provider = provider.ifBlank { existing?.provider.orEmpty().ifBlank { "local" } },
         )
         val updated = buildList(MAX_ENTRIES) {
             add(updatedEntry)
@@ -71,14 +95,33 @@ internal object PlayHistoryStore {
                 if (size >= MAX_ENTRIES) break
             }
         }
+        persist(context, updated)
+        return updated
+    }
+
+    fun clear(context: Context): List<PlayHistoryEntry> {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_ENTRIES)
+            .apply()
+        return emptyList()
+    }
+
+    private fun persist(context: Context, entries: List<PlayHistoryEntry>) {
         val json = JSONArray().apply {
-            updated.forEach { entry ->
+            entries.forEach { entry ->
                 put(
                     JSONObject().apply {
                         put("id", entry.id)
                         put("uri", entry.uri)
                         put("lastPlayedAt", entry.lastPlayedAt)
                         put("playCount", entry.playCount)
+                        put("title", entry.title)
+                        put("artist", entry.artist)
+                        put("album", entry.album)
+                        put("artworkUri", entry.artworkUri)
+                        put("durationMs", entry.durationMs)
+                        put("provider", entry.provider)
                     },
                 )
             }
@@ -87,6 +130,5 @@ internal object PlayHistoryStore {
             .edit()
             .putString(KEY_ENTRIES, json.toString())
             .apply()
-        return updated
     }
 }

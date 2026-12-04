@@ -33,6 +33,7 @@ import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.ListeningExecutorService
 import com.google.common.util.concurrent.MoreExecutors
+import uniffi.sonora_ffi.deezerDecryptStripes
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -171,6 +172,16 @@ private class HeaderAwareHttpDataSource(
 ) : DataSource {
     private var active: HttpDataSource? = null
     private val listeners = mutableListOf<TransferListener>()
+    private var deezerKey: String? = null
+    private var deezerOffset: Long = 0L
+    private var deezerSkipBytes: Int = 0
+    private val rawBuf = ByteArray(DEEZER_BLOCK * 16)
+    private var rawBufLen: Int = 0
+    private var clearQueue = ByteArray(0)
+    private var clearPos: Int = 0
+    private var clearEnd: Int = 0
+    private var eofReached: Boolean = false
+    private var remainingLength: Long = C.LENGTH_UNSET.toLong()
 
     override fun addTransferListener(transferListener: TransferListener) {
         listeners += transferListener
@@ -182,7 +193,15 @@ private class HeaderAwareHttpDataSource(
         val userAgent = headers.entries
             .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
             ?.value
-        val extraProperties = headers.filterKeys { !it.equals("User-Agent", ignoreCase = true) }
+        val dzKey = headers.entries
+            .firstOrNull { it.key.equals(DEEZER_KEY_HEADER, ignoreCase = true) }
+            ?.value
+            ?.trim()
+            ?.takeIf { it.length == 32 }
+        val extraProperties = headers.filterKeys {
+            !it.equals("User-Agent", ignoreCase = true) &&
+                !it.equals(DEEZER_KEY_HEADER, ignoreCase = true)
+        }
 
         val factory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
@@ -200,11 +219,117 @@ private class HeaderAwareHttpDataSource(
         val dataSource = factory.createDataSource()
         listeners.forEach { dataSource.addTransferListener(it) }
         active = dataSource
-        return dataSource.open(dataSpec)
+
+        rawBufLen = 0
+        clearQueue = ByteArray(0)
+        clearPos = 0
+        clearEnd = 0
+        eofReached = false
+
+        if (dzKey == null) {
+            deezerKey = null
+            deezerOffset = 0L
+            deezerSkipBytes = 0
+            remainingLength = C.LENGTH_UNSET.toLong()
+            return dataSource.open(dataSpec)
+        }
+
+        val alignedPos = (dataSpec.position / DEEZER_BLOCK.toLong()) * DEEZER_BLOCK.toLong()
+        val skip = (dataSpec.position - alignedPos).toInt()
+        val upstreamLen = if (dataSpec.length == C.LENGTH_UNSET.toLong()) {
+            C.LENGTH_UNSET.toLong()
+        } else {
+            dataSpec.length + skip.toLong()
+        }
+        val upstreamSpec = dataSpec.buildUpon()
+            .setPosition(alignedPos)
+            .setLength(upstreamLen)
+            .build()
+        val opened = dataSource.open(upstreamSpec)
+        deezerKey = dzKey
+        deezerOffset = alignedPos
+        deezerSkipBytes = skip
+        remainingLength = dataSpec.length
+
+        return when {
+            opened == C.LENGTH_UNSET.toLong() -> C.LENGTH_UNSET.toLong()
+            dataSpec.length != C.LENGTH_UNSET.toLong() ->
+                minOf(dataSpec.length, (opened - skip.toLong()).coerceAtLeast(0L))
+            else -> (opened - skip.toLong()).coerceAtLeast(0L)
+        }
     }
 
-    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
-        active?.read(buffer, offset, length) ?: C.RESULT_END_OF_INPUT
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        val ds = active ?: return C.RESULT_END_OF_INPUT
+        val key = deezerKey ?: return ds.read(buffer, offset, length)
+        if (length == 0) return 0
+        if (remainingLength == 0L) return C.RESULT_END_OF_INPUT
+
+        while (clearPos >= clearEnd) {
+            if (eofReached) return C.RESULT_END_OF_INPUT
+            val space = rawBuf.size - rawBufLen
+            val n = ds.read(rawBuf, rawBufLen, space)
+            if (n == C.RESULT_END_OF_INPUT) {
+                eofReached = true
+                if (rawBufLen > 0) {
+                    val tail = rawBuf.copyOf(rawBufLen)
+                    val decrypted = deezerDecryptStripes(
+                        key,
+                        (deezerOffset / DEEZER_BLOCK.toLong()).toULong(),
+                        tail,
+                    )
+                    deezerOffset += rawBufLen.toLong()
+                    rawBufLen = 0
+                    if (deezerSkipBytes >= decrypted.size) {
+                        deezerSkipBytes -= decrypted.size
+                    } else {
+                        clearQueue = decrypted
+                        clearPos = deezerSkipBytes
+                        clearEnd = decrypted.size
+                        deezerSkipBytes = 0
+                    }
+                } else {
+                    return C.RESULT_END_OF_INPUT
+                }
+            } else if (n > 0) {
+                rawBufLen += n
+                val completeBytes = (rawBufLen / DEEZER_BLOCK) * DEEZER_BLOCK
+                if (completeBytes > 0) {
+                    val chunk = rawBuf.copyOfRange(0, completeBytes)
+                    val decrypted = deezerDecryptStripes(
+                        key,
+                        (deezerOffset / DEEZER_BLOCK.toLong()).toULong(),
+                        chunk,
+                    )
+                    val leftover = rawBufLen - completeBytes
+                    if (leftover > 0) {
+                        System.arraycopy(rawBuf, completeBytes, rawBuf, 0, leftover)
+                    }
+                    rawBufLen = leftover
+                    deezerOffset += completeBytes.toLong()
+                    if (deezerSkipBytes >= decrypted.size) {
+                        deezerSkipBytes -= decrypted.size
+                    } else {
+                        clearQueue = decrypted
+                        clearPos = deezerSkipBytes
+                        clearEnd = decrypted.size
+                        deezerSkipBytes = 0
+                    }
+                }
+            }
+        }
+
+        var toCopy = minOf(length, clearEnd - clearPos)
+        if (remainingLength != C.LENGTH_UNSET.toLong()) {
+            toCopy = minOf(toCopy.toLong(), remainingLength).toInt()
+        }
+        System.arraycopy(clearQueue, clearPos, buffer, offset, toCopy)
+        clearPos += toCopy
+        if (remainingLength != C.LENGTH_UNSET.toLong()) {
+            remainingLength -= toCopy.toLong()
+        }
+        return toCopy
+    }
 
     override fun getUri(): Uri? = active?.uri
 
@@ -216,6 +341,14 @@ private class HeaderAwareHttpDataSource(
             active?.close()
         } finally {
             active = null
+            deezerKey = null
+            clearQueue = ByteArray(0)
+            rawBufLen = 0
         }
+    }
+
+    companion object {
+        private const val DEEZER_BLOCK = 2048
+        private const val DEEZER_KEY_HEADER = "X-Sonora-Deezer-Key"
     }
 }

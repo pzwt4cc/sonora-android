@@ -2,6 +2,9 @@ package io.github.pzwt4cc.sonora_android.ui
 
 import io.github.pzwt4cc.sonora_android.R
 import io.github.pzwt4cc.sonora_android.data.LocalTrack
+import io.github.pzwt4cc.sonora_android.data.SmartPlaylist
+import io.github.pzwt4cc.sonora_android.data.SmartPlaylistsStore
+import io.github.pzwt4cc.sonora_android.i18n.stage4StringsFor
 import io.github.pzwt4cc.sonora_android.i18n.AppStrings
 import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
 
@@ -102,6 +105,7 @@ internal sealed interface LibraryDetail {
     data class Album(val key: String) : LibraryDetail
     data class Artist(val key: String) : LibraryDetail
     data class Playlist(val id: String) : LibraryDetail
+    data class SmartPlaylist(val id: String) : LibraryDetail
     data class RemotePlaylist(val playlist: uniffi.sonora_ffi.RemotePlaylist) : LibraryDetail
     data class RemoteAlbum(val album: uniffi.sonora_ffi.RemoteAlbum) : LibraryDetail
     data class RemoteArtist(val artist: uniffi.sonora_ffi.RemoteArtist) : LibraryDetail
@@ -396,46 +400,173 @@ internal fun PlaylistsTab(
     onCreateClick: () -> Unit,
     onPlaylistClick: (PlaylistRecord) -> Unit,
     onDeleteClick: (PlaylistRecord) -> Unit,
+    smartPlaylists: List<SmartPlaylist> = emptyList(),
+    allTracks: List<LocalTrack> = emptyList(),
+    playCounts: Map<String, Int> = emptyMap(),
+    onCreateSmartClick: () -> Unit = {},
+    onSmartPlaylistClick: (SmartPlaylist) -> Unit = {},
+    onEditSmartClick: (SmartPlaylist) -> Unit = {},
+    onDeleteSmartClick: (SmartPlaylist) -> Unit = {},
 ) {
     val strings = LocalAppStrings.current
+    val s4 = remember(strings.localeTag) { stage4StringsFor(strings.localeTag) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding),
     ) {
         item(key = "create_playlist_btn") {
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = SonoraPopover,
-                border = BorderStroke(1.dp, SonoraBorder),
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp)
-                    .padding(bottom = 12.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onCreateClick),
+                    .padding(bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = SonoraPopover,
+                    border = BorderStroke(1.dp, SonoraBorder),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onCreateClick),
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_sonora_plus),
-                        contentDescription = null,
-                        tint = SonoraTextPrimary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = strings.newPlaylist,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = SonoraTextPrimary,
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_sonora_plus),
+                            contentDescription = null,
+                            tint = SonoraTextPrimary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = strings.newPlaylist,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = SonoraTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = SonoraPopover,
+                    border = BorderStroke(1.dp, SonoraBorder),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onCreateSmartClick),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_sonora_playlists),
+                            contentDescription = null,
+                            tint = SonoraTextPrimary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = s4.smartCreateTitle,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = SonoraTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (smartPlaylists.isNotEmpty()) {
+            itemsIndexed(smartPlaylists, key = { _, item -> "smart_${item.id}" }) { index, smart ->
+                val resolved = remember(smart, allTracks, playCounts) {
+                    SmartPlaylistsStore.evaluate(smart, allTracks, playCounts)
+                }
+                val coverUri = resolved.firstOrNull()?.albumArtUri
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSmartPlaylistClick(smart) }
+                        .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .border(1.dp, SonoraBorder, RoundedCornerShape(6.dp)),
+                    ) {
+                        AlbumArt(
+                            uri = coverUri,
+                            modifier = Modifier.fillMaxSize(),
+                            cornerRadius = 6.dp,
+                            iconSize = 18.dp,
+                            isActive = false,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = smart.name,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = SonoraTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "${s4.smartEditTitle} · ${strings.formatTracksCount(resolved.size)}",
+                            fontSize = 12.sp,
+                            color = SonoraTextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    IconButton(
+                        onClick = { onEditSmartClick(smart) },
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_sonora_edit),
+                            contentDescription = s4.smartEditTitle,
+                            tint = SonoraTextMuted,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = { onDeleteSmartClick(smart) },
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_sonora_trash),
+                            contentDescription = strings.deletePlaylistDesc,
+                            tint = SonoraTextMuted,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+                if (index < smartPlaylists.lastIndex || playlists.isNotEmpty()) {
+                    HorizontalDivider(
+                        color = SonoraRowDivider,
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(horizontal = 14.dp),
                     )
                 }
             }
         }
 
-        if (playlists.isEmpty()) {
+        if (playlists.isEmpty() && smartPlaylists.isEmpty()) {
             item(key = "empty_playlists") {
                 Box(
                     modifier = Modifier
@@ -1693,7 +1824,7 @@ internal fun RemoteArtistDetailView(
 }
 
 @Composable
-private fun DetailTopBar(
+internal fun DetailTopBar(
     title: String,
     onBack: () -> Unit,
     trailingAction: (@Composable () -> Unit)? = null,
@@ -1728,7 +1859,7 @@ private fun DetailTopBar(
 }
 
 @Composable
-private fun PlayAllButton(
+internal fun PlayAllButton(
     onClick: () -> Unit,
     onShuffleClick: (() -> Unit)? = null,
 ) {
@@ -1895,8 +2026,10 @@ internal fun AddToPlaylistDialog(
     onAddToQueue: (() -> Unit)? = null,
     onGoToArtist: (() -> Unit)? = null,
     onGoToAlbum: (() -> Unit)? = null,
+    onEditTags: (() -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
+    val s4 = remember(strings.localeTag) { stage4StringsFor(strings.localeTag) }
     val trackUri = track.contentUri.toString()
     val trackIdStr = track.id.toString()
 
@@ -1953,6 +2086,13 @@ internal fun AddToPlaylistDialog(
                         iconRes = R.drawable.ic_sonora_albums,
                         label = strings.goToAlbumAction,
                         onClick = onGoToAlbum,
+                    )
+                }
+                if (onEditTags != null) {
+                    DialogActionRow(
+                        iconRes = R.drawable.ic_sonora_edit,
+                        label = s4.tagsEditTitle,
+                        onClick = onEditTags,
                     )
                 }
                 Surface(

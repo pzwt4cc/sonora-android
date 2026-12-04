@@ -2,6 +2,7 @@ package io.github.pzwt4cc.sonora_android.ui
 
 import io.github.pzwt4cc.sonora_android.R
 import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
+import io.github.pzwt4cc.sonora_android.i18n.stage4StringsFor
 
 import android.annotation.SuppressLint
 import android.content.Intent
@@ -87,6 +88,7 @@ import uniffi.sonora_ffi.YoutubeAccountOption
 import uniffi.sonora_ffi.listYoutubeAccounts
 import uniffi.sonora_ffi.pollPlexPinAuth
 import uniffi.sonora_ffi.pollTidalDeviceAuth
+import uniffi.sonora_ffi.saveCookieProviderSession
 import uniffi.sonora_ffi.saveYoutubeSession
 import uniffi.sonora_ffi.signInJellyfin
 import uniffi.sonora_ffi.signInSubsonic
@@ -137,6 +139,19 @@ private fun hasYoutubeProofCookie(cookieHeader: String?): Boolean {
             val name = raw.substring(0, idx).trim()
             val value = raw.substring(idx + 1).trim()
             value.isNotEmpty() && (name == "SAPISID" || name == "__Secure-3PAPISID")
+        }
+}
+
+private fun hasDeezerArlCookie(cookieHeader: String?): Boolean {
+    if (cookieHeader.isNullOrBlank()) return false
+    return cookieHeader
+        .split(';')
+        .any { raw ->
+            val idx = raw.indexOf('=')
+            if (idx <= 0) return@any false
+            val name = raw.substring(0, idx).trim()
+            val value = raw.substring(idx + 1).trim()
+            name == "arl" && value.length >= 32
         }
 }
 
@@ -272,6 +287,10 @@ internal fun ProviderAuthScreen(
                         youtubeDoneAction = onClick
                     },
                 )
+                MusicProviderOption.Deezer -> DeezerWebSignInContent(
+                    dataDir = dataDir,
+                    onSuccess = onSuccess,
+                )
                 MusicProviderOption.Tidal,
                 MusicProviderOption.Plex -> ChallengeBrowserSignInContent(
                     provider = provider,
@@ -286,6 +305,212 @@ internal fun ProviderAuthScreen(
                 )
                 MusicProviderOption.Offline -> Unit
             }
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun DeezerWebSignInContent(
+    dataDir: String,
+    onSuccess: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    val s4 = remember(strings.localeTag) { stage4StringsFor(strings.localeTag) }
+    val scope = rememberCoroutineScope()
+    val captured = remember { AtomicBoolean(false) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var pageProgress by remember { mutableIntStateOf(0) }
+    var isSaving by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var manualMode by remember { mutableStateOf(false) }
+    var manualArl by remember { mutableStateOf("") }
+
+    fun findArlCookies(currentUrl: String? = null, flush: Boolean = false): String? {
+        val cm = runCatching { CookieManager.getInstance() }.getOrNull() ?: return null
+        if (flush) runCatching { cm.flush() }
+        val root = cm.getCookie("https://www.deezer.com/")
+        val current = currentUrl?.takeIf { it.startsWith("https://") }?.let { cm.getCookie(it) }
+        return when {
+            hasDeezerArlCookie(root) -> root
+            hasDeezerArlCookie(current) -> current
+            else -> null
+        }
+    }
+
+    fun submitArl(raw: String) {
+        if (isSaving || !captured.compareAndSet(false, true)) return
+        isSaving = true
+        errorMessage = null
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                saveCookieProviderSession(dataDir, "deezer", raw.trim())
+            }
+            if (res.ok) {
+                clearSonoraWebViewData(webViewRef)
+                onSuccess()
+            } else {
+                captured.set(false)
+                isSaving = false
+                errorMessage = res.error ?: "Invalid Deezer arl"
+            }
+        }
+    }
+
+    LaunchedEffect(manualMode) {
+        if (manualMode) return@LaunchedEffect
+        while (isActive && !captured.get()) {
+            delay(500L)
+            findArlCookies(webViewRef?.url)?.let { submitArl(it) }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            clearSonoraWebViewData(webViewRef)
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (isSaving) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().height(2.dp),
+                color = SonoraTextPrimary,
+                trackColor = SonoraMuted,
+            )
+            Text(
+                text = strings.providerAuthCapturing,
+                fontSize = 12.sp,
+                color = SonoraTextSecondary,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            )
+        } else if (!manualMode && pageProgress in 1..99) {
+            LinearProgressIndicator(
+                progress = { pageProgress / 100f },
+                modifier = Modifier.fillMaxWidth().height(2.dp),
+                color = SonoraTextPrimary,
+                trackColor = SonoraMuted,
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(SonoraPopover)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "arl",
+                fontSize = 12.sp,
+                color = SonoraTextSecondary,
+            )
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = SonoraSurface,
+                border = BorderStroke(1.dp, SonoraBorder),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { manualMode = !manualMode },
+            ) {
+                Text(
+                    text = s4.loginConnectCookies,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = SonoraTextPrimary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+            }
+        }
+        HorizontalDivider(color = SonoraRowDivider, thickness = 1.dp)
+
+        errorMessage?.let { err ->
+            Text(
+                text = err,
+                fontSize = 12.sp,
+                color = SonoraDanger,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            )
+        }
+
+        if (manualMode) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                OutlinedTextField(
+                    value = manualArl,
+                    onValueChange = { manualArl = it },
+                    label = { Text(s4.loginCookieNamedHint) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = SonoraSurface,
+                        unfocusedContainerColor = SonoraSurface,
+                        focusedBorderColor = SonoraTextPrimary,
+                        unfocusedBorderColor = SonoraBorder,
+                        focusedTextColor = SonoraTextPrimary,
+                        unfocusedTextColor = SonoraTextPrimary,
+                        cursorColor = SonoraTextPrimary,
+                        focusedLabelColor = SonoraTextSecondary,
+                        unfocusedLabelColor = SonoraTextMuted,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Surface(
+                    shape = RoundedCornerShape(7.dp),
+                    color = if (manualArl.trim().length >= 32 && !isSaving) SonoraTextPrimary else SonoraMuted,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .clickable(enabled = manualArl.trim().length >= 32 && !isSaving) {
+                            submitArl("arl=${manualArl.trim()}")
+                        },
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = s4.loginCookieSubmit,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (manualArl.trim().length >= 32 && !isSaving) SonoraBg else SonoraTextSecondary,
+                        )
+                    }
+                }
+            }
+        } else {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    clearSonoraWebViewData()
+                    WebView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                        CookieManager.getInstance().setAcceptCookie(true)
+                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.cacheMode = WebSettings.LOAD_DEFAULT
+                        settings.userAgentString = settings.userAgentString.replace("; wv)", ")")
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                pageProgress = newProgress
+                            }
+                        }
+                        webViewClient = object : WebViewClient() {
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                findArlCookies(url, flush = true)?.let { submitArl(it) }
+                            }
+                        }
+                        webViewRef = this
+                        loadUrl("https://www.deezer.com/login")
+                    }
+                },
+            )
         }
     }
 }

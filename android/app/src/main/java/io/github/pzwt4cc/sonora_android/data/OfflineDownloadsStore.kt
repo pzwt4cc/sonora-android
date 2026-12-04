@@ -8,6 +8,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.sonora_ffi.RemoteTrack
 import uniffi.sonora_ffi.StreamInfo
+import uniffi.sonora_ffi.deezerDecryptStripes
 import uniffi.sonora_ffi.resolveTrackStream
 import java.io.File
 import java.net.HttpURLConnection
@@ -81,6 +82,8 @@ internal data class DownloadedTrackEntry(
 internal object OfflineDownloadsStore {
     private const val DIR_NAME = "downloads"
     private const val MANIFEST_NAME = "manifest.json"
+    private const val DEEZER_BLOCK = 2048
+    private const val DEEZER_KEY_HEADER = "X-Sonora-Deezer-Key"
 
     private val lock = Any()
     private val _entries = MutableStateFlow<Map<String, DownloadedTrackEntry>>(emptyMap())
@@ -160,12 +163,20 @@ internal object OfflineDownloadsStore {
             val targetFile = File(dir, "$safeId.$ext")
             var resolvedMime = stream.mimeType
 
+            val deezerKey = stream.headers.entries
+                .firstOrNull { it.key.equals(DEEZER_KEY_HEADER, ignoreCase = true) }
+                ?.value
+                ?.trim()
+                ?.takeIf { it.length == 32 }
+
             val conn = (URL(stream.url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15_000
                 readTimeout = 30_000
                 instanceFollowRedirects = true
                 for ((k, v) in stream.headers) {
-                    setRequestProperty(k, v)
+                    if (!k.equals(DEEZER_KEY_HEADER, ignoreCase = true)) {
+                        setRequestProperty(k, v)
+                    }
                 }
             }
             try {
@@ -178,7 +189,43 @@ internal object OfflineDownloadsStore {
                 }
                 conn.inputStream.use { input ->
                     tempFile.outputStream().use { output ->
-                        input.copyTo(output, bufferSize = 32 * 1024)
+                        if (deezerKey == null) {
+                            input.copyTo(output, bufferSize = 32 * 1024)
+                        } else {
+                            val buf = ByteArray(DEEZER_BLOCK * 32)
+                            var bufLen = 0
+                            var blockIndex = 0L
+                            while (true) {
+                                val read = input.read(buf, bufLen, buf.size - bufLen)
+                                if (read < 0) {
+                                    if (bufLen > 0) {
+                                        val tail = deezerDecryptStripes(
+                                            deezerKey,
+                                            blockIndex.toULong(),
+                                            buf.copyOf(bufLen),
+                                        )
+                                        output.write(tail)
+                                    }
+                                    break
+                                }
+                                bufLen += read
+                                val complete = (bufLen / DEEZER_BLOCK) * DEEZER_BLOCK
+                                if (complete > 0) {
+                                    val decrypted = deezerDecryptStripes(
+                                        deezerKey,
+                                        blockIndex.toULong(),
+                                        buf.copyOfRange(0, complete),
+                                    )
+                                    output.write(decrypted)
+                                    blockIndex += (complete / DEEZER_BLOCK).toLong()
+                                    val leftover = bufLen - complete
+                                    if (leftover > 0) {
+                                        System.arraycopy(buf, complete, buf, 0, leftover)
+                                    }
+                                    bufLen = leftover
+                                }
+                            }
+                        }
                     }
                 }
             } catch (err: Throwable) {

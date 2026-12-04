@@ -13,11 +13,14 @@ path = "src/bin/uniffi-bindgen.rs"
 
 [dependencies]
 base64.workspace = true
+blowfish.workspace = true
+cbc.workspace = true
 deunicode.workspace = true
 flate2.workspace = true
 kakasi.workspace = true
 lofty.workspace = true
 log.workspace = true
+md-5.workspace = true
 pinyin.workspace = true
 reqwest.workspace = true
 roxmltree.workspace = true

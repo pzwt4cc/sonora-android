@@ -7,6 +7,7 @@ import io.github.pzwt4cc.sonora_android.player.PlaybackService
 import io.github.pzwt4cc.sonora_android.player.SonoraMediaCache
 import io.github.pzwt4cc.sonora_android.ui.*
 import android.Manifest
+import android.app.RecoverableSecurityException
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -19,6 +20,7 @@ import coil.Coil
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import android.media.AudioManager
+import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -27,6 +29,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -34,6 +37,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
@@ -105,12 +109,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.sonora_ffi.AudioTags
 import uniffi.sonora_ffi.PlaylistRecord
 import uniffi.sonora_ffi.RemoteAlbum
 import uniffi.sonora_ffi.RemoteArtist
 import uniffi.sonora_ffi.RemotePlaylist
 import uniffi.sonora_ffi.RemoteSearchResults
 import uniffi.sonora_ffi.RemoteTrack
+import uniffi.sonora_ffi.ScrobbleTrackInput
 import uniffi.sonora_ffi.SponsorBlockSegment
 import uniffi.sonora_ffi.StreamInfo
 import uniffi.sonora_ffi.addTrackToPlaylist
@@ -130,7 +136,12 @@ import uniffi.sonora_ffi.getPlaylists
 import uniffi.sonora_ffi.getSignedInProviders
 import uniffi.sonora_ffi.removeTrackFromPlaylist
 import uniffi.sonora_ffi.resolveTrackStream
+import uniffi.sonora_ffi.scrobbleFlushBacklog
+import uniffi.sonora_ffi.scrobbleNowPlaying
+import uniffi.sonora_ffi.scrobbleStopped
+import uniffi.sonora_ffi.scrobbleSubmitPlay
 import uniffi.sonora_ffi.searchProvider
+import uniffi.sonora_ffi.writeAudioTagsFd
 import java.io.File
 import kotlin.math.abs
 
@@ -247,6 +258,14 @@ private fun MediaItem.toNowPlaying(): NowPlayingState =
         artworkUri = mediaMetadata.artworkUri,
     )
 
+private class ScrobbleRuntimeState {
+    var key: String? = null
+    var providerSlug: String = "local"
+    var input: ScrobbleTrackInput? = null
+    var playedMs: Long = 0L
+    var submitted: Boolean = false
+}
+
 @Composable
 private fun SonoraLibraryScreen(
     onSystemBarStyleChange: (Boolean) -> Unit = {},
@@ -287,9 +306,17 @@ private fun SonoraLibraryScreen(
     var detailStack by remember { mutableStateOf<List<LibraryDetail>>(emptyList()) }
     val activeDetail = detailStack.lastOrNull()
     var playlists by remember { mutableStateOf<List<PlaylistRecord>>(emptyList()) }
+    var smartPlaylists by remember { mutableStateOf(SmartPlaylistsStore.load(context)) }
+    var editingSmartPlaylist by remember { mutableStateOf<SmartPlaylist?>(null) }
+    var showSmartPlaylistEditor by remember { mutableStateOf(false) }
+    var showPlayHistory by remember { mutableStateOf(false) }
+    var trackForTagEditor by remember { mutableStateOf<LocalTrack?>(null) }
+    var pendingTagWrite by remember { mutableStateOf<Pair<LocalTrack, AudioTags>?>(null) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var trackForPlaylistDialog by remember { mutableStateOf<LocalTrack?>(null) }
     var pendingTrackForNewPlaylist by remember { mutableStateOf<LocalTrack?>(null) }
+    val scrobbleRuntime = remember { ScrobbleRuntimeState() }
+    var scrobbleTransitionNonce by remember { mutableIntStateOf(0) }
 
     var remoteLibraryTracks by remember { mutableStateOf<List<RemoteTrack>>(emptyList()) }
     var remotePlaylists by remember { mutableStateOf<List<RemotePlaylist>>(emptyList()) }
@@ -372,6 +399,9 @@ private fun SonoraLibraryScreen(
     val s2 = remember(strings.localeTag) {
         stage2StringsFor(strings.localeTag)
     }
+    val s4 = remember(strings.localeTag) {
+        stage4StringsFor(strings.localeTag)
+    }
 
     val downloadedEntries by OfflineDownloadsStore.entries.collectAsState()
     val downloadingKeys by OfflineDownloadsStore.downloadingKeys.collectAsState()
@@ -420,11 +450,17 @@ private fun SonoraLibraryScreen(
             .map { it.toRemoteTrack() }
     }
 
-    val visibleTracks = remember(tracks, settings.hideShortTracks) {
+    val discoveredFolders = remember(tracks) {
+        LocalMusicScanner.discoverFolders(tracks)
+    }
+    val folderFilteredTracks = remember(tracks, settings.includedFolders) {
+        LocalMusicScanner.filterByFolders(tracks, settings.includedFolders)
+    }
+    val visibleTracks = remember(folderFilteredTracks, settings.hideShortTracks) {
         if (settings.hideShortTracks) {
-            tracks.filter { it.durationMs >= 30_000L }
+            folderFilteredTracks.filter { it.durationMs >= 30_000L }
         } else {
-            tracks
+            folderFilteredTracks
         }
     }
 
@@ -434,6 +470,16 @@ private fun SonoraLibraryScreen(
     val trackById = remember(visibleTracks) {
         visibleTracks.associateBy { it.id.toString() }
     }
+    val playCounts = remember(playHistory) {
+        buildMap {
+            playHistory.forEach { entry ->
+                if (entry.uri.isNotBlank()) put(entry.uri, entry.playCount)
+                if (entry.provider == "local" && entry.id.isNotBlank()) {
+                    put(entry.id, entry.playCount)
+                }
+            }
+        }
+    }
     val recentTracks = remember(playHistory, trackByUri, trackById) {
         playHistory.mapNotNull { entry ->
             if (entry.uri.startsWith("remote:")) {
@@ -441,10 +487,26 @@ private fun SonoraLibraryScreen(
             } else {
                 trackByUri[entry.uri] ?: trackById[entry.id]
             }
-        }
+        }.take(20)
     }
-    val remoteTrackByKey = remember(remoteLibraryTracks, playedRemoteCache, downloadedEntries) {
+    val remoteTrackByKey = remember(remoteLibraryTracks, playedRemoteCache, downloadedEntries, playHistory) {
         buildMap {
+            playHistory.forEach { entry ->
+                if (entry.uri.startsWith("remote:") && entry.title.isNotBlank()) {
+                    put(
+                        entry.uri,
+                        RemoteTrack(
+                            id = entry.id,
+                            title = entry.title,
+                            artist = entry.artist,
+                            album = entry.album,
+                            durationMs = entry.durationMs.coerceAtLeast(0L).toULong(),
+                            artworkUrl = entry.artworkUri.takeIf { it.isNotBlank() },
+                            provider = entry.provider,
+                        ),
+                    )
+                }
+            }
             putAll(playedRemoteCache)
             downloadedEntries.values.forEach { entry ->
                 val tr = entry.toRemoteTrack()
@@ -454,7 +516,7 @@ private fun SonoraLibraryScreen(
         }
     }
     val recentRemoteTracks = remember(playHistory, remoteTrackByKey) {
-        playHistory.mapNotNull { remoteTrackByKey[it.uri] }
+        playHistory.mapNotNull { remoteTrackByKey[it.uri] }.take(20)
     }
     val albums = remember(visibleTracks) { buildAlbums(visibleTracks) }
     val artists = remember(visibleTracks) { buildArtists(visibleTracks) }
@@ -479,9 +541,15 @@ private fun SonoraLibraryScreen(
         pinnedLocalAlbumKeys.mapNotNull { byKey[it] }
     }
 
-    val filteredTracks = remember(visibleTracks, searchQuery) {
+    val trackSortOption = remember(settings.trackSort) { TrackSortOption.fromId(settings.trackSort) }
+    val albumSortOption = remember(settings.albumSort) { AlbumSortOption.fromId(settings.albumSort) }
+    val artistSortOption = remember(settings.artistSort) { ArtistSortOption.fromId(settings.artistSort) }
+    val playlistSortOption = remember(settings.playlistSort) { PlaylistSortOption.fromId(settings.playlistSort) }
+    val remoteSortOption = remember(settings.remoteSort) { RemoteSortOption.fromId(settings.remoteSort) }
+
+    val filteredTracks = remember(visibleTracks, searchQuery, trackSortOption) {
         val query = searchQuery.trim()
-        if (query.isEmpty()) {
+        val matching = if (query.isEmpty()) {
             visibleTracks
         } else {
             visibleTracks.filter { track ->
@@ -490,10 +558,11 @@ private fun SonoraLibraryScreen(
                     track.album.contains(query, ignoreCase = true)
             }
         }
+        sortLocalTracks(matching, trackSortOption)
     }
-    val filteredAlbums = remember(albums, searchQuery) {
+    val filteredAlbums = remember(albums, searchQuery, albumSortOption) {
         val query = searchQuery.trim()
-        if (query.isEmpty()) {
+        val matching = if (query.isEmpty()) {
             albums
         } else {
             albums.filter {
@@ -501,28 +570,102 @@ private fun SonoraLibraryScreen(
                     it.artist.contains(query, ignoreCase = true)
             }
         }
+        sortLocalAlbums(matching, albumSortOption)
     }
-    val filteredArtists = remember(artists, searchQuery) {
+    val filteredArtists = remember(artists, searchQuery, artistSortOption) {
         val query = searchQuery.trim()
-        if (query.isEmpty()) {
+        val matching = if (query.isEmpty()) {
             artists
         } else {
             artists.filter { it.name.contains(query, ignoreCase = true) }
         }
+        sortLocalArtists(matching, artistSortOption)
     }
-    val filteredPlaylists = remember(playlists, searchQuery) {
+    val filteredPlaylists = remember(playlists, searchQuery, playlistSortOption) {
         val query = searchQuery.trim()
-        if (query.isEmpty()) {
+        val matching = if (query.isEmpty()) {
             playlists
         } else {
             playlists.filter { it.name.contains(query, ignoreCase = true) }
         }
+        sortLocalPlaylists(matching, playlistSortOption)
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         hasAudioPermission = granted
+    }
+
+    lateinit var persistEditedTags: (LocalTrack, AudioTags, Boolean) -> Unit
+    val writeRequestLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        val pending = pendingTagWrite
+        pendingTagWrite = null
+        if (result.resultCode == android.app.Activity.RESULT_OK && pending != null) {
+            persistEditedTags(pending.first, pending.second, false)
+        }
+    }
+    persistEditedTags = { track, tags, allowPermissionPrompt ->
+        scope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    val pfd = context.contentResolver.openFileDescriptor(track.contentUri, "rw")
+                        ?: error("Cannot open audio file")
+                    val fd = try {
+                        pfd.detachFd()
+                    } catch (err: Throwable) {
+                        runCatching { pfd.close() }
+                        throw err
+                    }
+                    writeAudioTagsFd(fd, tags)
+                }
+            }
+            outcome.onSuccess {
+                if (track.filePath.isNotBlank()) {
+                    MediaScannerConnection.scanFile(context, arrayOf(track.filePath), null) { _, _ -> }
+                }
+                trackForTagEditor = null
+                pendingTagWrite = null
+                localRefreshNonce++
+                Toast.makeText(
+                    context,
+                    s4.formatTagsSaved(tags.title.ifBlank { track.title }),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }.onFailure { err ->
+                val isSecurity = err is SecurityException || err.cause is SecurityException
+                val intentSender = if (allowPermissionPrompt && isSecurity) {
+                    when {
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
+                            pendingTagWrite = track to tags
+                            runCatching {
+                                MediaStore.createWriteRequest(context.contentResolver, listOf(track.contentUri)).intentSender
+                            }.getOrNull()
+                        }
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && err is RecoverableSecurityException -> {
+                            pendingTagWrite = track to tags
+                            err.userAction.actionIntent.intentSender
+                        }
+                        else -> null
+                    }
+                } else {
+                    null
+                }
+                if (intentSender != null) {
+                    runCatching {
+                        writeRequestLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+                    }.onFailure {
+                        pendingTagWrite = null
+                        Toast.makeText(context, err.localizedMessage ?: s4.tagsFailed, Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    pendingTagWrite = null
+                    Toast.makeText(context, err.localizedMessage ?: s4.tagsFailed, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
     }
 
     LaunchedEffect(settings.onboardingCompleted, settings.musicProvider) {
@@ -813,15 +956,25 @@ private fun SonoraLibraryScreen(
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 nowPlaying = mediaItem?.toNowPlaying()
+                scrobbleTransitionNonce++
                 localQueueVersion++
                 if (mediaItem != null) {
                     val rawUri = mediaItem.localConfiguration?.uri?.toString().orEmpty()
                     if (rawUri.startsWith("content://") || rawUri.startsWith("file://")) {
                         syncLocalTrackLoudness(mediaItem.localConfiguration?.uri)
+                        val matchedLocal = tracks.firstOrNull {
+                            it.contentUri.toString() == rawUri || it.id.toString() == mediaItem.mediaId
+                        }
                         playHistory = PlayHistoryStore.record(
                             context = context,
                             id = mediaItem.mediaId,
                             uri = rawUri,
+                            title = matchedLocal?.title ?: mediaItem.mediaMetadata.title?.toString().orEmpty(),
+                            artist = matchedLocal?.artist ?: mediaItem.mediaMetadata.artist?.toString().orEmpty(),
+                            album = matchedLocal?.album ?: mediaItem.mediaMetadata.albumTitle?.toString().orEmpty(),
+                            artworkUri = (matchedLocal?.albumArtUri ?: mediaItem.mediaMetadata.artworkUri)?.toString().orEmpty(),
+                            durationMs = matchedLocal?.durationMs ?: 0L,
+                            provider = "local",
                         )
                     }
                 }
@@ -890,6 +1043,108 @@ private fun SonoraLibraryScreen(
         if (nowPlaying == null) {
             showNowPlaying = false
             showQueue = false
+        }
+    }
+
+    LaunchedEffect(canUseNetwork, dataDir) {
+        if (canUseNetwork) {
+            withContext(Dispatchers.IO) {
+                runCatching { scrobbleFlushBacklog(dataDir) }
+            }
+        }
+    }
+
+    val currentScrobbleMediaId = nowPlaying?.mediaId
+    LaunchedEffect(currentScrobbleMediaId, scrobbleTransitionNonce) {
+        val prevInput = scrobbleRuntime.input
+        val prevPlayedMs = scrobbleRuntime.playedMs
+        val prevProvider = scrobbleRuntime.providerSlug
+        val prevSubmitted = scrobbleRuntime.submitted
+        if (prevInput != null && !prevSubmitted && prevPlayedMs > 0L && prevProvider !in settings.scrobbleProvidersDisabled) {
+            scope.launch(Dispatchers.IO) {
+                runCatching { scrobbleSubmitPlay(dataDir, prevInput, prevPlayedMs.toULong()) }
+            }
+        }
+
+        val currentNp = nowPlaying
+        if (currentNp == null) {
+            scrobbleRuntime.key = null
+            scrobbleRuntime.providerSlug = "local"
+            scrobbleRuntime.input = null
+            scrobbleRuntime.playedMs = 0L
+            scrobbleRuntime.submitted = false
+            scope.launch(Dispatchers.IO) {
+                runCatching { scrobbleStopped(dataDir) }
+            }
+            return@LaunchedEffect
+        }
+
+        val remoteMatch = activeRemoteQueue.getOrNull(activeRemoteIndex)?.takeIf { it.id == currentNp.mediaId }
+        val localMatch = if (remoteMatch == null) {
+            trackById[currentNp.mediaId] ?: trackByUri[currentNp.mediaId]
+        } else {
+            null
+        }
+        val nextProvider = remoteMatch?.provider ?: "local"
+        val nextDurationMs = when {
+            remoteMatch != null && remoteMatch.durationMs > 0uL -> remoteMatch.durationMs.toLong()
+            localMatch != null && localMatch.durationMs > 0L -> localMatch.durationMs
+            durationMs > 0L -> durationMs
+            else -> 0L
+        }
+        val nextInput = ScrobbleTrackInput(
+            title = (remoteMatch?.title ?: localMatch?.title ?: currentNp.title).trim(),
+            artist = (remoteMatch?.artist ?: localMatch?.artist ?: currentNp.artist).trim(),
+            album = (remoteMatch?.album ?: localMatch?.album ?: currentNp.album).trim().ifBlank { null },
+            durationMs = nextDurationMs.coerceAtLeast(0L).toULong(),
+            startedAtSecs = System.currentTimeMillis() / 1000L,
+            isrc = null,
+        )
+        scrobbleRuntime.key = "$nextProvider:${currentNp.mediaId}"
+        scrobbleRuntime.providerSlug = nextProvider
+        scrobbleRuntime.input = nextInput
+        scrobbleRuntime.playedMs = 0L
+        scrobbleRuntime.submitted = false
+        if (nextProvider !in settings.scrobbleProvidersDisabled &&
+            nextInput.title.isNotEmpty() &&
+            nextInput.artist.isNotEmpty()
+        ) {
+            scope.launch(Dispatchers.IO) {
+                runCatching { scrobbleNowPlaying(dataDir, nextInput, 0uL) }
+            }
+        }
+    }
+
+    LaunchedEffect(isPlaying, currentScrobbleMediaId, scrobbleTransitionNonce, settings.scrobbleProvidersDisabled) {
+        if (!isPlaying || scrobbleRuntime.input == null) return@LaunchedEffect
+        while (isPlaying) {
+            delay(1_000L)
+            val currentInput = scrobbleRuntime.input ?: break
+            val resolvedDurMs = if (currentInput.durationMs > 0uL) currentInput.durationMs.toLong() else durationMs
+            val updatedInput = if (currentInput.durationMs == 0uL && resolvedDurMs > 0L) {
+                currentInput.copy(durationMs = resolvedDurMs.toULong())
+            } else {
+                currentInput
+            }
+            scrobbleRuntime.input = updatedInput
+            scrobbleRuntime.playedMs += 1_000L
+            val playedSecs = scrobbleRuntime.playedMs / 1_000L
+            val durSecs = updatedInput.durationMs.toLong() / 1_000L
+            val ready = if (durSecs >= 120L) {
+                playedSecs >= 240L || playedSecs * 2L >= durSecs
+            } else {
+                durSecs >= 30L && playedSecs + 3L >= durSecs
+            }
+            if (!scrobbleRuntime.submitted &&
+                ready &&
+                scrobbleRuntime.providerSlug !in settings.scrobbleProvidersDisabled
+            ) {
+                scrobbleRuntime.submitted = true
+                val submitPlayedMs = scrobbleRuntime.playedMs
+                scope.launch(Dispatchers.IO) {
+                    runCatching { scrobbleSubmitPlay(dataDir, updatedInput, submitPlayedMs.toULong()) }
+                }
+            }
         }
     }
 
@@ -1154,6 +1409,12 @@ private fun SonoraLibraryScreen(
                     context = context,
                     id = track.id,
                     uri = cacheKey,
+                    title = track.title,
+                    artist = track.artist,
+                    album = track.album,
+                    artworkUri = track.artworkUrl.orEmpty(),
+                    durationMs = track.durationMs.toLong(),
+                    provider = track.provider,
                 )
             } catch (ce: CancellationException) {
                 throw ce
@@ -1652,7 +1913,7 @@ private fun SonoraLibraryScreen(
                 }
             }
     }
-    val displayedRemoteTracks = when {
+    val baseDisplayedRemoteTracks = when {
         showingRemoteOffline && isSearchFiltering -> {
             val q = searchQuery.trim()
             downloadedForProvider.filter { tr ->
@@ -1664,6 +1925,13 @@ private fun SonoraLibraryScreen(
         showingRemoteOffline -> downloadedForProvider
         isRemoteSearchActive -> remoteSearchResults.tracks
         else -> remoteLibraryTracks
+    }
+    val displayedRemoteTracks = remember(baseDisplayedRemoteTracks, remoteSortOption, isRemoteSearchActive) {
+        if (isRemoteSearchActive) {
+            baseDisplayedRemoteTracks
+        } else {
+            sortRemoteTracks(baseDisplayedRemoteTracks, remoteSortOption)
+        }
     }
     val effectiveRemoteTracks = if (showingRemoteOffline) downloadedForProvider else remoteLibraryTracks
     val effectiveRemotePlaylists = if (showingRemoteOffline) emptyList() else remotePlaylists
@@ -1764,6 +2032,7 @@ private fun SonoraLibraryScreen(
             val detailAlbum = (detail as? LibraryDetail.Album)?.let { d -> albums.find { it.key == d.key } }
             val detailArtist = (detail as? LibraryDetail.Artist)?.let { d -> artists.find { it.key == d.key } }
             val detailPlaylist = (detail as? LibraryDetail.Playlist)?.let { d -> playlists.find { it.id == d.id } }
+            val detailSmartPlaylist = (detail as? LibraryDetail.SmartPlaylist)?.let { d -> smartPlaylists.find { it.id == d.id } }
             val detailRemotePlaylist = (detail as? LibraryDetail.RemotePlaylist)?.playlist
             val detailRemoteAlbum = (detail as? LibraryDetail.RemoteAlbum)?.album
             val detailRemoteArtist = (detail as? LibraryDetail.RemoteArtist)?.artist
@@ -1838,6 +2107,33 @@ private fun SonoraLibraryScreen(
                             refreshPlaylists()
                         }
                     },
+                )
+            } else if (detailSmartPlaylist != null) {
+                val smartTracks = remember(detailSmartPlaylist, visibleTracks, playCounts) {
+                    SmartPlaylistsStore.evaluate(detailSmartPlaylist, visibleTracks, playCounts)
+                }
+                SmartPlaylistDetailView(
+                    playlist = detailSmartPlaylist,
+                    tracks = smartTracks,
+                    nowPlayingId = nowPlaying?.mediaId,
+                    isPlaying = isPlaying,
+                    showTrackNumbers = settings.showTrackNumbers,
+                    compactRows = settings.compactTrackList,
+                    showCovers = settings.showListCovers,
+                    bottomPadding = listBottomPadding,
+                    onBack = { detailStack = detailStack.dropLast(1) },
+                    onPlayAll = { playQueue(smartTracks, 0) },
+                    onShuffleAll = { playQueueShuffled(smartTracks) },
+                    onEditRules = {
+                        editingSmartPlaylist = detailSmartPlaylist
+                        showSmartPlaylistEditor = true
+                    },
+                    onDeletePlaylist = {
+                        smartPlaylists = SmartPlaylistsStore.delete(context, detailSmartPlaylist.id)
+                        detailStack = detailStack.dropLast(1)
+                    },
+                    onTrackClick = { idx -> playQueue(smartTracks, idx, toggleIfCurrent = true) },
+                    onTrackMenuClick = { track -> trackForPlaylistDialog = track },
                 )
             } else if (detailRemotePlaylist != null) {
                 RemotePlaylistDetailView(
@@ -2006,6 +2302,7 @@ private fun SonoraLibraryScreen(
                                 detailStack = emptyList()
                                 mainSection = MainSection.Library
                             },
+                            onViewAllHistory = { showPlayHistory = true },
                         )
                     } else if (isRemoteMode) {
                         val remoteRecentCards = remember(isRemoteSearchActive, showingRemoteOffline, effectiveRecentRemote) {
@@ -2054,6 +2351,24 @@ private fun SonoraLibraryScreen(
                             },
                             onRecentTrackClick = { idx ->
                                 playRemoteTrack(effectiveRecentRemote, idx, toggleIfCurrent = true)
+                            },
+                            onViewAllHistory = { showPlayHistory = true },
+                            remoteSortBar = if (!isRemoteSearchActive) {
+                                {
+                                    LibrarySortRow(
+                                        countText = strings.formatTracksCount(displayedRemoteTracks.size),
+                                        sortLabel = remoteSortOption.label(s4),
+                                        options = RemoteSortOption.entries.map { it.id to it.label(s4) },
+                                        selectedId = remoteSortOption.id,
+                                        onSelectSort = { chosen ->
+                                            val updated = settings.copy(remoteSort = chosen)
+                                            settings = updated
+                                            SonoraPrefs.save(context, updated)
+                                        },
+                                    )
+                                }
+                            } else {
+                                null
                             },
                             onTrackClick = { idx ->
                                 playRemoteTrack(displayedRemoteTracks, idx, toggleIfCurrent = true)
@@ -2164,38 +2479,53 @@ private fun SonoraLibraryScreen(
                                                 }
                                             }
                                         }
-                                        LazyColumn(
-                                            modifier = Modifier.fillMaxSize(),
-                                            contentPadding = PaddingValues(bottom = listBottomPadding),
-                                        ) {
-                                            if (recentCards.isNotEmpty()) {
-                                                item(key = "recently_played") {
-                                                    RecentlyPlayedSection(
-                                                        items = recentCards,
-                                                        nowPlayingId = nowPlaying?.mediaId,
-                                                        onItemClick = { idx -> playQueue(recentTracks, idx, toggleIfCurrent = true) },
-                                                    )
+                                        Column(modifier = Modifier.fillMaxSize()) {
+                                            LibrarySortRow(
+                                                countText = strings.formatTracksCount(filteredTracks.size),
+                                                sortLabel = trackSortOption.label(s4),
+                                                options = TrackSortOption.entries.map { it.id to it.label(s4) },
+                                                selectedId = trackSortOption.id,
+                                                onSelectSort = { chosen ->
+                                                    val updated = settings.copy(trackSort = chosen)
+                                                    settings = updated
+                                                    SonoraPrefs.save(context, updated)
+                                                },
+                                            )
+                                            HorizontalDivider(color = SonoraRowDivider, thickness = 0.5.dp)
+                                            LazyColumn(
+                                                modifier = Modifier.fillMaxSize(),
+                                                contentPadding = PaddingValues(bottom = listBottomPadding),
+                                            ) {
+                                                if (recentCards.isNotEmpty()) {
+                                                    item(key = "recently_played") {
+                                                        RecentlyPlayedSection(
+                                                            items = recentCards,
+                                                            nowPlayingId = nowPlaying?.mediaId,
+                                                            onItemClick = { idx -> playQueue(recentTracks, idx, toggleIfCurrent = true) },
+                                                            onViewAllClick = { showPlayHistory = true },
+                                                        )
+                                                    }
                                                 }
-                                            }
-                                            itemsIndexed(filteredTracks, key = { _, track -> track.id }) { index, track ->
-                                                val isCurrent = nowPlaying?.mediaId == track.id.toString()
-                                                TrackRow(
-                                                    index = index + 1,
-                                                    track = track,
-                                                    showIndex = settings.showTrackNumbers,
-                                                    compact = settings.compactTrackList,
-                                                    showCover = settings.showListCovers,
-                                                    isCurrent = isCurrent,
-                                                    isPlaying = isCurrent && isPlaying,
-                                                    onClick = { playQueue(filteredTracks, index, toggleIfCurrent = true) },
-                                                    onMenuClick = { trackForPlaylistDialog = track },
-                                                )
-                                                if (index < filteredTracks.lastIndex) {
-                                                    HorizontalDivider(
-                                                        color = SonoraRowDivider,
-                                                        thickness = 0.5.dp,
-                                                        modifier = Modifier.padding(horizontal = 14.dp),
+                                                itemsIndexed(filteredTracks, key = { _, track -> track.id }) { index, track ->
+                                                    val isCurrent = nowPlaying?.mediaId == track.id.toString()
+                                                    TrackRow(
+                                                        index = index + 1,
+                                                        track = track,
+                                                        showIndex = settings.showTrackNumbers,
+                                                        compact = settings.compactTrackList,
+                                                        showCover = settings.showListCovers,
+                                                        isCurrent = isCurrent,
+                                                        isPlaying = isCurrent && isPlaying,
+                                                        onClick = { playQueue(filteredTracks, index, toggleIfCurrent = true) },
+                                                        onMenuClick = { trackForPlaylistDialog = track },
                                                     )
+                                                    if (index < filteredTracks.lastIndex) {
+                                                        HorizontalDivider(
+                                                            color = SonoraRowDivider,
+                                                            thickness = 0.5.dp,
+                                                            modifier = Modifier.padding(horizontal = 14.dp),
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -2211,11 +2541,25 @@ private fun SonoraLibraryScreen(
                                             )
                                         }
                                     } else {
-                                        AlbumsGrid(
-                                            albums = filteredAlbums,
-                                            bottomPadding = listBottomPadding,
-                                            onAlbumClick = { album -> detailStack = listOf(LibraryDetail.Album(album.key)) },
-                                        )
+                                        Column(modifier = Modifier.fillMaxSize()) {
+                                            LibrarySortRow(
+                                                countText = strings.formatAlbumsCount(filteredAlbums.size),
+                                                sortLabel = albumSortOption.label(s4),
+                                                options = AlbumSortOption.entries.map { it.id to it.label(s4) },
+                                                selectedId = albumSortOption.id,
+                                                onSelectSort = { chosen ->
+                                                    val updated = settings.copy(albumSort = chosen)
+                                                    settings = updated
+                                                    SonoraPrefs.save(context, updated)
+                                                },
+                                            )
+                                            HorizontalDivider(color = SonoraRowDivider, thickness = 0.5.dp)
+                                            AlbumsGrid(
+                                                albums = filteredAlbums,
+                                                bottomPadding = listBottomPadding,
+                                                onAlbumClick = { album -> detailStack = listOf(LibraryDetail.Album(album.key)) },
+                                            )
+                                        }
                                     }
                                 }
 
@@ -2228,35 +2572,80 @@ private fun SonoraLibraryScreen(
                                             )
                                         }
                                     } else {
-                                        ArtistsList(
-                                            artists = filteredArtists,
-                                            bottomPadding = listBottomPadding,
-                                            onArtistClick = { artist -> detailStack = listOf(LibraryDetail.Artist(artist.key)) },
-                                        )
+                                        Column(modifier = Modifier.fillMaxSize()) {
+                                            LibrarySortRow(
+                                                countText = "${filteredArtists.size} ${strings.libraryTabArtists}",
+                                                sortLabel = artistSortOption.label(s4),
+                                                options = ArtistSortOption.entries.map { it.id to it.label(s4) },
+                                                selectedId = artistSortOption.id,
+                                                onSelectSort = { chosen ->
+                                                    val updated = settings.copy(artistSort = chosen)
+                                                    settings = updated
+                                                    SonoraPrefs.save(context, updated)
+                                                },
+                                            )
+                                            HorizontalDivider(color = SonoraRowDivider, thickness = 0.5.dp)
+                                            ArtistsList(
+                                                artists = filteredArtists,
+                                                bottomPadding = listBottomPadding,
+                                                onArtistClick = { artist -> detailStack = listOf(LibraryDetail.Artist(artist.key)) },
+                                            )
+                                        }
                                     }
                                 }
 
                                 LibraryTab.Playlists -> {
-                                    PlaylistsTab(
-                                        playlists = filteredPlaylists,
-                                        trackByUri = trackByUri,
-                                        trackById = trackById,
-                                        bottomPadding = listBottomPadding,
-                                        onCreateClick = {
-                                            pendingTrackForNewPlaylist = null
-                                            showCreatePlaylistDialog = true
-                                        },
-                                        onPlaylistClick = { pl -> detailStack = listOf(LibraryDetail.Playlist(pl.id)) },
-                                        onDeleteClick = { pl ->
-                                            scope.launch {
-                                                val ok = withContext(Dispatchers.IO) { deletePlaylist(dataDir, pl.id) }
-                                                if (ok) {
-                                                    pinnedLocalIds = PinnedPlaylistsStore.removeLocal(context, pl.id)
+                                    Column(modifier = Modifier.fillMaxSize()) {
+                                        LibrarySortRow(
+                                            countText = "${filteredPlaylists.size + smartPlaylists.size} ${strings.libraryTabPlaylists}",
+                                            sortLabel = playlistSortOption.label(s4),
+                                            options = PlaylistSortOption.entries.map { it.id to it.label(s4) },
+                                            selectedId = playlistSortOption.id,
+                                            onSelectSort = { chosen ->
+                                                val updated = settings.copy(playlistSort = chosen)
+                                                settings = updated
+                                                SonoraPrefs.save(context, updated)
+                                            },
+                                        )
+                                        HorizontalDivider(color = SonoraRowDivider, thickness = 0.5.dp)
+                                        PlaylistsTab(
+                                            playlists = filteredPlaylists,
+                                            trackByUri = trackByUri,
+                                            trackById = trackById,
+                                            bottomPadding = listBottomPadding,
+                                            onCreateClick = {
+                                                pendingTrackForNewPlaylist = null
+                                                showCreatePlaylistDialog = true
+                                            },
+                                            onPlaylistClick = { pl -> detailStack = listOf(LibraryDetail.Playlist(pl.id)) },
+                                            onDeleteClick = { pl ->
+                                                scope.launch {
+                                                    val ok = withContext(Dispatchers.IO) { deletePlaylist(dataDir, pl.id) }
+                                                    if (ok) {
+                                                        pinnedLocalIds = PinnedPlaylistsStore.removeLocal(context, pl.id)
+                                                    }
+                                                    refreshPlaylists()
                                                 }
-                                                refreshPlaylists()
-                                            }
-                                        },
-                                    )
+                                            },
+                                            smartPlaylists = smartPlaylists,
+                                            allTracks = visibleTracks,
+                                            playCounts = playCounts,
+                                            onCreateSmartClick = {
+                                                editingSmartPlaylist = null
+                                                showSmartPlaylistEditor = true
+                                            },
+                                            onSmartPlaylistClick = { sm ->
+                                                detailStack = listOf(LibraryDetail.SmartPlaylist(sm.id))
+                                            },
+                                            onEditSmartClick = { sm ->
+                                                editingSmartPlaylist = sm
+                                                showSmartPlaylistEditor = true
+                                            },
+                                            onDeleteSmartClick = { sm ->
+                                                smartPlaylists = SmartPlaylistsStore.delete(context, sm.id)
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -2382,6 +2771,33 @@ private fun SonoraLibraryScreen(
                         OfflineDownloadsStore.removeAll(context)
                     }
                 },
+                discoveredFolders = discoveredFolders,
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showPlayHistory,
+            enter = slideInVertically(initialOffsetY = { it / 6 }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it / 6 }) + fadeOut(),
+        ) {
+            PlayHistoryScreen(
+                entries = playHistory,
+                trackByUri = trackByUri,
+                trackById = trackById,
+                nowPlayingId = nowPlaying?.mediaId,
+                isPlaying = isPlaying,
+                onPlayLocal = { list, idx ->
+                    showPlayHistory = false
+                    playQueue(list, idx, toggleIfCurrent = true)
+                },
+                onPlayRemote = { list, idx ->
+                    showPlayHistory = false
+                    playRemoteTrack(list, idx, toggleIfCurrent = true)
+                },
+                onClearHistory = {
+                    playHistory = PlayHistoryStore.clear(context)
+                },
+                onBack = { showPlayHistory = false },
             )
         }
 
@@ -2745,10 +3161,38 @@ private fun SonoraLibraryScreen(
                         ).show()
                     }
                 },
+                onEditTags = {
+                    trackForPlaylistDialog = null
+                    trackForTagEditor = addTrack
+                },
                 onCreateNewClick = {
                     pendingTrackForNewPlaylist = addTrack
                     trackForPlaylistDialog = null
                     showCreatePlaylistDialog = true
+                },
+            )
+        }
+
+        val editTagTrack = trackForTagEditor
+        if (editTagTrack != null) {
+            AudioTagEditorDialog(
+                track = editTagTrack,
+                onDismiss = { trackForTagEditor = null },
+                onSave = { track, tags -> persistEditedTags(track, tags, true) },
+            )
+        }
+
+        if (showSmartPlaylistEditor) {
+            SmartPlaylistEditorDialog(
+                initial = editingSmartPlaylist,
+                onDismiss = {
+                    showSmartPlaylistEditor = false
+                    editingSmartPlaylist = null
+                },
+                onSave = { saved ->
+                    smartPlaylists = SmartPlaylistsStore.upsert(context, saved)
+                    showSmartPlaylistEditor = false
+                    editingSmartPlaylist = null
                 },
             )
         }

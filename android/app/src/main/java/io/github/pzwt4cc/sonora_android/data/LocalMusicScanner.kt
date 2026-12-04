@@ -8,6 +8,8 @@ import android.graphics.BitmapFactory
 import android.graphics.drawable.BitmapDrawable
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import coil.Coil
 import coil.ImageLoader
@@ -17,6 +19,7 @@ import coil.fetch.FetchResult
 import coil.fetch.Fetcher
 import coil.request.Options
 import coil.size.Dimension
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 
@@ -33,6 +36,11 @@ data class LocalTrack(
     val durationMs: Long,
     val contentUri: Uri,
     val albumArtUri: Uri,
+    val relativePath: String = "",
+    val dateAddedSec: Long = 0L,
+    val trackNumber: Int = 0,
+    val year: Int = 0,
+    val filePath: String = "",
 )
 
 object LocalMusicScanner {
@@ -74,6 +82,35 @@ object LocalMusicScanner {
             .appendQueryParameter("albumId", albumId.toString())
             .appendQueryParameter("fallback", if (allowAlbumFallback) "1" else "0")
             .build()
+
+    fun normalizeFolderPath(raw: String): String {
+        val clean = raw.replace('\\', '/').trim().trim('/')
+        return if (clean.isEmpty()) "" else "$clean/"
+    }
+
+    fun discoverFolders(tracks: List<LocalTrack>): List<String> =
+        tracks
+            .map { normalizeFolderPath(it.relativePath) }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .sortedBy { it.lowercase() }
+
+    fun filterByFolders(tracks: List<LocalTrack>, includedFolders: Set<String>): List<LocalTrack> {
+        val normalized = includedFolders.map(::normalizeFolderPath).filter { it.isNotEmpty() }
+        if (normalized.isEmpty()) return tracks
+        return tracks.filter { track ->
+            val path = normalizeFolderPath(track.relativePath)
+            normalized.any { folder -> path.startsWith(folder, ignoreCase = true) }
+        }
+    }
+
+    fun treeUriToRelativePath(uri: Uri): String? {
+        val docId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
+            ?: uri.lastPathSegment
+            ?: return null
+        val afterColon = if (':' in docId) docId.substringAfter(':') else docId
+        return normalizeFolderPath(afterColon).takeIf { it.isNotEmpty() }
+    }
 
     fun ensureImageLoader(context: Context) {
         if (imageLoaderInstalled) return
@@ -151,16 +188,24 @@ object LocalMusicScanner {
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
     }
 
+    @Suppress("DEPRECATION")
     fun scan(contentResolver: ContentResolver): List<LocalTrack> {
         noArtTrackIds.clear()
-        val projection = arrayOf(
+        val projectionList = mutableListOf(
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.TITLE,
             MediaStore.Audio.Media.ARTIST,
             MediaStore.Audio.Media.ALBUM,
             MediaStore.Audio.Media.ALBUM_ID,
             MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.DATE_ADDED,
+            MediaStore.Audio.Media.TRACK,
+            MediaStore.Audio.Media.YEAR,
+            MediaStore.Audio.Media.DATA,
         )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            projectionList += MediaStore.Audio.Media.RELATIVE_PATH
+        }
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} >= ?"
         val selectionArgs = arrayOf(MIN_DURATION_MS.toString())
         val sortOrder = "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
@@ -168,7 +213,7 @@ object LocalMusicScanner {
         val tracks = mutableListOf<LocalTrack>()
         contentResolver.query(
             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-            projection,
+            projectionList.toTypedArray(),
             selection,
             selectionArgs,
             sortOrder,
@@ -179,6 +224,15 @@ object LocalMusicScanner {
             val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
             val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
             val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+            val dateAddedCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
+            val trackCol = cursor.getColumnIndex(MediaStore.Audio.Media.TRACK)
+            val yearCol = cursor.getColumnIndex(MediaStore.Audio.Media.YEAR)
+            val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+            val relPathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH)
+            } else {
+                -1
+            }
 
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(idCol)
@@ -205,6 +259,19 @@ object LocalMusicScanner {
                     "none:${album.lowercase()}"
                 }
                 val durationMs = cursor.getLong(durationCol)
+                val dateAddedSec = if (dateAddedCol >= 0) cursor.getLong(dateAddedCol) else 0L
+                val rawTrackNum = if (trackCol >= 0) cursor.getInt(trackCol) else 0
+                val trackNumber = if (rawTrackNum >= 1000) rawTrackNum % 1000 else rawTrackNum
+                val year = if (yearCol >= 0) cursor.getInt(yearCol) else 0
+                val filePath = if (dataCol >= 0) cursor.getString(dataCol).orEmpty() else ""
+                val rawRelPath = if (relPathCol >= 0) cursor.getString(relPathCol).orEmpty() else ""
+                val derivedRelPath = if (rawRelPath.isNotBlank()) {
+                    normalizeFolderPath(rawRelPath)
+                } else if (filePath.isNotBlank()) {
+                    deriveRelativeFolder(filePath)
+                } else {
+                    ""
+                }
 
                 tracks += LocalTrack(
                     id = id,
@@ -220,10 +287,27 @@ object LocalMusicScanner {
                         id,
                     ),
                     albumArtUri = localArtworkUri(id, albumId, hasNamedAlbum),
+                    relativePath = derivedRelPath,
+                    dateAddedSec = dateAddedSec,
+                    trackNumber = trackNumber,
+                    year = year,
+                    filePath = filePath,
                 )
             }
         }
         return tracks
+    }
+
+    private fun deriveRelativeFolder(filePath: String): String {
+        val parent = File(filePath).parent?.replace('\\', '/').orEmpty()
+        val marker = "/storage/emulated/0/"
+        val idx = parent.indexOf(marker, ignoreCase = true)
+        val trimmed = if (idx >= 0) {
+            parent.substring(idx + marker.length)
+        } else {
+            File(filePath).parentFile?.name.orEmpty()
+        }
+        return normalizeFolderPath(trimmed)
     }
 }
 

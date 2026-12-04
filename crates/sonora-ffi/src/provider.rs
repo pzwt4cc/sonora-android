@@ -3,8 +3,11 @@ use std::sync::{Mutex, OnceLock};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use blowfish::Blowfish;
+use blowfish::cipher::{BlockModeDecrypt as _, InnerIvInit as _, KeyInit as _, block_padding::NoPadding};
+use md5::{Digest as _, Md5};
 use serde_json::{Value, json};
-use sha1::{Digest as _, Sha1};
+use sha1::Sha1;
 
 use crate::auth::{
     PLEX_API, PLEX_PRODUCT, SPOTIFY_CLIENT_ID, SPOTIFY_TOKEN_URL, StoredSession,
@@ -34,9 +37,18 @@ const SPOTIFY_API: &str = "https://api.spotify.com/v1";
 const APPLE_API: &str = "https://amp-api.music.apple.com/v1";
 const DEEZER_PUBLIC_API: &str = "https://api.deezer.com";
 const DEEZER_GW_URL: &str = "https://www.deezer.com/ajax/gw-light.php";
+const DEEZER_MEDIA_URL: &str = "https://media.deezer.com/v1/get_url";
+const DEEZER_WEB_PLAYER: &str = "https://www.deezer.com/en/channels/explore/";
+const DEEZER_SECRET_MD5: &str = "7ebf40da848f4a0fb3cc56ddbe6c2d09";
+const DEEZER_FALLBACK_SECRET: [u8; 16] = *b"g4el58wc0zvf9na1";
+const DEEZER_IV: [u8; 8] = [0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07];
+const DEEZER_BLOCK: usize = 2048;
+const DEEZER_STRIPE: u64 = 3;
+const DEEZER_FORMATS: [&str; 4] = ["FLAC_24", "FLAC", "MP3_320", "MP3_128"];
 const TIDAL_API: &str = "https://api.tidal.com/v1";
 
 static APPLE_BEARER: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+static DEEZER_MASTER_SECRET: OnceLock<[u8; 16]> = OnceLock::new();
 
 #[derive(Debug, Clone, uniffi::Error)]
 pub enum SonoraError {
@@ -222,6 +234,7 @@ pub(crate) fn fetch_provider_playlists_impl(
         ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
             youtube_playlists(client, &cookies, authuser, page_id.as_deref())
         }
+        ("deezer", StoredSession::Deezer { arl }) => deezer_playlists(client, &arl),
         (
             "tidal",
             StoredSession::Tidal {
@@ -284,6 +297,7 @@ pub(crate) fn fetch_provider_playlist_tracks_impl(
         ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
             youtube_playlist_tracks(client, &cookies, authuser, page_id.as_deref(), playlist_id)
         }
+        ("deezer", StoredSession::Deezer { arl }) => deezer_playlist_tracks(client, &arl, playlist_id),
         (
             "tidal",
             StoredSession::Tidal {
@@ -405,10 +419,7 @@ pub(crate) fn search_provider_impl(
             tracks: apple_search(client, &user_token, trimmed)?,
             ..Default::default()
         }),
-        ("deezer", StoredSession::Deezer { .. }) => Ok(RemoteSearchResults {
-            tracks: deezer_search(client, trimmed)?,
-            ..Default::default()
-        }),
+        ("deezer", StoredSession::Deezer { .. }) => deezer_search_all(client, trimmed),
         (
             "tidal",
             StoredSession::Tidal {
@@ -481,6 +492,7 @@ pub(crate) fn fetch_provider_album_tracks_impl(
         ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
             youtube_album_tracks(client, &cookies, authuser, page_id.as_deref(), aid)
         }
+        ("deezer", StoredSession::Deezer { .. }) => deezer_album_tracks(client, aid),
         (
             "tidal",
             StoredSession::Tidal {
@@ -553,6 +565,7 @@ pub(crate) fn fetch_provider_artist_detail_impl(
         ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
             youtube_artist_detail(client, &cookies, authuser, page_id.as_deref(), aid)
         }
+        ("deezer", StoredSession::Deezer { .. }) => deezer_artist_detail(client, aid),
         (
             "tidal",
             StoredSession::Tidal {
@@ -670,8 +683,9 @@ pub(crate) fn resolve_track_stream_impl(
                 ..
             },
         ) => jellyfin_stream(&server, &user_id, &token, &device_id, tid, transcode_format, transcode_bitrate),
+        ("deezer", StoredSession::Deezer { arl }) => deezer_stream(client, &arl, tid, stream_quality),
         ("plex", StoredSession::Plex { token, .. }) => plex_stream(client, data_dir, &token, tid),
-        ("spotify", _) | ("apple", _) | ("deezer", _) => Err(SonoraError::UnsupportedProvider {
+        ("spotify", _) | ("apple", _) => Err(SonoraError::UnsupportedProvider {
             provider: format!("{provider} uses encrypted/DRM streams not yet supported on Android"),
         }),
         _ => Err(SonoraError::UnsupportedProvider {
@@ -2538,10 +2552,106 @@ fn parse_apple_songs(data: Option<&Value>) -> Vec<RemoteTrack> {
 
 // ---------- Deezer ----------
 
-fn deezer_library(
+struct DeezerGwSession {
+    user_id: u64,
+    api_token: String,
+    license_token: String,
+    cookie_header: String,
+    plan_idx: usize,
+}
+
+fn deezer_unescape(text: &str) -> String {
+    if !text.contains('&') {
+        return text.to_string();
+    }
+    text.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#039;", "'")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+}
+
+fn deezer_merge_cookies(existing: &str, headers: &reqwest::header::HeaderMap) -> String {
+    let mut pairs: std::collections::BTreeMap<String, String> = existing
+        .split(';')
+        .filter_map(|p| p.trim().split_once('='))
+        .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+        .collect();
+    for header in headers.get_all(reqwest::header::SET_COOKIE) {
+        let Ok(raw) = header.to_str() else {
+            continue;
+        };
+        let mut parts = raw.split(';');
+        let Some((k, v)) = parts.next().and_then(|p| p.split_once('=')) else {
+            continue;
+        };
+        let k = k.trim();
+        let v = v.trim();
+        if v.is_empty() || v == "deleted" {
+            continue;
+        }
+        pairs.insert(k.to_string(), v.to_string());
+    }
+    pairs
+        .into_iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn deezer_plan_idx(options: Option<&Value>) -> usize {
+    let Some(opts) = options else {
+        return 0;
+    };
+    let covers = |keys: [&str; 2]| {
+        let flags: Vec<bool> = keys
+            .iter()
+            .filter_map(|key| opts.get(key))
+            .filter_map(|v| v.as_bool().or_else(|| v.as_u64().map(|n| n != 0)))
+            .collect();
+        flags.is_empty() || flags.contains(&true)
+    };
+    match (
+        covers(["web_lossless", "mobile_lossless"]),
+        covers(["web_hq", "mobile_hq"]),
+    ) {
+        (true, _) => 0,
+        (false, true) => 2,
+        (false, false) => 3,
+    }
+}
+
+fn deezer_gw_session(
     client: &reqwest::blocking::Client,
     arl: &str,
-) -> Result<Vec<RemoteTrack>, SonoraError> {
+) -> Result<DeezerGwSession, SonoraError> {
+    let mut cookies = format!("arl={arl}");
+    if let Ok(ping_resp) = client
+        .post(DEEZER_GW_URL)
+        .query(&[
+            ("method", "deezer.ping"),
+            ("input", "3"),
+            ("api_version", "1.0"),
+            ("api_token", ""),
+        ])
+        .header("Cookie", &cookies)
+        .header("User-Agent", BROWSER_UA)
+        .header("Content-Type", "text/plain;charset=UTF-8")
+        .body("{}")
+        .send()
+    {
+        cookies = deezer_merge_cookies(&cookies, ping_resp.headers());
+        if let Ok(ping_body) = ping_resp.json::<Value>()
+            && let Some(sid) = ping_body
+                .pointer("/results/SESSION")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+        {
+            cookies = format!("{cookies}; sid={sid}");
+        }
+    }
     let init_resp = client
         .post(DEEZER_GW_URL)
         .query(&[
@@ -2550,27 +2660,21 @@ fn deezer_library(
             ("api_version", "1.0"),
             ("api_token", ""),
         ])
-        .header("Cookie", format!("arl={arl}"))
+        .header("Cookie", &cookies)
         .header("User-Agent", BROWSER_UA)
-        .json(&json!({}))
+        .header("Content-Type", "text/plain;charset=UTF-8")
+        .body("{}")
         .send()
         .map_err(|e| SonoraError::Network {
             reason: format!("Deezer init failed: {e}"),
         })?;
-    let sid_cookie = init_resp
-        .headers()
-        .get_all(reqwest::header::SET_COOKIE)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .filter_map(|s| s.split(';').next())
-        .find(|pair| pair.starts_with("sid="))
-        .map(str::to_string);
+    cookies = deezer_merge_cookies(&cookies, init_resp.headers());
     let init_body: Value = init_resp.json().map_err(|e| SonoraError::Parse {
         reason: format!("Deezer init JSON error: {e}"),
     })?;
     let user_id = init_body
         .pointer("/results/USER/USER_ID")
-        .and_then(Value::as_u64)
+        .and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
         .filter(|&id| id > 0)
         .ok_or_else(|| SonoraError::AuthExpired {
             reason: "Deezer session is no longer signed in".to_string(),
@@ -2578,98 +2682,762 @@ fn deezer_library(
     let api_token = init_body
         .pointer("/results/checkForm")
         .and_then(Value::as_str)
-        .unwrap_or("");
-    let cookie_header = match sid_cookie {
-        Some(sid) => format!("arl={arl}; {sid}"),
-        None => format!("arl={arl}"),
-    };
-    let fav_resp = client
+        .unwrap_or("")
+        .to_string();
+    let license_token = init_body
+        .pointer("/results/USER/OPTIONS/license_token")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let plan_idx = deezer_plan_idx(init_body.pointer("/results/USER/OPTIONS"));
+    Ok(DeezerGwSession {
+        user_id,
+        api_token,
+        license_token,
+        cookie_header: cookies,
+        plan_idx,
+    })
+}
+
+fn deezer_gw_call(
+    client: &reqwest::blocking::Client,
+    session: &DeezerGwSession,
+    method: &str,
+    payload: Value,
+) -> Result<Value, SonoraError> {
+    let resp = client
         .post(DEEZER_GW_URL)
         .query(&[
-            ("method", "favorite_song.getList"),
+            ("method", method),
             ("input", "3"),
             ("api_version", "1.0"),
-            ("api_token", api_token),
+            ("api_token", session.api_token.as_str()),
         ])
-        .header("Cookie", &cookie_header)
+        .header("Cookie", &session.cookie_header)
         .header("User-Agent", BROWSER_UA)
-        .json(&json!({ "user_id": user_id, "start": 0, "nb": 100 }))
+        .header("Content-Type", "text/plain;charset=UTF-8")
+        .body(payload.to_string())
         .send()
         .map_err(|e| SonoraError::Network {
-            reason: format!("Deezer favorites failed: {e}"),
+            reason: format!("Deezer {method} failed: {e}"),
         })?;
-    let fav_body: Value = fav_resp.json().map_err(|e| SonoraError::Parse {
-        reason: format!("Deezer favorites JSON error: {e}"),
-    })?;
-    let gw_tracks = parse_deezer_gw_tracks(&fav_body);
-    if !gw_tracks.is_empty() {
-        return Ok(gw_tracks);
+    let status = resp.status();
+    if status.as_u16() == 401 || status.as_u16() == 403 {
+        return Err(SonoraError::AuthExpired {
+            reason: format!("Deezer returned {status}"),
+        });
     }
-    // Public fallback if gateway list is empty.
-    let pub_body: Value = client
-        .get(format!("{DEEZER_PUBLIC_API}/user/{user_id}/tracks"))
-        .query(&[("limit", "100")])
+    let body: Value = resp.json().map_err(|e| SonoraError::Parse {
+        reason: format!("Deezer {method} JSON error: {e}"),
+    })?;
+    if let Some(error) = body.get("error") {
+        let non_empty = match error {
+            Value::Object(map) => !map.is_empty(),
+            Value::Array(arr) => !arr.is_empty(),
+            _ => false,
+        };
+        if non_empty {
+            return Err(SonoraError::Network {
+                reason: format!("Deezer {method} refused: {error}"),
+            });
+        }
+    }
+    Ok(body)
+}
+
+fn deezer_public_get(
+    client: &reqwest::blocking::Client,
+    url: &str,
+    query: &[(&str, &str)],
+) -> Result<Value, SonoraError> {
+    let resp = client
+        .get(url)
+        .query(query)
         .send()
         .map_err(|e| SonoraError::Network {
-            reason: format!("Deezer public tracks failed: {e}"),
-        })?
-        .json()
-        .map_err(|e| SonoraError::Parse {
-            reason: format!("Deezer public JSON error: {e}"),
+            reason: format!("Deezer request failed: {e}"),
         })?;
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(SonoraError::Network {
+            reason: format!("Deezer returned {status}"),
+        });
+    }
+    let body: Value = resp.json().map_err(|e| SonoraError::Parse {
+        reason: format!("Deezer JSON error: {e}"),
+    })?;
+    if let Some(error) = body.get("error").filter(|v| v.is_object()) {
+        let msg = error
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("Deezer API error");
+        return Err(SonoraError::Network {
+            reason: msg.to_string(),
+        });
+    }
+    Ok(body)
+}
+
+fn deezer_cover_url(kind: &str, md5: Option<&str>, size: u32) -> Option<String> {
+    let md5 = md5?.trim();
+    if md5.is_empty()
+        || !md5
+            .split('-')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return None;
+    }
+    Some(format!(
+        "https://cdn-images.dzcdn.net/images/{kind}/{md5}/{size}x{size}-000000-80-0-0.jpg"
+    ))
+}
+
+fn deezer_library(
+    client: &reqwest::blocking::Client,
+    arl: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let session = deezer_gw_session(client, arl)?;
+    let mut tracks = Vec::new();
+    let mut start = 0usize;
+    loop {
+        let fav_body = deezer_gw_call(
+            client,
+            &session,
+            "favorite_song.getList",
+            json!({ "user_id": session.user_id, "start": start, "nb": 500 }),
+        )?;
+        let listed = fav_body
+            .pointer("/results/data")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        let total = fav_body
+            .pointer("/results/total")
+            .and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
+            .unwrap_or(0) as usize;
+        tracks.extend(parse_deezer_gw_tracks(&fav_body));
+        start += listed;
+        if listed == 0 || (total > 0 && start >= total) || start >= 2000 {
+            break;
+        }
+    }
+    if !tracks.is_empty() {
+        return Ok(tracks);
+    }
+    let pub_body = deezer_public_get(
+        client,
+        &format!("{DEEZER_PUBLIC_API}/user/{}/tracks", session.user_id),
+        &[("limit", "200")],
+    )?;
     Ok(parse_deezer_public_tracks(&pub_body))
+}
+
+fn deezer_playlists(
+    client: &reqwest::blocking::Client,
+    arl: &str,
+) -> Result<Vec<RemotePlaylist>, SonoraError> {
+    let session = deezer_gw_session(client, arl)?;
+    let body = deezer_gw_call(
+        client,
+        &session,
+        "deezer.pageProfile",
+        json!({ "user_id": session.user_id.to_string(), "tab": "playlists", "nb": 500 }),
+    )?;
+    let items = body
+        .pointer("/results/TAB/playlists/data")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    Ok(items
+        .iter()
+        .filter_map(parse_deezer_gw_playlist)
+        .collect())
+}
+
+fn deezer_playlist_tracks(
+    client: &reqwest::blocking::Client,
+    arl: &str,
+    playlist_id: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let session = deezer_gw_session(client, arl)?;
+    if let Some(smart_id) = playlist_id.strip_prefix("smarttracklist:") {
+        let body = deezer_gw_call(
+            client,
+            &session,
+            "deezer.pageSmartTracklist",
+            json!({ "SMARTTRACKLIST_ID": smart_id, "start": 0, "nb": 500 }),
+        )?;
+        let items = body
+            .pointer("/results/SONGS/data")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        return Ok(items.iter().filter_map(parse_deezer_gw_track).collect());
+    }
+    if let Some(config) = playlist_id.strip_prefix("flow:") {
+        let mut seen = std::collections::HashSet::new();
+        let mut tracks = Vec::new();
+        let payload = json!({ "user_id": session.user_id.to_string(), "config_id": config });
+        for _ in 0..3 {
+            if let Ok(body) = deezer_gw_call(client, &session, "radio.getUserRadio", payload.clone()) {
+                for track in parse_deezer_gw_tracks(&body) {
+                    if seen.insert(track.id.clone()) {
+                        tracks.push(track);
+                    }
+                }
+            }
+        }
+        return Ok(tracks);
+    }
+    let body = deezer_gw_call(
+        client,
+        &session,
+        "deezer.pagePlaylist",
+        json!({
+            "playlist_id": playlist_id,
+            "start": 0,
+            "nb": 1000,
+            "lang": "en",
+            "tab": 0,
+            "tags": true,
+            "header": true,
+        }),
+    )?;
+    let items = body
+        .pointer("/results/SONGS/data")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    Ok(items.iter().filter_map(parse_deezer_gw_track).collect())
+}
+
+fn deezer_album_tracks(
+    client: &reqwest::blocking::Client,
+    album_id: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let album_body = deezer_public_get(
+        client,
+        &format!("{DEEZER_PUBLIC_API}/album/{album_id}"),
+        &[],
+    )?;
+    let album_title = album_body
+        .get("title")
+        .and_then(Value::as_str)
+        .map(deezer_unescape)
+        .unwrap_or_default();
+    let album_cover = album_body
+        .get("cover_big")
+        .or_else(|| album_body.get("cover_medium"))
+        .or_else(|| album_body.get("cover"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| deezer_cover_url("cover", album_body.get("md5_image").and_then(Value::as_str), 300));
+
+    let tracks_body = deezer_public_get(
+        client,
+        &format!("{DEEZER_PUBLIC_API}/album/{album_id}/tracks"),
+        &[("limit", "500")],
+    )
+    .ok();
+    let mut tracks = tracks_body
+        .as_ref()
+        .map(parse_deezer_public_tracks)
+        .unwrap_or_default();
+    if tracks.is_empty()
+        && let Some(embedded) = album_body.get("tracks")
+    {
+        tracks = parse_deezer_public_tracks(embedded);
+    }
+    for t in &mut tracks {
+        if t.album.is_empty() {
+            t.album.clone_from(&album_title);
+        }
+        if t.artwork_url.is_none() {
+            t.artwork_url.clone_from(&album_cover);
+        }
+    }
+    Ok(tracks)
+}
+
+fn deezer_artist_detail(
+    client: &reqwest::blocking::Client,
+    artist_id: &str,
+) -> Result<RemoteArtistDetail, SonoraError> {
+    let (info_res, top_res, albums_res) = std::thread::scope(|s| {
+        let info_h = s.spawn(|| {
+            deezer_public_get(
+                client,
+                &format!("{DEEZER_PUBLIC_API}/artist/{artist_id}"),
+                &[],
+            )
+        });
+        let top_h = s.spawn(|| {
+            deezer_public_get(
+                client,
+                &format!("{DEEZER_PUBLIC_API}/artist/{artist_id}/top"),
+                &[("limit", "25")],
+            )
+        });
+        let alb_h = s.spawn(|| {
+            deezer_public_get(
+                client,
+                &format!("{DEEZER_PUBLIC_API}/artist/{artist_id}/albums"),
+                &[("limit", "100")],
+            )
+        });
+        (info_h.join(), top_h.join(), alb_h.join())
+    });
+    let info = info_res.map_err(|_| SonoraError::Network {
+        reason: "Deezer artist detail panicked".to_string(),
+    })??;
+    let artist_name = info
+        .get("name")
+        .and_then(Value::as_str)
+        .map(deezer_unescape)
+        .unwrap_or_else(|| "Artist".to_string());
+    let artwork_url = info
+        .get("picture_xl")
+        .or_else(|| info.get("picture_big"))
+        .or_else(|| info.get("picture_medium"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let artist = RemoteArtist {
+        id: artist_id.to_string(),
+        name: artist_name.clone(),
+        subtitle: String::new(),
+        artwork_url,
+        provider: "deezer".to_string(),
+    };
+    let top_tracks = top_res
+        .ok()
+        .and_then(Result::ok)
+        .map(|v| parse_deezer_public_tracks(&v))
+        .unwrap_or_default();
+    let albums = albums_res
+        .ok()
+        .and_then(Result::ok)
+        .map(|v| parse_deezer_public_albums(&v, &artist_name))
+        .unwrap_or_default();
+    Ok(RemoteArtistDetail {
+        artist,
+        top_tracks,
+        albums,
+    })
+}
+
+fn deezer_search_all(
+    client: &reqwest::blocking::Client,
+    query: &str,
+) -> Result<RemoteSearchResults, SonoraError> {
+    let (tracks_res, albums_res, artists_res, playlists_res) = std::thread::scope(|s| {
+        let t_h = s.spawn(|| deezer_search(client, query));
+        let al_h = s.spawn(|| {
+            deezer_public_get(
+                client,
+                &format!("{DEEZER_PUBLIC_API}/search/album"),
+                &[("q", query), ("limit", "30")],
+            )
+            .map(|v| parse_deezer_public_albums(&v, ""))
+        });
+        let ar_h = s.spawn(|| {
+            deezer_public_get(
+                client,
+                &format!("{DEEZER_PUBLIC_API}/search/artist"),
+                &[("q", query), ("limit", "30")],
+            )
+            .map(|v| parse_deezer_public_artists(&v))
+        });
+        let pl_h = s.spawn(|| {
+            deezer_public_get(
+                client,
+                &format!("{DEEZER_PUBLIC_API}/search/playlist"),
+                &[("q", query), ("limit", "30")],
+            )
+            .map(|v| parse_deezer_public_playlists(&v))
+        });
+        (
+            t_h.join().unwrap_or_else(|_| Err(SonoraError::Network { reason: "panic".into() })),
+            al_h.join().unwrap_or_else(|_| Err(SonoraError::Network { reason: "panic".into() })),
+            ar_h.join().unwrap_or_else(|_| Err(SonoraError::Network { reason: "panic".into() })),
+            pl_h.join().unwrap_or_else(|_| Err(SonoraError::Network { reason: "panic".into() })),
+        )
+    });
+    merge_parallel_search(tracks_res, albums_res, artists_res, playlists_res)
 }
 
 fn deezer_search(
     client: &reqwest::blocking::Client,
     query: &str,
 ) -> Result<Vec<RemoteTrack>, SonoraError> {
-    let body: Value = client
-        .get(format!("{DEEZER_PUBLIC_API}/search"))
-        .query(&[("q", query), ("limit", "50")])
-        .send()
-        .map_err(|e| SonoraError::Network {
-            reason: format!("Deezer search failed: {e}"),
-        })?
-        .json()
-        .map_err(|e| SonoraError::Parse {
-            reason: format!("Deezer search JSON error: {e}"),
-        })?;
+    let body = deezer_public_get(
+        client,
+        &format!("{DEEZER_PUBLIC_API}/search"),
+        &[("q", query), ("limit", "50")],
+    )?;
     Ok(parse_deezer_public_tracks(&body))
+}
+
+fn deezer_find_bundle(html: &str) -> Option<String> {
+    let mut rest = html;
+    while let Some(at) = rest.find("app-web") {
+        let head = &rest[..at];
+        let Some(from) = head.rfind("https://") else {
+            rest = &rest[at + 7..];
+            continue;
+        };
+        let tail = &rest[from..];
+        let Some(end) = tail.find('"') else {
+            rest = &rest[at + 7..];
+            continue;
+        };
+        let url = &tail[..end];
+        if url.ends_with(".js") {
+            return Some(url.to_owned());
+        }
+        rest = &rest[at + 7..];
+    }
+    None
+}
+
+fn deezer_parse_half(candidate: &str, terminator: &str) -> Option<[u8; 8]> {
+    let end = candidate.find(terminator)? + terminator.len();
+    if end > 8 * "0xNN%2C".len() {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(8);
+    for part in candidate[..end].split("%2C") {
+        let hex = part.strip_prefix("0x")?;
+        bytes.push(u8::from_str_radix(hex, 16).ok()?);
+    }
+    bytes.reverse();
+    <[u8; 8]>::try_from(bytes.as_slice()).ok()
+}
+
+fn deezer_find_half(source: &str, first: u8, last: u8) -> Option<[u8; 8]> {
+    let needle = format!("0x{first:02x}%2C");
+    let terminator = format!("0x{last:02x}");
+    let mut rest = source;
+    while let Some(at) = rest.find(&needle) {
+        let candidate = &rest[at..];
+        let bytes = deezer_parse_half(candidate, &terminator);
+        rest = &rest[at + needle.len()..];
+        if let Some(bytes) = bytes {
+            return Some(bytes);
+        }
+    }
+    None
+}
+
+fn deezer_fetch_master_secret(client: &reqwest::blocking::Client) -> Option<[u8; 16]> {
+    let html = client
+        .get(DEEZER_WEB_PLAYER)
+        .header("User-Agent", BROWSER_UA)
+        .send()
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .text()
+        .ok()?;
+    let bundle = deezer_find_bundle(&html)?;
+    let source = client
+        .get(bundle)
+        .header("User-Agent", BROWSER_UA)
+        .send()
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .text()
+        .ok()?;
+    let first = deezer_find_half(&source, 0x61, 0x67)?;
+    let second = deezer_find_half(&source, 0x31, 0x34)?;
+    let mut secret = [0u8; 16];
+    for i in 0..8 {
+        secret[i * 2] = first[i];
+        secret[i * 2 + 1] = second[i];
+    }
+    let hash: String = Md5::digest(secret)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    (hash == DEEZER_SECRET_MD5).then_some(secret)
+}
+
+fn deezer_master_secret(client: &reqwest::blocking::Client) -> [u8; 16] {
+    *DEEZER_MASTER_SECRET
+        .get_or_init(|| deezer_fetch_master_secret(client).unwrap_or(DEEZER_FALLBACK_SECRET))
+}
+
+fn deezer_track_key(effective_id: &str, secret: &[u8; 16]) -> [u8; 16] {
+    let hash: String = Md5::digest(effective_id.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let hash = hash.as_bytes();
+    let mut key = [0u8; 16];
+    for i in 0..16 {
+        key[i] = hash[i] ^ hash[i + 16] ^ secret[i];
+    }
+    key
+}
+
+fn deezer_quality_idx(quality: &str) -> usize {
+    match quality.trim().to_ascii_lowercase().as_str() {
+        "hi-res" | "hires" => 0,
+        "lossless" | "flac" => 1,
+        "high" | "320" => 2,
+        "normal" | "low" | "128" => 3,
+        _ => 1,
+    }
+}
+
+fn deezer_stream(
+    client: &reqwest::blocking::Client,
+    arl: &str,
+    track_id: &str,
+    stream_quality: &str,
+) -> Result<StreamInfo, SonoraError> {
+    let session = deezer_gw_session(client, arl)?;
+    let data_body = deezer_gw_call(
+        client,
+        &session,
+        "song.getData",
+        json!({ "SNG_ID": track_id }),
+    )?;
+    let results = &data_body["results"];
+    let song = match results.get("FALLBACK").filter(|v| !v.is_null()) {
+        Some(fb) => fb,
+        None => results,
+    };
+    let effective_id = song
+        .get("SNG_ID")
+        .and_then(json_id)
+        .ok_or_else(|| SonoraError::Parse {
+            reason: format!("Deezer track {track_id} missing id"),
+        })?;
+    let token = song
+        .get("TRACK_TOKEN")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| SonoraError::Parse {
+            reason: format!("Deezer track {track_id} is not playable"),
+        })?;
+    let loudness_lufs = json_f32(song.get("GAIN")).filter(|g| (-70.0..0.0).contains(g));
+
+    let formats: &[&str] = if effective_id.starts_with('-') {
+        &["MP3_MISC"]
+    } else {
+        let start = deezer_quality_idx(stream_quality).max(session.plan_idx).min(3);
+        &DEEZER_FORMATS[start..]
+    };
+
+    let mut last_err = "no playable Deezer stream format".to_string();
+    for &format in formats {
+        let payload = json!({
+            "license_token": session.license_token,
+            "media": [{ "type": "FULL", "formats": [{ "cipher": "BF_CBC_STRIPE", "format": format }] }],
+            "track_tokens": [token],
+        });
+        let resp = match client
+            .post(DEEZER_MEDIA_URL)
+            .header("User-Agent", BROWSER_UA)
+            .json(&payload)
+            .send()
+        {
+            Ok(r) => r,
+            Err(e) => {
+                last_err = format!("Deezer media API failed: {e}");
+                continue;
+            }
+        };
+        let body: Value = match resp.json() {
+            Ok(v) => v,
+            Err(e) => {
+                last_err = format!("Deezer media JSON error: {e}");
+                continue;
+            }
+        };
+        let entry = &body["data"][0];
+        if entry
+            .get("errors")
+            .and_then(Value::as_array)
+            .is_some_and(|e| !e.is_empty())
+        {
+            last_err = format!("Deezer format {format} refused");
+            continue;
+        }
+        if let Some(url) = entry
+            .pointer("/media/0/sources/0/url")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            let secret = deezer_master_secret(client);
+            let key = deezer_track_key(&effective_id, &secret);
+            let key_hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
+            let mut headers = HashMap::new();
+            headers.insert("X-Sonora-Deezer-Key".to_string(), key_hex);
+            let mime_type = if format.starts_with("FLAC") {
+                Some("audio/flac".to_string())
+            } else {
+                Some("audio/mpeg".to_string())
+            };
+            return Ok(StreamInfo {
+                url: url.to_string(),
+                headers,
+                mime_type,
+                loudness_lufs,
+                loudness_peak: None,
+            });
+        }
+    }
+    Err(SonoraError::Parse { reason: last_err })
+}
+
+pub(crate) fn deezer_decrypt_stripes_impl(
+    key_hex: &str,
+    start_block: u64,
+    mut data: Vec<u8>,
+) -> Vec<u8> {
+    let trimmed = key_hex.trim();
+    if trimmed.len() != 32 {
+        return data;
+    }
+    let mut key = [0u8; 16];
+    for (idx, slot) in key.iter_mut().enumerate() {
+        let Some(hex_byte) = trimmed.get(idx * 2..idx * 2 + 2) else {
+            return data;
+        };
+        let Ok(byte) = u8::from_str_radix(hex_byte, 16) else {
+            return data;
+        };
+        *slot = byte;
+    }
+    let Ok(bf) = Blowfish::new_from_slice(&key) else {
+        return data;
+    };
+    for (idx, block) in data.chunks_mut(DEEZER_BLOCK).enumerate() {
+        if block.len() == DEEZER_BLOCK && (start_block + idx as u64).is_multiple_of(DEEZER_STRIPE) {
+            let dec = cbc::Decryptor::<Blowfish>::inner_iv_init(bf.clone(), &DEEZER_IV.into());
+            let _ = dec.decrypt_padded::<NoPadding>(block);
+        }
+    }
+    data
+}
+
+fn parse_deezer_gw_track(item: &Value) -> Option<RemoteTrack> {
+    let id = json_id(item.get("SNG_ID")?)?;
+    let base_title = item.get("SNG_TITLE").and_then(Value::as_str).map(deezer_unescape)?;
+    let version = item
+        .get("VERSION")
+        .and_then(Value::as_str)
+        .map(|s| deezer_unescape(s.trim()))
+        .filter(|s| !s.is_empty());
+    let title = match version {
+        Some(v) if !base_title.contains(&v) => format!("{base_title} {v}"),
+        _ => base_title,
+    };
+    let artist = item
+        .get("ART_NAME")
+        .and_then(Value::as_str)
+        .map(deezer_unescape)
+        .unwrap_or_default();
+    let album = item
+        .get("ALB_TITLE")
+        .and_then(Value::as_str)
+        .map(deezer_unescape)
+        .unwrap_or_default();
+    let duration_secs = item
+        .get("DURATION")
+        .and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
+        .unwrap_or(0);
+    let artwork_url = deezer_cover_url(
+        "cover",
+        item.get("ALB_PICTURE").and_then(Value::as_str),
+        300,
+    );
+    Some(RemoteTrack {
+        id,
+        title,
+        artist,
+        album,
+        duration_ms: duration_secs * 1000,
+        artwork_url,
+        provider: "deezer".to_string(),
+    })
 }
 
 fn parse_deezer_gw_tracks(body: &Value) -> Vec<RemoteTrack> {
     let Some(items) = body.pointer("/results/data").and_then(Value::as_array) else {
         return Vec::new();
     };
+    items.iter().filter_map(parse_deezer_gw_track).collect()
+}
+
+fn parse_deezer_gw_playlist(item: &Value) -> Option<RemotePlaylist> {
+    let id = item
+        .get("PLAYLIST_ID")
+        .or_else(|| item.get("id"))
+        .and_then(json_id)?;
+    let title = item
+        .get("TITLE")
+        .or_else(|| item.get("title"))
+        .and_then(Value::as_str)
+        .map(deezer_unescape)?;
+    let subtitle = item
+        .get("PARENT_USERNAME")
+        .or_else(|| item.get("CREATOR_NAME"))
+        .and_then(Value::as_str)
+        .map(deezer_unescape)
+        .unwrap_or_default();
+    let track_count = item
+        .get("NB_SONG")
+        .or_else(|| item.get("nb_tracks"))
+        .and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
+        .unwrap_or(0) as u32;
+    let kind = item
+        .get("PICTURE_TYPE")
+        .and_then(Value::as_str)
+        .unwrap_or("playlist");
+    let artwork_url = deezer_cover_url(
+        kind,
+        item.get("PLAYLIST_PICTURE")
+            .or_else(|| item.get("picture"))
+            .and_then(Value::as_str),
+        300,
+    );
+    Some(RemotePlaylist {
+        id,
+        title,
+        subtitle,
+        track_count,
+        artwork_url,
+        provider: "deezer".to_string(),
+    })
+}
+
+fn parse_deezer_public_tracks(body: &Value) -> Vec<RemoteTrack> {
+    let Some(items) = body.get("data").and_then(Value::as_array) else {
+        return Vec::new();
+    };
     items
         .iter()
         .filter_map(|item| {
-            let id = json_id(item.get("SNG_ID")?)?;
-            let title = item.get("SNG_TITLE").and_then(Value::as_str)?.to_string();
+            let id = json_id(item.get("id")?)?;
+            let title = item.get("title").and_then(Value::as_str).map(deezer_unescape)?;
             let artist = item
-                .get("ART_NAME")
+                .pointer("/artist/name")
                 .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
+                .map(deezer_unescape)
+                .unwrap_or_default();
             let album = item
-                .get("ALB_TITLE")
+                .pointer("/album/title")
                 .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let duration_secs = item
-                .get("DURATION")
-                .and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
-                .unwrap_or(0);
+                .map(deezer_unescape)
+                .unwrap_or_default();
+            let duration_secs = item.get("duration").and_then(Value::as_u64).unwrap_or(0);
             let artwork_url = item
-                .get("ALB_PICTURE")
+                .pointer("/album/cover_medium")
+                .or_else(|| item.pointer("/album/cover"))
                 .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(|md5| {
-                    format!(
-                        "https://cdn-images.dzcdn.net/images/cover/{md5}/300x300-000000-80-0-0.jpg"
-                    )
-                });
+                .map(str::to_string);
             Some(RemoteTrack {
                 id,
                 title,
@@ -2683,7 +3451,7 @@ fn parse_deezer_gw_tracks(body: &Value) -> Vec<RemoteTrack> {
         .collect()
 }
 
-fn parse_deezer_public_tracks(body: &Value) -> Vec<RemoteTrack> {
+fn parse_deezer_public_albums(body: &Value, fallback_artist: &str) -> Vec<RemoteAlbum> {
     let Some(items) = body.get("data").and_then(Value::as_array) else {
         return Vec::new();
     };
@@ -2691,29 +3459,88 @@ fn parse_deezer_public_tracks(body: &Value) -> Vec<RemoteTrack> {
         .iter()
         .filter_map(|item| {
             let id = json_id(item.get("id")?)?;
-            let title = item.get("title").and_then(Value::as_str)?.to_string();
+            let title = item.get("title").and_then(Value::as_str).map(deezer_unescape)?;
             let artist = item
                 .pointer("/artist/name")
                 .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let album = item
-                .pointer("/album/title")
+                .map(deezer_unescape)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| fallback_artist.to_string());
+            let year = item
+                .get("release_date")
                 .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let duration_secs = item.get("duration").and_then(Value::as_u64).unwrap_or(0);
+                .and_then(|s| s.split('-').next()?.parse::<u32>().ok());
             let artwork_url = item
-                .pointer("/album/cover_medium")
-                .or_else(|| item.pointer("/album/cover"))
+                .get("cover_big")
+                .or_else(|| item.get("cover_medium"))
+                .or_else(|| item.get("cover"))
                 .and_then(Value::as_str)
                 .map(str::to_string);
-            Some(RemoteTrack {
+            Some(RemoteAlbum {
                 id,
                 title,
                 artist,
-                album,
-                duration_ms: duration_secs * 1000,
+                year,
+                artwork_url,
+                provider: "deezer".to_string(),
+            })
+        })
+        .collect()
+}
+
+fn parse_deezer_public_artists(body: &Value) -> Vec<RemoteArtist> {
+    let Some(items) = body.get("data").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let id = json_id(item.get("id")?)?;
+            let name = item.get("name").and_then(Value::as_str).map(deezer_unescape)?;
+            let artwork_url = item
+                .get("picture_big")
+                .or_else(|| item.get("picture_medium"))
+                .or_else(|| item.get("picture"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            Some(RemoteArtist {
+                id,
+                name,
+                subtitle: String::new(),
+                artwork_url,
+                provider: "deezer".to_string(),
+            })
+        })
+        .collect()
+}
+
+fn parse_deezer_public_playlists(body: &Value) -> Vec<RemotePlaylist> {
+    let Some(items) = body.get("data").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let id = json_id(item.get("id")?)?;
+            let title = item.get("title").and_then(Value::as_str).map(deezer_unescape)?;
+            let subtitle = item
+                .pointer("/user/name")
+                .or_else(|| item.pointer("/creator/name"))
+                .and_then(Value::as_str)
+                .map(deezer_unescape)
+                .unwrap_or_default();
+            let track_count = item.get("nb_tracks").and_then(Value::as_u64).unwrap_or(0) as u32;
+            let artwork_url = item
+                .get("picture_medium")
+                .or_else(|| item.get("picture_big"))
+                .or_else(|| item.get("picture"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            Some(RemotePlaylist {
+                id,
+                title,
+                subtitle,
+                track_count,
                 artwork_url,
                 provider: "deezer".to_string(),
             })
@@ -5708,5 +6535,40 @@ mod tests {
         assert!(jf_cap.url.starts_with("https://jf.ex/Audio/tr1/universal?"));
         assert!(jf_cap.url.contains("userId=u1"));
         assert!(jf_cap.url.contains("maxStreamingBitrate=192000"));
+    }
+
+    #[test]
+    fn deezer_stripe_decryption_restores_plaintext_blocks() {
+        use blowfish::cipher::BlockModeEncrypt as _;
+
+        let secret = *b"0123456789abcdef";
+        let key = deezer_track_key("3135556", &secret);
+        let key_hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
+        let plain: Vec<u8> = (0..(5 * DEEZER_BLOCK + 123))
+            .map(|i| ((i * 29 + i / DEEZER_BLOCK * 13) & 0xff) as u8)
+            .collect();
+
+        let bf = Blowfish::new_from_slice(&key).unwrap();
+        let mut encrypted = plain.clone();
+        for (idx, chunk) in encrypted.chunks_mut(DEEZER_BLOCK).enumerate() {
+            if idx % 3 == 0 && chunk.len() == DEEZER_BLOCK {
+                cbc::Encryptor::<Blowfish>::inner_iv_init(bf.clone(), &DEEZER_IV.into())
+                    .encrypt_padded::<NoPadding>(chunk, DEEZER_BLOCK)
+                    .unwrap();
+            }
+        }
+        assert_ne!(encrypted, plain);
+
+        let full = deezer_decrypt_stripes_impl(&key_hex, 0, encrypted.clone());
+        assert_eq!(full, plain);
+
+        let offset_block = 3usize;
+        let aligned = offset_block * DEEZER_BLOCK;
+        let partial = deezer_decrypt_stripes_impl(
+            &key_hex,
+            offset_block as u64,
+            encrypted[aligned..].to_vec(),
+        );
+        assert_eq!(partial, plain[aligned..]);
     }
 }

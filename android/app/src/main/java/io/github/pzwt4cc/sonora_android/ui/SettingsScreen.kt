@@ -18,6 +18,11 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import io.github.pzwt4cc.sonora_android.data.LocalMusicScanner
+import io.github.pzwt4cc.sonora_android.i18n.Stage4Strings
+import io.github.pzwt4cc.sonora_android.i18n.stage4StringsFor
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -135,6 +140,13 @@ private const val KEY_LYRICS_FOR_LOCAL_FILES = "lyrics_for_local_files"
 private const val KEY_LYRICS_WORD_SYNCED_FIRST = "lyrics_word_synced_first"
 private const val KEY_LYRICS_PROVIDER_ORDER = "lyrics_provider_order"
 private const val KEY_ENABLED_LYRICS_PROVIDERS = "enabled_lyrics_providers"
+private const val KEY_INCLUDED_FOLDERS = "included_folders"
+private const val KEY_SCROBBLE_PROVIDERS_DISABLED = "scrobble_providers_disabled"
+private const val KEY_TRACK_SORT = "track_sort"
+private const val KEY_ALBUM_SORT = "album_sort"
+private const val KEY_ARTIST_SORT = "artist_sort"
+private const val KEY_PLAYLIST_SORT = "playlist_sort"
+private const val KEY_REMOTE_SORT = "remote_sort"
 
 internal val DEFAULT_LYRICS_PROVIDERS: List<String> = listOf(
     "Local",
@@ -219,6 +231,7 @@ internal enum class MusicProviderOption(val slug: String, val displayName: Strin
     Offline(PROVIDER_OFFLINE, "Offline"),
     YouTubeMusic("youtube", "YouTube Music"),
     Tidal("tidal", "TIDAL"),
+    Deezer("deezer", "Deezer"),
     Subsonic("subsonic", "Subsonic"),
     Jellyfin("jellyfin", "Jellyfin"),
     Plex("plex", "Plex");
@@ -231,6 +244,7 @@ internal enum class MusicProviderOption(val slug: String, val displayName: Strin
         Offline -> R.drawable.ic_sonora_music_note
         YouTubeMusic -> R.drawable.ic_provider_youtube
         Tidal -> R.drawable.ic_provider_tidal
+        Deezer -> R.drawable.ic_provider_deezer
         Subsonic -> R.drawable.ic_provider_subsonic
         Jellyfin -> R.drawable.ic_provider_jellyfin
         Plex -> R.drawable.ic_provider_plex
@@ -240,6 +254,7 @@ internal enum class MusicProviderOption(val slug: String, val displayName: Strin
         Offline -> SonoraTextPrimary
         YouTubeMusic -> Color(0xFFFF0033)
         Tidal -> SonoraTextPrimary
+        Deezer -> Color(0xFFA238FF)
         Subsonic -> Color(0xFFFFA31A)
         Jellyfin -> Color(0xFF00A4DC)
         Plex -> Color(0xFFE5A00D)
@@ -287,6 +302,13 @@ internal data class SonoraSettingsState(
     val lyricsWordSyncedFirst: Boolean = false,
     val lyricsProviderOrder: List<String> = DEFAULT_LYRICS_PROVIDERS,
     val enabledLyricsProviders: Set<String> = DEFAULT_LYRICS_PROVIDERS.toSet(),
+    val includedFolders: Set<String> = emptySet(),
+    val scrobbleProvidersDisabled: Set<String> = emptySet(),
+    val trackSort: String = "title_asc",
+    val albumSort: String = "title_asc",
+    val artistSort: String = "name_asc",
+    val playlistSort: String = "name_asc",
+    val remoteSort: String = "default",
 )
 
 internal object SonoraPrefs {
@@ -339,6 +361,15 @@ internal object SonoraPrefs {
             lyricsWordSyncedFirst = prefs.getBoolean(KEY_LYRICS_WORD_SYNCED_FIRST, false),
             lyricsProviderOrder = normalizeProviderOrder(prefs.getString(KEY_LYRICS_PROVIDER_ORDER, null)),
             enabledLyricsProviders = normalizeEnabledProviders(prefs.getStringSet(KEY_ENABLED_LYRICS_PROVIDERS, null)),
+            includedFolders = (prefs.getStringSet(KEY_INCLUDED_FOLDERS, null) ?: emptySet())
+                .mapNotNull { LocalMusicScanner.normalizeFolderPath(it).takeIf(String::isNotEmpty) }
+                .toSet(),
+            scrobbleProvidersDisabled = prefs.getStringSet(KEY_SCROBBLE_PROVIDERS_DISABLED, null)?.toSet() ?: emptySet(),
+            trackSort = prefs.getString(KEY_TRACK_SORT, "title_asc") ?: "title_asc",
+            albumSort = prefs.getString(KEY_ALBUM_SORT, "title_asc") ?: "title_asc",
+            artistSort = prefs.getString(KEY_ARTIST_SORT, "name_asc") ?: "name_asc",
+            playlistSort = prefs.getString(KEY_PLAYLIST_SORT, "name_asc") ?: "name_asc",
+            remoteSort = prefs.getString(KEY_REMOTE_SORT, "default") ?: "default",
         )
     }
 
@@ -380,6 +411,13 @@ internal object SonoraPrefs {
             .putBoolean(KEY_LYRICS_WORD_SYNCED_FIRST, state.lyricsWordSyncedFirst)
             .putString(KEY_LYRICS_PROVIDER_ORDER, normalizeProviderOrder(state.lyricsProviderOrder).joinToString(","))
             .putStringSet(KEY_ENABLED_LYRICS_PROVIDERS, normalizeEnabledProviders(state.enabledLyricsProviders))
+            .putStringSet(KEY_INCLUDED_FOLDERS, state.includedFolders)
+            .putStringSet(KEY_SCROBBLE_PROVIDERS_DISABLED, state.scrobbleProvidersDisabled)
+            .putString(KEY_TRACK_SORT, state.trackSort)
+            .putString(KEY_ALBUM_SORT, state.albumSort)
+            .putString(KEY_ARTIST_SORT, state.artistSort)
+            .putString(KEY_PLAYLIST_SORT, state.playlistSort)
+            .putString(KEY_REMOTE_SORT, state.remoteSort)
             .apply()
     }
 }
@@ -426,6 +464,7 @@ internal fun SettingsScreen(
     onOpenEqualizer: () -> Unit = {},
     onClearCache: () -> Unit = {},
     onRemoveAllDownloads: () -> Unit = {},
+    discoveredFolders: List<String> = emptyList(),
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -434,6 +473,14 @@ internal fun SettingsScreen(
     val eqStrings = remember(strings.localeTag) { eqStringsFor(strings.localeTag) }
     val s2 = remember(strings.localeTag) { stage2StringsFor(strings.localeTag) }
     val s3 = remember(strings.localeTag) { stage3StringsFor(strings.localeTag) }
+    val s4 = remember(strings.localeTag) { stage4StringsFor(strings.localeTag) }
+    val folderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        val rel = uri?.let { LocalMusicScanner.treeUriToRelativePath(it) } ?: return@rememberLauncherForActivityResult
+        onSettingsChange(settings.copy(includedFolders = settings.includedFolders + rel))
+        onRescanLibrary()
+    }
     var selectedTab by rememberSaveable { mutableStateOf(SettingsTabItem.General) }
     var signedInProviders by remember { mutableStateOf<Map<String, ProviderSessionSummary>>(emptyMap()) }
     var authTargetProvider by remember { mutableStateOf<MusicProviderOption?>(null) }
@@ -638,7 +685,43 @@ internal fun SettingsScreen(
                                 actionLabel = strings.rescanAction,
                                 onClick = onRescanLibrary,
                             )
+                            SettingsDivider()
+                            MusicFoldersRow(
+                                includedFolders = settings.includedFolders,
+                                discoveredFolders = discoveredFolders,
+                                s4 = s4,
+                                onAddFolder = { folderPickerLauncher.launch(null) },
+                                onToggleFolder = { folder ->
+                                    val norm = LocalMusicScanner.normalizeFolderPath(folder)
+                                    val next = if (norm in settings.includedFolders) {
+                                        settings.includedFolders - norm
+                                    } else {
+                                        settings.includedFolders + norm
+                                    }
+                                    onSettingsChange(settings.copy(includedFolders = next))
+                                    onRescanLibrary()
+                                },
+                                onClearFolders = {
+                                    onSettingsChange(settings.copy(includedFolders = emptySet()))
+                                    onRescanLibrary()
+                                },
+                            )
                         }
+
+                        ScrobblingSection(
+                            dataDir = dataDir,
+                            strings = strings,
+                            s4 = s4,
+                            scrobbleProvidersDisabled = settings.scrobbleProvidersDisabled,
+                            onToggleProviderDisabled = { slug, disabled ->
+                                val next = if (disabled) {
+                                    settings.scrobbleProvidersDisabled + slug
+                                } else {
+                                    settings.scrobbleProvidersDisabled - slug
+                                }
+                                onSettingsChange(settings.copy(scrobbleProvidersDisabled = next))
+                            },
+                        )
                     }
 
                     SettingsTabItem.Appearance -> {
@@ -798,7 +881,7 @@ internal fun SettingsScreen(
                             )
                         }
 
-                        if (activeProvider == MusicProviderOption.YouTubeMusic || activeProvider == MusicProviderOption.Tidal) {
+                        if (activeProvider == MusicProviderOption.YouTubeMusic || activeProvider == MusicProviderOption.Tidal || activeProvider == MusicProviderOption.Deezer) {
                             SettingsGroup(title = s2.streamQuality) {
                                 SettingsActionRow(
                                     title = s2.streamQuality,
@@ -1859,7 +1942,7 @@ private fun ProviderListSection(
 }
 
 @Composable
-private fun SettingsGroup(
+internal fun SettingsGroup(
     title: String,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -1886,7 +1969,7 @@ private fun SettingsGroup(
 }
 
 @Composable
-private fun SettingsDivider() {
+internal fun SettingsDivider() {
     HorizontalDivider(
         color = SonoraRowDivider,
         thickness = 0.5.dp,
@@ -1895,7 +1978,7 @@ private fun SettingsDivider() {
 }
 
 @Composable
-private fun SettingsSwitchRow(
+internal fun SettingsSwitchRow(
     title: String,
     subtitle: String? = null,
     checked: Boolean,
@@ -1956,7 +2039,7 @@ private fun SettingsSwitchRow(
 }
 
 @Composable
-private fun SettingsActionRow(
+internal fun SettingsActionRow(
     title: String,
     subtitle: String,
     actionLabel: String,
@@ -2944,4 +3027,107 @@ private fun LyricsSourcesDialog(
             }
         },
     )
+}
+
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MusicFoldersRow(
+    includedFolders: Set<String>,
+    discoveredFolders: List<String>,
+    s4: Stage4Strings,
+    onAddFolder: () -> Unit,
+    onToggleFolder: (String) -> Unit,
+    onClearFolders: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = s4.musicFoldersTitle,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = SonoraTextPrimary,
+                )
+                Text(
+                    text = if (includedFolders.isEmpty()) s4.localFolderEmpty else includedFolders.sorted().joinToString(", "),
+                    fontSize = 12.sp,
+                    color = SonoraTextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (includedFolders.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(SonoraSurface)
+                        .border(1.dp, SonoraBorder, RoundedCornerShape(6.dp))
+                        .clickable(onClick = onClearFolders)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = s4.clearAction,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = SonoraTextSecondary,
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(SonoraSurface)
+                    .border(1.dp, SonoraBorder, RoundedCornerShape(6.dp))
+                    .clickable(onClick = onAddFolder)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = s4.addFolder,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = SonoraTextPrimary,
+                )
+            }
+        }
+        val allChips = (discoveredFolders + includedFolders).distinct().sortedBy { it.lowercase() }
+        if (allChips.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                allChips.forEach { folder ->
+                    val active = folder in includedFolders
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (active) SonoraTextPrimary else SonoraSurface,
+                        border = BorderStroke(1.dp, if (active) SonoraTextPrimary else SonoraBorder),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onToggleFolder(folder) },
+                    ) {
+                        Text(
+                            text = folder.trimEnd('/'),
+                            fontSize = 12.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (active) SonoraBg else SonoraTextSecondary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

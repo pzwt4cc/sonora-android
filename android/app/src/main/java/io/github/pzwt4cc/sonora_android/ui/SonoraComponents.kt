@@ -4,6 +4,7 @@ import io.github.pzwt4cc.sonora_android.R
 import io.github.pzwt4cc.sonora_android.data.LocalTrack
 import io.github.pzwt4cc.sonora_android.i18n.AppStrings
 import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
+import io.github.pzwt4cc.sonora_android.i18n.stage4StringsFor
 
 import android.net.Uri
 import androidx.annotation.DrawableRes
@@ -174,20 +175,41 @@ internal fun RecentlyPlayedSection(
     nowPlayingId: String?,
     onItemClick: (Int) -> Unit,
     showBottomDivider: Boolean = true,
+    onViewAllClick: (() -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
+    val s4 = remember(strings.localeTag) { stage4StringsFor(strings.localeTag) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 12.dp),
     ) {
-        Text(
-            text = strings.recentlyPlayedTitle,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = SonoraTextPrimary,
-            modifier = Modifier.padding(horizontal = 14.dp),
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = strings.recentlyPlayedTitle,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = SonoraTextPrimary,
+            )
+            if (onViewAllClick != null) {
+                Text(
+                    text = s4.showAllAction,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = SonoraTextSecondary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable(onClick = onViewAllClick)
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                )
+            }
+        }
         Spacer(modifier = Modifier.height(10.dp))
         LazyRow(
             contentPadding = PaddingValues(horizontal = 14.dp),
@@ -619,6 +641,8 @@ internal fun RemoteLibraryContent(
     bottomPadding: Dp,
     onRetry: () -> Unit,
     onRecentTrackClick: (Int) -> Unit,
+    onViewAllHistory: (() -> Unit)? = null,
+    remoteSortBar: (@Composable () -> Unit)? = null,
     onTrackClick: (Int) -> Unit,
     onAlbumClick: (RemoteAlbum) -> Unit = {},
     onTogglePinAlbum: (RemoteAlbum) -> Unit = {},
@@ -948,7 +972,13 @@ internal fun RemoteLibraryContent(
                                 items = recentItems,
                                 nowPlayingId = nowPlayingId,
                                 onItemClick = onRecentTrackClick,
+                                onViewAllClick = onViewAllHistory,
                             )
+                        }
+                    }
+                    if (remoteSortBar != null) {
+                        item(key = "remote_sort_bar") {
+                            remoteSortBar()
                         }
                     }
                     itemsIndexed(

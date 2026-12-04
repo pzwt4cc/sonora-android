@@ -184,6 +184,7 @@ internal fun HomeScreenContent(
     onUnpinLocalAlbum: (LibraryAlbum) -> Unit = {},
     onCreatePlaylist: () -> Unit,
     onOpenLibraryTab: (LibraryTab) -> Unit,
+    onViewAllHistory: (() -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     var pickSeed by remember { mutableIntStateOf(0) }
@@ -326,6 +327,7 @@ internal fun HomeScreenContent(
                         nowPlayingId = nowPlayingId,
                         onItemClick = { idx -> onPlayRemoteQueue(recentRemoteTracks, idx) },
                         showBottomDivider = false,
+                        onViewAllClick = onViewAllHistory,
                     )
                 }
             }
@@ -438,6 +440,7 @@ internal fun HomeScreenContent(
                     nowPlayingId = nowPlayingId,
                     onItemClick = { idx -> onPlayLocalQueue(recentLocalTracks, idx) },
                     showBottomDivider = false,
+                    onViewAllClick = onViewAllHistory,
                 )
             }
         }

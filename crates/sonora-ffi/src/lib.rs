@@ -5,12 +5,14 @@ mod eq_ffi;
 mod equalizer;
 mod lyrics;
 mod playlists;
-mod romanize;
 mod provider;
-mod sponsorblock;
+mod romanize;
+mod scrobble;
 #[path = "../../sound/src/spectrum/mod.rs"]
 #[allow(dead_code, unused_imports)]
 mod spectrum;
+mod sponsorblock;
+mod tags;
 
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
@@ -29,7 +31,9 @@ pub use provider::{
     RemoteAlbum, RemoteArtist, RemoteArtistDetail, RemotePlaylist, RemoteSearchResults,
     RemoteTrack, SonoraError, StreamInfo,
 };
+pub use scrobble::{ScrobbleActionResult, ScrobbleServiceStatus, ScrobbleTrackInput};
 pub use sponsorblock::SponsorBlockSegment;
+pub use tags::AudioTags;
 
 uniffi::setup_scaffolding!();
 
@@ -298,6 +302,110 @@ pub fn resolve_track_stream(
         &transcode_format,
         transcode_bitrate,
     )
+}
+
+#[uniffi::export]
+pub fn deezer_decrypt_stripes(key_hex: String, start_block: u64, data: Vec<u8>) -> Vec<u8> {
+    provider::deezer_decrypt_stripes_impl(&key_hex, start_block, data)
+}
+
+#[uniffi::export]
+pub fn read_audio_tags_fd(fd: i32) -> Result<AudioTags, SonoraError> {
+    tags::read_audio_tags_fd_impl(fd)
+}
+
+#[uniffi::export]
+pub fn write_audio_tags_fd(fd: i32, tags: AudioTags) -> Result<(), SonoraError> {
+    tags::write_audio_tags_fd_impl(fd, tags)
+}
+
+#[uniffi::export]
+pub fn scrobble_list_services(data_dir: String) -> Vec<ScrobbleServiceStatus> {
+    scrobble::scrobble_list_services_impl(&data_dir)
+}
+
+#[uniffi::export]
+pub fn scrobble_get_auth_url(service: String, api_key: String) -> Option<String> {
+    scrobble::scrobble_get_auth_url_impl(&service, &api_key)
+}
+
+#[uniffi::export]
+pub fn scrobble_validate_lastfm_keys(api_key: String, api_secret: String) -> ScrobbleActionResult {
+    scrobble::scrobble_validate_lastfm_keys_impl(&api_key, &api_secret)
+}
+
+#[uniffi::export]
+pub fn scrobble_complete_audioscrobbler(
+    data_dir: String,
+    service: String,
+    api_key: String,
+    api_secret: String,
+    token: String,
+) -> ScrobbleActionResult {
+    scrobble::scrobble_complete_audioscrobbler_impl(
+        &data_dir,
+        &service,
+        &api_key,
+        &api_secret,
+        &token,
+    )
+}
+
+#[uniffi::export]
+pub fn scrobble_connect_listenbrainz(
+    data_dir: String,
+    token: String,
+    server: String,
+) -> ScrobbleActionResult {
+    scrobble::scrobble_connect_listenbrainz_impl(&data_dir, &token, &server)
+}
+
+#[uniffi::export]
+pub fn scrobble_connect_maloja(
+    data_dir: String,
+    url: String,
+    api_key: String,
+) -> ScrobbleActionResult {
+    scrobble::scrobble_connect_maloja_impl(&data_dir, &url, &api_key)
+}
+
+#[uniffi::export]
+pub fn scrobble_connect_tealfm(
+    data_dir: String,
+    identifier: String,
+    app_password: String,
+) -> ScrobbleActionResult {
+    scrobble::scrobble_connect_tealfm_impl(&data_dir, &identifier, &app_password)
+}
+
+#[uniffi::export]
+pub fn scrobble_set_enabled(data_dir: String, service: String, enabled: bool) -> bool {
+    scrobble::scrobble_set_enabled_impl(&data_dir, &service, enabled)
+}
+
+#[uniffi::export]
+pub fn scrobble_disconnect(data_dir: String, service: String) -> bool {
+    scrobble::scrobble_disconnect_impl(&data_dir, &service)
+}
+
+#[uniffi::export]
+pub fn scrobble_now_playing(data_dir: String, track: ScrobbleTrackInput, position_ms: u64) {
+    scrobble::scrobble_now_playing_impl(&data_dir, &track, position_ms);
+}
+
+#[uniffi::export]
+pub fn scrobble_stopped(data_dir: String) {
+    scrobble::scrobble_stopped_impl(&data_dir);
+}
+
+#[uniffi::export]
+pub fn scrobble_submit_play(data_dir: String, track: ScrobbleTrackInput, played_ms: u64) -> u32 {
+    scrobble::scrobble_submit_play_impl(&data_dir, &track, played_ms)
+}
+
+#[uniffi::export]
+pub fn scrobble_flush_backlog(data_dir: String) -> u32 {
+    scrobble::scrobble_flush_backlog_impl(&data_dir)
 }
 
 #[uniffi::export]
