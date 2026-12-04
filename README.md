@@ -66,6 +66,13 @@
 - **Fullscreen Player & Synced Lyrics**: Ambient blurred backdrop, dynamic accent colors extracted from cover art, smooth expand/collapse cover transition into the mini-player, queue management, shuffle/repeat, and word/line-synced lyrics via LRCLIB.
 - **Native Android Playback**: Foreground `Media3` / `ExoPlayer` service with lockscreen/notification media controls, pause-on-disconnect, and 21 UI languages (including RTL support).
 
+## Download & Compatibility
+
+Download the `.apk` file (`sonora-android-v*-arm64-v8a.apk`) from [Releases](https://github.com/pzwt4cc/sonora-android/releases) — skip the `.apk.sha256` file unless you want to verify the checksum.
+
+- **Android version**: Android 8.0 Oreo (API 26) or higher (tested up to Android 15 / API 35).
+- **Architecture**: `arm64-v8a` (64-bit ARM devices).
+
 ## Building from source
 
 ### Requirements
