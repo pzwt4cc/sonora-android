@@ -849,17 +849,6 @@ private fun SonoraLibraryScreen(
         }
     }
 
-    LaunchedEffect(mainSection) {
-        if (mainSection == MainSection.Home &&
-            isOnlineAuthorized &&
-            !settings.offlineMode &&
-            isNetworkOnline &&
-            isLocalFallback
-        ) {
-            isLocalFallback = false
-        }
-    }
-
     LaunchedEffect(showingOnlineLibrary) {
         if (!showingOnlineLibrary) {
             remoteLoading = false
@@ -2934,7 +2923,7 @@ private fun SonoraLibraryScreen(
                                             remoteRefreshNonce++
                                         }
                                     }
-                                } else if (isOnlineAuthorized && !settings.offlineMode && mainSection == MainSection.Home && isNetworkOnline) {
+                                } else if (isOnlineAuthorized && !settings.offlineMode && isNetworkOnline) {
                                     isLocalFallback = false
                                 } else if (!isLocalRefreshing) {
                                     if (hasAudioPermission) {
@@ -3006,14 +2995,6 @@ private fun SonoraLibraryScreen(
                     SonoraBottomBar(
                         selectedSection = mainSection,
                         onSelectSection = { section ->
-                            if (section == MainSection.Home &&
-                                isOnlineAuthorized &&
-                                !settings.offlineMode &&
-                                isNetworkOnline &&
-                                isLocalFallback
-                            ) {
-                                isLocalFallback = false
-                            }
                             if (section != mainSection || detailStack.isNotEmpty() || searchQuery.isNotEmpty() || searchExpanded) {
                                 mainSection = section
                                 detailStack = emptyList()
