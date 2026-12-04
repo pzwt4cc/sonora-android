@@ -521,6 +521,7 @@ internal fun PlaylistsTab(
 @Composable
 internal fun AlbumDetailView(
     album: LibraryAlbum,
+    isPinned: Boolean = false,
     nowPlayingId: String?,
     isPlaying: Boolean,
     showTrackNumbers: Boolean,
@@ -528,6 +529,7 @@ internal fun AlbumDetailView(
     showCovers: Boolean,
     bottomPadding: Dp,
     onBack: () -> Unit,
+    onTogglePin: (() -> Unit)? = null,
     onPlayAll: () -> Unit,
     onTrackClick: (Int) -> Unit,
     onTrackMenuClick: (LocalTrack) -> Unit,
@@ -535,7 +537,25 @@ internal fun AlbumDetailView(
 ) {
     val strings = LocalAppStrings.current
     Column(modifier = Modifier.fillMaxSize()) {
-        DetailTopBar(title = strings.albumDetailTitle, onBack = onBack)
+        DetailTopBar(
+            title = strings.albumDetailTitle,
+            onBack = onBack,
+            trailingAction = onTogglePin?.let { toggle ->
+                {
+                    IconButton(
+                        onClick = toggle,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_sonora_pin),
+                            contentDescription = if (isPinned) strings.unpinAction else strings.pinAction,
+                            tint = if (isPinned) SonoraTextPrimary else SonoraTextSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            },
+        )
         HorizontalDivider(color = SonoraRowDivider, thickness = 1.dp)
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -1094,6 +1114,7 @@ internal fun RemotePlaylistDetailView(
 internal fun RemoteAlbumDetailView(
     dataDir: String,
     album: RemoteAlbum,
+    isPinned: Boolean = false,
     nowPlayingId: String?,
     isPlaying: Boolean,
     resolvingTrackId: String?,
@@ -1102,6 +1123,7 @@ internal fun RemoteAlbumDetailView(
     showCovers: Boolean,
     bottomPadding: Dp,
     onBack: () -> Unit,
+    onTogglePin: (() -> Unit)? = null,
     onPlayTrack: (List<RemoteTrack>, Int) -> Unit,
     onArtistClick: ((String) -> Unit)? = null,
     onTrackMenuClick: ((RemoteTrack) -> Unit)? = null,
@@ -1132,7 +1154,25 @@ internal fun RemoteAlbumDetailView(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        DetailTopBar(title = strings.albumDetailTitle, onBack = onBack)
+        DetailTopBar(
+            title = strings.albumDetailTitle,
+            onBack = onBack,
+            trailingAction = onTogglePin?.let { toggle ->
+                {
+                    IconButton(
+                        onClick = toggle,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_sonora_pin),
+                            contentDescription = if (isPinned) strings.unpinAction else strings.pinAction,
+                            tint = if (isPinned) SonoraTextPrimary else SonoraTextSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            },
+        )
         HorizontalDivider(color = SonoraRowDivider, thickness = 1.dp)
         LazyColumn(
             modifier = Modifier.fillMaxSize(),

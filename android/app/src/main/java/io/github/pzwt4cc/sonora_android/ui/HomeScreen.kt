@@ -159,7 +159,9 @@ internal fun HomeScreenContent(
     remoteLibraryTracks: List<RemoteTrack>,
     remotePlaylists: List<RemotePlaylist>,
     pinnedRemotePlaylists: List<RemotePlaylist> = emptyList(),
+    pinnedRemoteAlbums: List<RemoteAlbum> = emptyList(),
     pinnedLocalPlaylists: List<PlaylistRecord> = emptyList(),
+    pinnedLocalAlbums: List<LibraryAlbum> = emptyList(),
     remoteLoading: Boolean,
     remotePlaylistsLoading: Boolean,
     remoteError: String?,
@@ -177,7 +179,9 @@ internal fun HomeScreenContent(
     onOpenLocalPlaylist: (PlaylistRecord) -> Unit,
     onOpenRemotePlaylist: (RemotePlaylist) -> Unit,
     onUnpinRemotePlaylist: (RemotePlaylist) -> Unit = {},
+    onUnpinRemoteAlbum: (RemoteAlbum) -> Unit = {},
     onUnpinLocalPlaylist: (PlaylistRecord) -> Unit = {},
+    onUnpinLocalAlbum: (LibraryAlbum) -> Unit = {},
     onCreatePlaylist: () -> Unit,
     onOpenLibraryTab: (LibraryTab) -> Unit,
 ) {
@@ -188,7 +192,8 @@ internal fun HomeScreenContent(
         val nothingLoaded = remoteLibraryTracks.isEmpty() &&
             remotePlaylists.isEmpty() &&
             recentRemoteTracks.isEmpty() &&
-            pinnedRemotePlaylists.isEmpty()
+            pinnedRemotePlaylists.isEmpty() &&
+            pinnedRemoteAlbums.isEmpty()
         if ((remoteLoading || remotePlaylistsLoading) && nothingLoaded) {
             Box(
                 modifier = Modifier
@@ -287,6 +292,7 @@ internal fun HomeScreenContent(
 
         if (recentCards.isEmpty() &&
             pinnedRemotePlaylists.isEmpty() &&
+            pinnedRemoteAlbums.isEmpty() &&
             remotePlaylists.isEmpty() &&
             !remotePlaylistsLoading &&
             quickPicks.isEmpty()
@@ -324,12 +330,15 @@ internal fun HomeScreenContent(
                 }
             }
 
-            if (pinnedRemotePlaylists.isNotEmpty()) {
+            if (pinnedRemotePlaylists.isNotEmpty() || pinnedRemoteAlbums.isNotEmpty()) {
                 item(key = "home_remote_pinned") {
-                    PinnedRemotePlaylistsShelf(
+                    PinnedRemoteShelf(
                         playlists = pinnedRemotePlaylists,
+                        albums = pinnedRemoteAlbums,
                         onPlaylistClick = onOpenRemotePlaylist,
-                        onUnpinClick = onUnpinRemotePlaylist,
+                        onAlbumClick = onOpenRemoteAlbum,
+                        onUnpinPlaylist = onUnpinRemotePlaylist,
+                        onUnpinAlbum = onUnpinRemoteAlbum,
                     )
                 }
             }
@@ -433,14 +442,17 @@ internal fun HomeScreenContent(
             }
         }
 
-        if (pinnedLocalPlaylists.isNotEmpty()) {
+        if (pinnedLocalPlaylists.isNotEmpty() || pinnedLocalAlbums.isNotEmpty()) {
             item(key = "home_local_pinned") {
-                PinnedLocalPlaylistsShelf(
+                PinnedLocalShelf(
                     playlists = pinnedLocalPlaylists,
+                    albums = pinnedLocalAlbums,
                     trackByUri = trackByUri,
                     trackById = trackById,
                     onPlaylistClick = onOpenLocalPlaylist,
-                    onUnpinClick = onUnpinLocalPlaylist,
+                    onAlbumClick = onOpenAlbum,
+                    onUnpinPlaylist = onUnpinLocalPlaylist,
+                    onUnpinAlbum = onUnpinLocalAlbum,
                 )
             }
         }
@@ -552,10 +564,13 @@ private fun HomeSectionHeader(
 }
 
 @Composable
-private fun PinnedRemotePlaylistsShelf(
+private fun PinnedRemoteShelf(
     playlists: List<RemotePlaylist>,
+    albums: List<RemoteAlbum>,
     onPlaylistClick: (RemotePlaylist) -> Unit,
-    onUnpinClick: (RemotePlaylist) -> Unit,
+    onAlbumClick: (RemoteAlbum) -> Unit,
+    onUnpinPlaylist: (RemotePlaylist) -> Unit,
+    onUnpinAlbum: (RemoteAlbum) -> Unit,
 ) {
     val strings = LocalAppStrings.current
     Column(
@@ -567,7 +582,7 @@ private fun PinnedRemotePlaylistsShelf(
             contentPadding = PaddingValues(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(playlists, key = { "pin:${it.provider}:${it.id}" }) { playlist ->
+            items(playlists, key = { "pin_pl:${it.provider}:${it.id}" }) { playlist ->
                 val artworkUri = remember(playlist.artworkUrl) {
                     playlist.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse)
                 }
@@ -581,7 +596,27 @@ private fun PinnedRemotePlaylistsShelf(
                     subtitle = subtitle,
                     artworkUri = artworkUri,
                     onClick = { onPlaylistClick(playlist) },
-                    onUnpinClick = { onUnpinClick(playlist) },
+                    onUnpinClick = { onUnpinPlaylist(playlist) },
+                )
+            }
+            items(albums, key = { "pin_al:${it.provider}:${it.id}" }) { album ->
+                val artworkUri = remember(album.artworkUrl) {
+                    album.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+                }
+                val subtitle = buildString {
+                    if (album.artist.isNotBlank()) append(album.artist)
+                    album.year?.let { y ->
+                        if (isNotEmpty()) append(" · ")
+                        append(y)
+                    }
+                    if (isEmpty()) append(strings.albumDetailTitle)
+                }
+                ShelfSquareCard(
+                    title = album.title,
+                    subtitle = subtitle,
+                    artworkUri = artworkUri,
+                    onClick = { onAlbumClick(album) },
+                    onUnpinClick = { onUnpinAlbum(album) },
                 )
             }
         }
@@ -589,12 +624,15 @@ private fun PinnedRemotePlaylistsShelf(
 }
 
 @Composable
-private fun PinnedLocalPlaylistsShelf(
+private fun PinnedLocalShelf(
     playlists: List<PlaylistRecord>,
+    albums: List<LibraryAlbum>,
     trackByUri: Map<String, LocalTrack>,
     trackById: Map<String, LocalTrack>,
     onPlaylistClick: (PlaylistRecord) -> Unit,
-    onUnpinClick: (PlaylistRecord) -> Unit,
+    onAlbumClick: (LibraryAlbum) -> Unit,
+    onUnpinPlaylist: (PlaylistRecord) -> Unit,
+    onUnpinAlbum: (LibraryAlbum) -> Unit,
 ) {
     val strings = LocalAppStrings.current
     Column(
@@ -606,14 +644,23 @@ private fun PinnedLocalPlaylistsShelf(
             contentPadding = PaddingValues(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(playlists, key = { "pin_local:${it.id}" }) { playlist ->
+            items(playlists, key = { "pin_local_pl:${it.id}" }) { playlist ->
                 val resolved = resolvePlaylistTracks(playlist, trackByUri, trackById)
                 ShelfSquareCard(
                     title = playlist.name,
                     subtitle = strings.formatTracksCount(resolved.size),
                     artworkUri = resolved.firstOrNull()?.albumArtUri,
                     onClick = { onPlaylistClick(playlist) },
-                    onUnpinClick = { onUnpinClick(playlist) },
+                    onUnpinClick = { onUnpinPlaylist(playlist) },
+                )
+            }
+            items(albums, key = { "pin_local_al:${it.key}" }) { album ->
+                ShelfSquareCard(
+                    title = album.title,
+                    subtitle = album.artist.ifBlank { strings.albumDetailTitle },
+                    artworkUri = album.artworkUri,
+                    onClick = { onAlbumClick(album) },
+                    onUnpinClick = { onUnpinAlbum(album) },
                 )
             }
         }

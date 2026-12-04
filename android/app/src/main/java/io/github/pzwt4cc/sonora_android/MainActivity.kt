@@ -279,7 +279,9 @@ private fun SonoraLibraryScreen() {
     var tracks by remember { mutableStateOf<List<LocalTrack>>(emptyList()) }
     var playHistory by remember { mutableStateOf(PlayHistoryStore.load(context)) }
     var pinnedRemotePlaylists by remember { mutableStateOf(PinnedPlaylistsStore.loadRemote(context)) }
+    var pinnedRemoteAlbums by remember { mutableStateOf(PinnedPlaylistsStore.loadRemoteAlbums(context)) }
     var pinnedLocalIds by remember { mutableStateOf(PinnedPlaylistsStore.loadLocalIds(context)) }
+    var pinnedLocalAlbumKeys by remember { mutableStateOf(PinnedPlaylistsStore.loadLocalAlbumKeys(context)) }
     var resolvingDetailJob by remember { mutableStateOf<Job?>(null) }
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
@@ -344,9 +346,19 @@ private fun SonoraLibraryScreen() {
     val pinnedRemoteKeySet = remember(activePinnedRemote) {
         activePinnedRemote.mapTo(HashSet()) { remotePlaylistPinKey(it) }
     }
+    val activePinnedRemoteAlbums = remember(pinnedRemoteAlbums, activeProvider.slug) {
+        pinnedRemoteAlbums.filter { it.provider == activeProvider.slug }
+    }
+    val pinnedRemoteAlbumKeySet = remember(activePinnedRemoteAlbums) {
+        activePinnedRemoteAlbums.mapTo(HashSet()) { remoteAlbumPinKey(it) }
+    }
     val pinnedLocalPlaylists = remember(pinnedLocalIds, playlists) {
         val byId = playlists.associateBy { it.id }
         pinnedLocalIds.mapNotNull { byId[it] }
+    }
+    val pinnedLocalAlbums = remember(pinnedLocalAlbumKeys, albums) {
+        val byKey = albums.associateBy { it.key }
+        pinnedLocalAlbumKeys.mapNotNull { byKey[it] }
     }
 
     val filteredTracks = remember(visibleTracks, searchQuery) {
@@ -990,6 +1002,26 @@ private fun SonoraLibraryScreen() {
         ).show()
     }
 
+    fun togglePinRemoteAlbum(album: RemoteAlbum) {
+        val (updated, pinned) = PinnedPlaylistsStore.toggleRemoteAlbum(context, album)
+        pinnedRemoteAlbums = updated
+        Toast.makeText(
+            context,
+            if (pinned) "${strings.pinAction}: ${album.title}" else strings.unpinnedToast(album.title),
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+
+    fun togglePinLocalAlbum(album: LibraryAlbum) {
+        val (updated, pinned) = PinnedPlaylistsStore.toggleLocalAlbum(context, album.key)
+        pinnedLocalAlbumKeys = updated
+        Toast.makeText(
+            context,
+            if (pinned) "${strings.pinAction}: ${album.title}" else strings.unpinnedToast(album.title),
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+
     fun openLocalArtist(artistName: String) {
         val target = artistName.trim()
         if (target.isEmpty()) return
@@ -1202,6 +1234,7 @@ private fun SonoraLibraryScreen() {
             if (detailAlbum != null) {
                 AlbumDetailView(
                     album = detailAlbum,
+                    isPinned = detailAlbum.key in pinnedLocalAlbumKeys,
                     nowPlayingId = nowPlaying?.mediaId,
                     isPlaying = isPlaying,
                     showTrackNumbers = settings.showTrackNumbers,
@@ -1209,6 +1242,7 @@ private fun SonoraLibraryScreen() {
                     showCovers = settings.showListCovers,
                     bottomPadding = listBottomPadding,
                     onBack = { detailStack = detailStack.dropLast(1) },
+                    onTogglePin = { togglePinLocalAlbum(detailAlbum) },
                     onPlayAll = { playQueue(detailAlbum.tracks, 0) },
                     onTrackClick = { idx -> playQueue(detailAlbum.tracks, idx) },
                     onTrackMenuClick = { track -> trackForPlaylistDialog = track },
@@ -1287,6 +1321,8 @@ private fun SonoraLibraryScreen() {
                 RemoteAlbumDetailView(
                     dataDir = dataDir,
                     album = detailRemoteAlbum,
+                    isPinned = detailRemoteAlbum.id.isNotBlank() &&
+                        remoteAlbumPinKey(detailRemoteAlbum) in pinnedRemoteAlbumKeySet,
                     nowPlayingId = nowPlaying?.mediaId,
                     isPlaying = isPlaying,
                     resolvingTrackId = resolvingRemoteTrackId,
@@ -1295,6 +1331,11 @@ private fun SonoraLibraryScreen() {
                     showCovers = settings.showListCovers,
                     bottomPadding = listBottomPadding,
                     onBack = { detailStack = detailStack.dropLast(1) },
+                    onTogglePin = if (detailRemoteAlbum.id.isNotBlank()) {
+                        { togglePinRemoteAlbum(detailRemoteAlbum) }
+                    } else {
+                        null
+                    },
                     onPlayTrack = { queue, idx -> playRemoteTrack(queue, idx) },
                     onArtistClick = { artistName ->
                         openRemoteArtist(artistName, detailRemoteAlbum.provider)
@@ -1378,7 +1419,9 @@ private fun SonoraLibraryScreen() {
                             remoteLibraryTracks = remoteLibraryTracks,
                             remotePlaylists = remotePlaylists,
                             pinnedRemotePlaylists = activePinnedRemote,
+                            pinnedRemoteAlbums = activePinnedRemoteAlbums,
                             pinnedLocalPlaylists = pinnedLocalPlaylists,
+                            pinnedLocalAlbums = pinnedLocalAlbums,
                             remoteLoading = remoteLoading,
                             remotePlaylistsLoading = remotePlaylistsLoading,
                             remoteError = remoteError,
@@ -1391,12 +1434,18 @@ private fun SonoraLibraryScreen() {
                             onPlayRemoteQueue = { queue, idx -> playRemoteTrack(queue, idx) },
                             onOpenAlbum = { album -> detailStack = listOf(LibraryDetail.Album(album.key)) },
                             onOpenRemoteAlbum = { album ->
-                                openRemoteAlbum(album.title, album.artist, album.provider.ifBlank { activeProvider.slug })
+                                if (album.id.isNotBlank()) {
+                                    detailStack = listOf(LibraryDetail.RemoteAlbum(album))
+                                } else {
+                                    openRemoteAlbum(album.title, album.artist, album.provider.ifBlank { activeProvider.slug })
+                                }
                             },
                             onOpenLocalPlaylist = { pl -> detailStack = listOf(LibraryDetail.Playlist(pl.id)) },
                             onOpenRemotePlaylist = { pl -> detailStack = listOf(LibraryDetail.RemotePlaylist(pl)) },
                             onUnpinRemotePlaylist = { pl -> togglePinRemotePlaylist(pl) },
+                            onUnpinRemoteAlbum = { al -> togglePinRemoteAlbum(al) },
                             onUnpinLocalPlaylist = { pl -> togglePinLocalPlaylist(pl) },
+                            onUnpinLocalAlbum = { al -> togglePinLocalAlbum(al) },
                             onCreatePlaylist = {
                                 pendingTrackForNewPlaylist = null
                                 showCreatePlaylistDialog = true
@@ -1429,6 +1478,7 @@ private fun SonoraLibraryScreen() {
                             artists = if (isRemoteSearchActive) remoteSearchResults.artists else emptyList(),
                             playlists = if (isRemoteSearchActive) remoteSearchResults.playlists else emptyList(),
                             pinnedPlaylistKeys = pinnedRemoteKeySet,
+                            pinnedAlbumKeys = pinnedRemoteAlbumKeySet,
                             selectedSearchTab = remoteSearchTab,
                             onSelectSearchTab = { remoteSearchTab = it },
                             recentItems = remoteRecentCards,
@@ -1458,6 +1508,7 @@ private fun SonoraLibraryScreen() {
                             onAlbumClick = { album ->
                                 detailStack = detailStack + LibraryDetail.RemoteAlbum(album)
                             },
+                            onTogglePinAlbum = { album -> togglePinRemoteAlbum(album) },
                             onArtistClick = { artist ->
                                 detailStack = detailStack + LibraryDetail.RemoteArtist(artist)
                             },

@@ -101,6 +101,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.isActive
 import uniffi.sonora_ffi.RemoteAlbum
+import io.github.pzwt4cc.sonora_android.data.remoteAlbumPinKey
 import io.github.pzwt4cc.sonora_android.data.remotePlaylistPinKey
 import uniffi.sonora_ffi.RemoteArtist
 import uniffi.sonora_ffi.RemotePlaylist
@@ -582,6 +583,7 @@ internal fun RemoteLibraryContent(
     artists: List<RemoteArtist> = emptyList(),
     playlists: List<RemotePlaylist> = emptyList(),
     pinnedPlaylistKeys: Set<String> = emptySet(),
+    pinnedAlbumKeys: Set<String> = emptySet(),
     selectedSearchTab: RemoteSearchTab = RemoteSearchTab.Tracks,
     onSelectSearchTab: (RemoteSearchTab) -> Unit = {},
     recentItems: List<RecentlyPlayedCardItem>,
@@ -599,6 +601,7 @@ internal fun RemoteLibraryContent(
     onRecentTrackClick: (Int) -> Unit,
     onTrackClick: (Int) -> Unit,
     onAlbumClick: (RemoteAlbum) -> Unit = {},
+    onTogglePinAlbum: (RemoteAlbum) -> Unit = {},
     onArtistClick: (RemoteArtist) -> Unit = {},
     onPlaylistClick: (RemotePlaylist) -> Unit = {},
     onTogglePinPlaylist: (RemotePlaylist) -> Unit = {},
@@ -804,7 +807,9 @@ internal fun RemoteLibraryContent(
                                     items(albums, key = { "${it.provider}:${it.id}" }) { album ->
                                         RemoteAlbumGridCard(
                                             album = album,
+                                            isPinned = remoteAlbumPinKey(album) in pinnedAlbumKeys,
                                             onClick = { onAlbumClick(album) },
+                                            onTogglePin = { onTogglePinAlbum(album) },
                                         )
                                     }
                                 }
@@ -958,8 +963,11 @@ internal fun RemoteLibraryContent(
 internal fun RemoteAlbumGridCard(
     album: RemoteAlbum,
     onClick: () -> Unit,
+    isPinned: Boolean = false,
+    onTogglePin: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalAppStrings.current
     val artworkUri = remember(album.artworkUrl) {
         album.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse)
     }
@@ -991,6 +999,26 @@ internal fun RemoteAlbumGridCard(
                 iconSize = 36.dp,
                 isActive = false,
             )
+            if (onTogglePin != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(SonoraBg.copy(alpha = if (isPinned) 0.85f else 0.65f))
+                        .border(1.dp, SonoraBorder, CircleShape)
+                        .clickable(onClick = onTogglePin),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_sonora_pin),
+                        contentDescription = if (isPinned) strings.unpinAction else strings.pinAction,
+                        tint = if (isPinned) SonoraTextPrimary else SonoraTextMuted,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+            }
         }
         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(
