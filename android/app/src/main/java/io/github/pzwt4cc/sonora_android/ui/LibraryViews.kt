@@ -6,6 +6,7 @@ import io.github.pzwt4cc.sonora_android.i18n.AppStrings
 import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
 
 import android.net.Uri
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,16 +43,20 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
+import kotlin.math.abs
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -165,9 +170,17 @@ internal fun resolvePlaylistTracks(
 internal fun LibraryTabStrip(
     selectedTab: LibraryTab,
     onSelectTab: (LibraryTab) -> Unit,
+    pageProgressProvider: (() -> Float)? = null,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
+    val animatedIndex by animateFloatAsState(
+        targetValue = selectedTab.ordinal.toFloat(),
+        animationSpec = SonoraTabSpring,
+        label = "library_tab_indicator",
+    )
+    val currentProgress by rememberUpdatedState(pageProgressProvider ?: { animatedIndex })
+
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(8.dp),
@@ -177,16 +190,24 @@ internal fun LibraryTabStrip(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(4.dp),
+                .padding(4.dp)
+                .slidingTabIndicator(
+                    tabCount = LibraryTab.entries.size,
+                    progressProvider = { currentProgress() },
+                ),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             LibraryTab.entries.forEach { tab ->
-                val selected = tab == selectedTab
+                val activeFraction by remember(tab.ordinal) {
+                    derivedStateOf {
+                        (1f - abs(currentProgress() - tab.ordinal.toFloat())).coerceIn(0f, 1f)
+                    }
+                }
+                val itemColor = lerp(SonoraTextSecondary, SonoraBg, activeFraction)
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(if (selected) SonoraTextPrimary else Color.Transparent)
                         .clickable { onSelectTab(tab) }
                         .padding(horizontal = 4.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center,
@@ -198,14 +219,14 @@ internal fun LibraryTabStrip(
                         Icon(
                             painter = painterResource(tab.iconRes()),
                             contentDescription = null,
-                            tint = if (selected) SonoraBg else SonoraTextSecondary,
+                            tint = itemColor,
                             modifier = Modifier.size(15.dp),
                         )
                         Text(
                             text = tab.title(strings),
                             fontSize = 11.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (selected) SonoraBg else SonoraTextSecondary,
+                            fontWeight = if (activeFraction >= 0.5f) FontWeight.SemiBold else FontWeight.Medium,
+                            color = itemColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,

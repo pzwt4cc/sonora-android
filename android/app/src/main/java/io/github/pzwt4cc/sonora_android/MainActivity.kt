@@ -66,7 +66,9 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -226,6 +228,13 @@ private fun SonoraLibraryScreen() {
     var searchExpanded by remember { mutableStateOf(false) }
     var mainSection by remember { mutableStateOf(MainSection.Home) }
     var selectedTab by remember { mutableStateOf(LibraryTab.Tracks) }
+    val libraryPagerState = rememberPagerState(
+        initialPage = selectedTab.ordinal,
+        pageCount = { LibraryTab.entries.size },
+    )
+    val libraryTabProgressProvider = remember(libraryPagerState) {
+        { libraryPagerState.currentPage + libraryPagerState.currentPageOffsetFraction }
+    }
     var detailStack by remember { mutableStateOf<List<LibraryDetail>>(emptyList()) }
     val activeDetail = detailStack.lastOrNull()
     var playlists by remember { mutableStateOf<List<PlaylistRecord>>(emptyList()) }
@@ -966,6 +975,34 @@ private fun SonoraLibraryScreen() {
 
     val isSearchFiltering = searchQuery.trim().isNotEmpty()
     val isRemoteSearchActive = showingOnlineLibrary && isSearchFiltering
+    val showLocalLibraryPager = !showingOnlineLibrary && mainSection == MainSection.Library && !isSearchFiltering && activeDetail == null
+    var wasLocalLibraryPagerShown by remember { mutableStateOf(showLocalLibraryPager) }
+    val currentSelectedLibraryTab by rememberUpdatedState(selectedTab)
+    LaunchedEffect(selectedTab, showLocalLibraryPager) {
+        val justEntered = showLocalLibraryPager && !wasLocalLibraryPagerShown
+        wasLocalLibraryPagerShown = showLocalLibraryPager
+        if (showLocalLibraryPager) {
+            if (justEntered) {
+                if (libraryPagerState.currentPage != selectedTab.ordinal) {
+                    libraryPagerState.scrollToPage(selectedTab.ordinal)
+                }
+            } else if (libraryPagerState.targetPage != selectedTab.ordinal) {
+                libraryPagerState.animateScrollToPage(
+                    selectedTab.ordinal,
+                    animationSpec = SonoraTabSpring,
+                )
+            }
+        }
+    }
+    LaunchedEffect(libraryPagerState) {
+        snapshotFlow { libraryPagerState.targetPage }
+            .collect { target ->
+                val targetTab = LibraryTab.entries.getOrNull(target) ?: return@collect
+                if (targetTab != currentSelectedLibraryTab) {
+                    selectedTab = targetTab
+                }
+            }
+    }
     val displayedRemoteTracks = if (isRemoteSearchActive) remoteSearchResults.tracks else remoteLibraryTracks
     val isRemoteBusy = if (isRemoteSearchActive) remoteSearching else remoteLoading
     val isRefreshing = if (showingOnlineLibrary) {
@@ -1137,6 +1174,7 @@ private fun SonoraLibraryScreen() {
                             selectedTab = tab
                             detailStack = emptyList()
                         },
+                        libraryTabProgressProvider = libraryTabProgressProvider,
                         isRefreshing = isRefreshing,
                         onRefreshClick = {
                             if (showingOnlineLibrary) {
@@ -1299,24 +1337,9 @@ private fun SonoraLibraryScreen() {
                             }
                         }
                     } else {
-                        val pagerState = rememberPagerState(
-                            initialPage = selectedTab.ordinal,
-                            pageCount = { LibraryTab.entries.size },
-                        )
-                        LaunchedEffect(selectedTab) {
-                            if (pagerState.currentPage != selectedTab.ordinal) {
-                                pagerState.animateScrollToPage(selectedTab.ordinal)
-                            }
-                        }
-                        LaunchedEffect(pagerState.settledPage) {
-                            val settledTab = LibraryTab.entries.getOrNull(pagerState.settledPage) ?: return@LaunchedEffect
-                            if (settledTab != selectedTab) {
-                                selectedTab = settledTab
-                            }
-                        }
-
                         HorizontalPager(
-                            state = pagerState,
+                            state = libraryPagerState,
+                            beyondViewportPageCount = LibraryTab.entries.size - 1,
                             userScrollEnabled = !isSearchFiltering,
                             modifier = Modifier.fillMaxSize(),
                         ) { page ->

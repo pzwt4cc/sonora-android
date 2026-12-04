@@ -10,6 +10,9 @@ import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -58,19 +61,29 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.unit.LayoutDirection
+import kotlin.math.abs
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -240,6 +253,7 @@ internal fun LibraryTopBar(
     showLibraryTabs: Boolean,
     selectedTab: LibraryTab,
     onSelectTab: (LibraryTab) -> Unit,
+    libraryTabProgressProvider: (() -> Float)? = null,
     isRefreshing: Boolean,
     onRefreshClick: () -> Unit,
     onSettingsClick: () -> Unit,
@@ -428,6 +442,7 @@ internal fun LibraryTopBar(
             LibraryTabStrip(
                 selectedTab = selectedTab,
                 onSelectTab = onSelectTab,
+                pageProgressProvider = libraryTabProgressProvider,
             )
         }
     }
@@ -452,6 +467,36 @@ internal fun RemoteSearchTab.iconRes(): Int = when (this) {
     RemoteSearchTab.Artists -> R.drawable.ic_sonora_artists
 }
 
+internal val SonoraTabSpring = spring<Float>(
+    dampingRatio = Spring.DampingRatioNoBouncy,
+    stiffness = Spring.StiffnessMediumLow,
+)
+
+internal fun Modifier.slidingTabIndicator(
+    tabCount: Int,
+    progressProvider: () -> Float,
+    color: Color = SonoraTextPrimary,
+    spacing: Dp = 4.dp,
+    cornerRadius: Dp = 6.dp,
+): Modifier = drawBehind {
+    if (tabCount <= 0) return@drawBehind
+    val spacingPx = spacing.toPx()
+    val slotWidth = ((size.width - spacingPx * (tabCount - 1)) / tabCount).coerceAtLeast(0f)
+    val p = progressProvider().coerceIn(0f, (tabCount - 1).toFloat())
+    val offsetX = p * (slotWidth + spacingPx)
+    val x = if (layoutDirection == LayoutDirection.Rtl) {
+        size.width - slotWidth - offsetX
+    } else {
+        offsetX
+    }
+    drawRoundRect(
+        color = color,
+        topLeft = Offset(x, 0f),
+        size = Size(slotWidth, size.height),
+        cornerRadius = CornerRadius(cornerRadius.toPx(), cornerRadius.toPx()),
+    )
+}
+
 @Composable
 private fun RemoteSearchFilterStrip(
     selectedTab: RemoteSearchTab,
@@ -459,9 +504,17 @@ private fun RemoteSearchFilterStrip(
     albumCount: Int,
     artistCount: Int,
     onSelectTab: (RemoteSearchTab) -> Unit,
+    pageProgressProvider: (() -> Float)? = null,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
+    val animatedIndex by animateFloatAsState(
+        targetValue = selectedTab.ordinal.toFloat(),
+        animationSpec = SonoraTabSpring,
+        label = "remote_search_tab_indicator",
+    )
+    val currentProgress by rememberUpdatedState(pageProgressProvider ?: { animatedIndex })
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -473,11 +526,20 @@ private fun RemoteSearchFilterStrip(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(4.dp),
+                .padding(4.dp)
+                .slidingTabIndicator(
+                    tabCount = RemoteSearchTab.entries.size,
+                    progressProvider = { currentProgress() },
+                ),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             RemoteSearchTab.entries.forEach { tab ->
-                val selected = tab == selectedTab
+                val activeFraction by remember(tab.ordinal) {
+                    derivedStateOf {
+                        (1f - abs(currentProgress() - tab.ordinal.toFloat())).coerceIn(0f, 1f)
+                    }
+                }
+                val itemColor = lerp(SonoraTextSecondary, SonoraBg, activeFraction)
                 val count = when (tab) {
                     RemoteSearchTab.Tracks -> trackCount
                     RemoteSearchTab.Albums -> albumCount
@@ -488,7 +550,6 @@ private fun RemoteSearchFilterStrip(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(if (selected) SonoraTextPrimary else Color.Transparent)
                         .clickable { onSelectTab(tab) }
                         .padding(horizontal = 6.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center,
@@ -500,14 +561,14 @@ private fun RemoteSearchFilterStrip(
                         Icon(
                             painter = painterResource(tab.iconRes()),
                             contentDescription = null,
-                            tint = if (selected) SonoraBg else SonoraTextSecondary,
+                            tint = itemColor,
                             modifier = Modifier.size(14.dp),
                         )
                         Text(
                             text = label,
                             fontSize = 11.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (selected) SonoraBg else SonoraTextSecondary,
+                            fontWeight = if (activeFraction >= 0.5f) FontWeight.SemiBold else FontWeight.Medium,
+                            color = itemColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -545,6 +606,45 @@ internal fun RemoteLibraryContent(
 ) {
     val strings = LocalAppStrings.current
     val allEmpty = tracks.isEmpty() && (!isSearchActive || (albums.isEmpty() && artists.isEmpty()))
+    val pagerAttached = isSearchActive && !(isLoading && allEmpty) && !(errorMessage != null && allEmpty)
+    val pagerState = rememberPagerState(
+        initialPage = selectedSearchTab.ordinal,
+        pageCount = { RemoteSearchTab.entries.size },
+    )
+    var wasPagerAttached by remember { mutableStateOf(pagerAttached) }
+    val currentSelectedSearchTab by rememberUpdatedState(selectedSearchTab)
+    val currentOnSelectSearchTab by rememberUpdatedState(onSelectSearchTab)
+
+    LaunchedEffect(selectedSearchTab, pagerAttached) {
+        val justAttached = pagerAttached && !wasPagerAttached
+        wasPagerAttached = pagerAttached
+        if (pagerAttached) {
+            if (justAttached) {
+                if (pagerState.currentPage != selectedSearchTab.ordinal) {
+                    pagerState.scrollToPage(selectedSearchTab.ordinal)
+                }
+            } else if (pagerState.targetPage != selectedSearchTab.ordinal) {
+                pagerState.animateScrollToPage(
+                    selectedSearchTab.ordinal,
+                    animationSpec = SonoraTabSpring,
+                )
+            }
+        }
+    }
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.targetPage }
+            .collect { target ->
+                val targetTab = RemoteSearchTab.entries.getOrNull(target) ?: return@collect
+                if (targetTab != currentSelectedSearchTab) {
+                    currentOnSelectSearchTab(targetTab)
+                }
+            }
+    }
+
+    val pagerProgressProvider = remember(pagerState) {
+        { pagerState.currentPage + pagerState.currentPageOffsetFraction }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         if (isSearchActive) {
             RemoteSearchFilterStrip(
@@ -553,6 +653,7 @@ internal fun RemoteLibraryContent(
                 albumCount = albums.size,
                 artistCount = artists.size,
                 onSelectTab = onSelectSearchTab,
+                pageProgressProvider = if (pagerAttached) pagerProgressProvider else null,
             )
             HorizontalDivider(color = SonoraRowDivider, thickness = 0.5.dp)
         }
@@ -622,24 +723,9 @@ internal fun RemoteLibraryContent(
             }
 
             isSearchActive -> {
-                val pagerState = rememberPagerState(
-                    initialPage = selectedSearchTab.ordinal,
-                    pageCount = { RemoteSearchTab.entries.size },
-                )
-                LaunchedEffect(selectedSearchTab) {
-                    if (pagerState.currentPage != selectedSearchTab.ordinal) {
-                        pagerState.animateScrollToPage(selectedSearchTab.ordinal)
-                    }
-                }
-                LaunchedEffect(pagerState.settledPage) {
-                    val settled = RemoteSearchTab.entries.getOrNull(pagerState.settledPage) ?: return@LaunchedEffect
-                    if (settled != selectedSearchTab) {
-                        onSelectSearchTab(settled)
-                    }
-                }
-
                 HorizontalPager(
                     state = pagerState,
+                    beyondViewportPageCount = RemoteSearchTab.entries.size - 1,
                     modifier = Modifier.fillMaxSize(),
                 ) { page ->
                     when (RemoteSearchTab.entries[page]) {
