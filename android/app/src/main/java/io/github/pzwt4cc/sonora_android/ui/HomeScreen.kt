@@ -5,6 +5,8 @@ import io.github.pzwt4cc.sonora_android.data.LocalTrack
 import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
 
 import android.net.Uri
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -95,7 +98,7 @@ internal fun SonoraBottomBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 10.dp, vertical = 4.dp),
+                .padding(horizontal = 10.dp, vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             listOf(
@@ -103,18 +106,34 @@ internal fun SonoraBottomBar(
                 Triple(MainSection.Library, R.drawable.ic_sonora_music_note, strings.navLibrary),
             ).forEach { (section, iconRes, label) ->
                 val selected = section == selectedSection
+                val pillColor by animateColorAsState(
+                    targetValue = if (selected) SonoraMuted else Color.Transparent,
+                    animationSpec = tween(durationMillis = 180),
+                    label = "bottom_nav_bg",
+                )
+                val borderColor by animateColorAsState(
+                    targetValue = if (selected) SonoraBorder else Color.Transparent,
+                    animationSpec = tween(durationMillis = 180),
+                    label = "bottom_nav_border",
+                )
+                val contentColor by animateColorAsState(
+                    targetValue = if (selected) SonoraTextPrimary else SonoraTextSecondary,
+                    animationSpec = tween(durationMillis = 180),
+                    label = "bottom_nav_content",
+                )
                 Box(
                     modifier = Modifier
                         .weight(1f)
+                        .heightIn(min = 38.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(if (selected) SonoraMuted else Color.Transparent)
+                        .background(pillColor)
                         .border(
                             width = 1.dp,
-                            color = if (selected) SonoraBorder else Color.Transparent,
+                            color = borderColor,
                             shape = RoundedCornerShape(8.dp),
                         )
                         .clickable { onSelectSection(section) }
-                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Row(
@@ -124,14 +143,14 @@ internal fun SonoraBottomBar(
                         Icon(
                             painter = painterResource(iconRes),
                             contentDescription = null,
-                            tint = if (selected) SonoraTextPrimary else SonoraTextSecondary,
+                            tint = contentColor,
                             modifier = Modifier.size(15.dp),
                         )
                         Text(
                             text = label,
                             fontSize = 12.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (selected) SonoraTextPrimary else SonoraTextSecondary,
+                            color = contentColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -185,6 +204,7 @@ internal fun HomeScreenContent(
     onCreatePlaylist: () -> Unit,
     onOpenLibraryTab: (LibraryTab) -> Unit,
     onViewAllHistory: (() -> Unit)? = null,
+    topPadding: Dp = 0.dp,
 ) {
     val strings = LocalAppStrings.current
     var pickSeed by remember { mutableIntStateOf(0) }
@@ -199,7 +219,7 @@ internal fun HomeScreenContent(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(bottom = bottomPadding),
+                    .padding(top = topPadding, bottom = bottomPadding),
                 contentAlignment = Alignment.Center,
             ) {
                 Column(
@@ -226,7 +246,7 @@ internal fun HomeScreenContent(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 24.dp, vertical = 16.dp)
-                    .padding(bottom = bottomPadding),
+                    .padding(top = topPadding, bottom = bottomPadding),
                 contentAlignment = Alignment.Center,
             ) {
                 Column(
@@ -302,7 +322,7 @@ internal fun HomeScreenContent(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 24.dp)
-                    .padding(bottom = bottomPadding),
+                    .padding(top = topPadding, bottom = bottomPadding),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -317,7 +337,7 @@ internal fun HomeScreenContent(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 4.dp, bottom = bottomPadding),
+            contentPadding = PaddingValues(top = topPadding + 4.dp, bottom = bottomPadding),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             if (recentCards.isNotEmpty()) {
@@ -421,7 +441,7 @@ internal fun HomeScreenContent(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 4.dp, bottom = bottomPadding),
+        contentPadding = PaddingValues(top = topPadding + 4.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         if (!hasAudioPermission) {

@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -247,10 +248,21 @@ internal fun AlbumsGrid(
     albums: List<LibraryAlbum>,
     bottomPadding: Dp,
     onAlbumClick: (LibraryAlbum) -> Unit,
+    topPadding: Dp = 0.dp,
+    header: (@Composable () -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     if (albums.isEmpty()) {
-        EmptyLibraryMessage(strings.noAlbumsFound, bottomPadding)
+        if (header != null) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Box(modifier = Modifier.padding(top = topPadding, start = 14.dp, end = 14.dp)) {
+                    header()
+                }
+                EmptyLibraryMessage(strings.noAlbumsFound, bottomPadding)
+            }
+        } else {
+            EmptyLibraryMessage(strings.noAlbumsFound, bottomPadding, topPadding = topPadding)
+        }
         return
     }
 
@@ -260,12 +272,17 @@ internal fun AlbumsGrid(
         contentPadding = PaddingValues(
             start = 14.dp,
             end = 14.dp,
-            top = 14.dp,
+            top = topPadding + if (header != null) 0.dp else 14.dp,
             bottom = bottomPadding,
         ),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        if (header != null) {
+            item(key = "sort_header", span = { GridItemSpan(maxLineSpan) }) {
+                header()
+            }
+        }
         items(albums, key = { it.key }) { album ->
             Column(
                 modifier = Modifier
@@ -316,17 +333,33 @@ internal fun ArtistsList(
     artists: List<LibraryArtist>,
     bottomPadding: Dp,
     onArtistClick: (LibraryArtist) -> Unit,
+    topPadding: Dp = 0.dp,
+    header: (@Composable () -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     if (artists.isEmpty()) {
-        EmptyLibraryMessage(strings.noArtistsFound, bottomPadding)
+        if (header != null) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Box(modifier = Modifier.padding(top = topPadding)) {
+                    header()
+                }
+                EmptyLibraryMessage(strings.noArtistsFound, bottomPadding)
+            }
+        } else {
+            EmptyLibraryMessage(strings.noArtistsFound, bottomPadding, topPadding = topPadding)
+        }
         return
     }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = bottomPadding),
+        contentPadding = PaddingValues(top = topPadding, bottom = bottomPadding),
     ) {
+        if (header != null) {
+            item(key = "sort_header") {
+                header()
+            }
+        }
         itemsIndexed(artists, key = { _, artist -> artist.key }) { index, artist ->
             Row(
                 modifier = Modifier
@@ -407,13 +440,22 @@ internal fun PlaylistsTab(
     onSmartPlaylistClick: (SmartPlaylist) -> Unit = {},
     onEditSmartClick: (SmartPlaylist) -> Unit = {},
     onDeleteSmartClick: (SmartPlaylist) -> Unit = {},
+    topPadding: Dp = 0.dp,
+    header: (@Composable () -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     val s4 = remember(strings.localeTag) { stage4StringsFor(strings.localeTag) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding),
+        contentPadding = PaddingValues(top = topPadding + if (header != null) 0.dp else 12.dp, bottom = bottomPadding),
     ) {
+        if (header != null) {
+            item(key = "sort_header") {
+                Column(modifier = Modifier.padding(bottom = 12.dp)) {
+                    header()
+                }
+            }
+        }
         item(key = "create_playlist_btn") {
             Row(
                 modifier = Modifier
@@ -1922,11 +1964,11 @@ internal fun PlayAllButton(
 }
 
 @Composable
-private fun EmptyLibraryMessage(text: String, bottomPadding: Dp) {
+private fun EmptyLibraryMessage(text: String, bottomPadding: Dp, topPadding: Dp = 0.dp) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(bottom = bottomPadding),
+            .padding(top = topPadding, bottom = bottomPadding),
         contentAlignment = Alignment.Center,
     ) {
         Text(

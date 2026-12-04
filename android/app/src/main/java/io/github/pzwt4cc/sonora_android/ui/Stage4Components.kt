@@ -228,12 +228,13 @@ internal fun LibrarySortRow(
     onSelectSort: (String) -> Unit,
     extraActionLabel: String? = null,
     onExtraAction: (() -> Unit)? = null,
+    horizontalPadding: Dp = 14.dp,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .padding(horizontal = horizontalPadding, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {

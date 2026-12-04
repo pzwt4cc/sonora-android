@@ -281,10 +281,6 @@ internal fun LibraryTopBar(
     onCollapseSearch: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     searchPlaceholder: String,
-    showLibraryTabs: Boolean,
-    selectedTab: LibraryTab,
-    onSelectTab: (LibraryTab) -> Unit,
-    libraryTabProgressProvider: (() -> Float)? = null,
     isRefreshing: Boolean,
     hasUpdateAvailable: Boolean = false,
     onRefreshClick: () -> Unit,
@@ -481,13 +477,6 @@ internal fun LibraryTopBar(
             }
         }
 
-        if (showLibraryTabs) {
-            LibraryTabStrip(
-                selectedTab = selectedTab,
-                onSelectTab = onSelectTab,
-                pageProgressProvider = libraryTabProgressProvider,
-            )
-        }
     }
 }
 
@@ -650,6 +639,7 @@ internal fun RemoteLibraryContent(
     onPlaylistClick: (RemotePlaylist) -> Unit = {},
     onTogglePinPlaylist: (RemotePlaylist) -> Unit = {},
     onTrackMenuClick: ((RemoteTrack) -> Unit)? = null,
+    topPadding: Dp = 0.dp,
 ) {
     val strings = LocalAppStrings.current
     val allEmpty = tracks.isEmpty() && (!isSearchActive || (albums.isEmpty() && artists.isEmpty() && playlists.isEmpty()))
@@ -698,6 +688,7 @@ internal fun RemoteLibraryContent(
                 selectedTab = selectedSearchTab,
                 onSelectTab = onSelectSearchTab,
                 pageProgressProvider = if (pagerAttached) pagerProgressProvider else null,
+                modifier = Modifier.padding(top = topPadding),
             )
             HorizontalDivider(color = SonoraRowDivider, thickness = 0.5.dp)
         }
@@ -706,6 +697,7 @@ internal fun RemoteLibraryContent(
             LinearProgressIndicator(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(top = if (isSearchActive) 0.dp else topPadding)
                     .height(2.dp),
                 color = SonoraTextPrimary,
                 trackColor = Color.Transparent,
@@ -717,7 +709,7 @@ internal fun RemoteLibraryContent(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(bottom = bottomPadding),
+                        .padding(top = if (isSearchActive) 0.dp else topPadding, bottom = bottomPadding),
                     contentAlignment = Alignment.Center,
                 ) {
                     Column(
@@ -743,7 +735,7 @@ internal fun RemoteLibraryContent(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(horizontal = 24.dp, vertical = 16.dp)
-                        .padding(bottom = bottomPadding),
+                        .padding(top = if (isSearchActive) 0.dp else topPadding, bottom = bottomPadding),
                     contentAlignment = Alignment.Center,
                 ) {
                     Column(
@@ -950,7 +942,7 @@ internal fun RemoteLibraryContent(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(bottom = bottomPadding),
+                        .padding(top = topPadding, bottom = bottomPadding),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -964,7 +956,7 @@ internal fun RemoteLibraryContent(
             else -> {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = bottomPadding),
+                    contentPadding = PaddingValues(top = if (isLoading && !allEmpty) 0.dp else topPadding, bottom = bottomPadding),
                 ) {
                     if (recentItems.isNotEmpty()) {
                         item(key = "recently_played") {
