@@ -94,6 +94,7 @@ What Sonora sends over the network, and to whom, is described in the [privacy po
 ## License
 
 Copyright (C) 2026 Sonora Contributors.
+Android port © 2026 pzwt4cc.
 
 Sonora is free software, released under the [GNU General Public License version 3 or later](COPYING).
 

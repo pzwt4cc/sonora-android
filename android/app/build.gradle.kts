@@ -7,17 +7,27 @@ plugins {
 }
 
 val repoRoot = rootProject.projectDir.parentFile
-val rustTargetDir = repoRoot.resolve("target/aarch64-linux-android/debug")
+val isReleaseBuild = gradle.startParameter.taskNames.any {
+    it.contains("Release", ignoreCase = true)
+}
+val rustProfile = if (isReleaseBuild) "release" else "debug"
+val rustTargetDir = repoRoot.resolve("target/aarch64-linux-android/$rustProfile")
 val rustLib = rustTargetDir.resolve("libsonora_ffi.so")
+val appVersionName = providers.gradleProperty("sonoraVersionName").orElse("0.1.0").get()
+val appVersionCode = providers.gradleProperty("sonoraVersionCode").map(String::toInt).orElse(1).get()
 
 val buildRustLib = tasks.register<Exec>("buildRustLib") {
     workingDir = repoRoot
-    commandLine(
+    val args = mutableListOf(
         "cargo", "build",
         "-p", "sonora-ffi",
         "--lib",
         "--target", "aarch64-linux-android",
     )
+    if (isReleaseBuild) {
+        args += "--release"
+    }
+    commandLine(args)
 }
 
 val copyRustLib = tasks.register<Copy>("copyRustLib") {
@@ -56,17 +66,30 @@ android {
         applicationId = "io.github.pzwt4cc.sonora_android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.51.1"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
     }
 
+    signingConfigs {
+        val ksPath = System.getenv("SONORA_KEYSTORE_PATH")
+        if (!ksPath.isNullOrBlank()) {
+            create("release") {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("SONORA_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("SONORA_KEY_ALIAS")
+                keyPassword = System.getenv("SONORA_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfigs.findByName("release")?.let { signingConfig = it }
         }
     }
 
