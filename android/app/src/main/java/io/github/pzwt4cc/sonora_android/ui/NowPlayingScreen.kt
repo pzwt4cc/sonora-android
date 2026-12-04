@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -828,6 +829,7 @@ internal fun NowPlayingScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .graphicsLayer {
                         val p = expandProgressProvider().coerceIn(0f, 1f)
                         alpha = ((p - 0.28f) / 0.72f).coerceIn(0f, 1f)
@@ -852,25 +854,24 @@ internal fun NowPlayingScreen(
                         .weight(1f)
                         .padding(horizontal = 8.dp)
                         .graphicsLayer { alpha = lyricsProgress },
+                    contentAlignment = Alignment.CenterStart,
                 ) {
-                    if (lyricsProgress > 0.01f) {
-                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            Text(
-                                text = state.title,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = SonoraTextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = state.artist,
-                                fontSize = 12.sp,
-                                color = SonoraTextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = state.title,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SonoraTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = state.artist,
+                            fontSize = 12.sp,
+                            color = SonoraTextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
 
@@ -930,16 +931,10 @@ internal fun NowPlayingScreen(
                             .size(38.dp)
                             .clip(CircleShape)
                             .background(SonoraTextPrimary.copy(alpha = 0.08f * lyricsProgress))
-                            .then(
-                                if (lyricsProgress > 0.01f) {
-                                    Modifier.border(
-                                        1.dp,
-                                        accentColor.copy(alpha = 0.35f * lyricsProgress),
-                                        CircleShape,
-                                    )
-                                } else {
-                                    Modifier
-                                },
+                            .border(
+                                1.dp,
+                                accentColor.copy(alpha = 0.35f * lyricsProgress),
+                                CircleShape,
                             )
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },

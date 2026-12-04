@@ -53,7 +53,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -2549,40 +2548,59 @@ private fun ThemeSelectorRow(
     onSelectThemeId: (String) -> Unit,
     onPickFamily: (BundledThemeFamily) -> Unit,
 ) {
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        items(ThemeKindOption.entries, key = { it.id }) { kind ->
-            val selected = selectedThemeId == kind.id
-            val previewPalettes = when (kind) {
-                ThemeKindOption.System -> listOf(SonoraDarkPalette, SonoraLightPalette)
-                ThemeKindOption.Dark -> listOf(SonoraDarkPalette)
-                ThemeKindOption.Light -> listOf(SonoraLightPalette)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            ThemeKindOption.entries.forEach { kind ->
+                val selected = selectedThemeId == kind.id
+                val previewPalettes = when (kind) {
+                    ThemeKindOption.System -> listOf(SonoraDarkPalette, SonoraLightPalette)
+                    ThemeKindOption.Dark -> listOf(SonoraDarkPalette)
+                    ThemeKindOption.Light -> listOf(SonoraLightPalette)
+                }
+                ThemePreviewCard(
+                    label = kind.label(s3),
+                    palettes = previewPalettes,
+                    selected = selected,
+                    enabled = true,
+                    onClick = { onSelectThemeId(kind.id) },
+                    modifier = Modifier.weight(1f),
+                )
             }
-            ThemePreviewCard(
-                label = kind.label(s3),
-                palettes = previewPalettes,
-                selected = selected,
-                enabled = true,
-                onClick = { onSelectThemeId(kind.id) },
-            )
         }
-        items(BUNDLED_THEME_FAMILIES, key = { it.id }) { family ->
-            val activeVariant = family.variants.firstOrNull { it.id == selectedThemeId }
-            val selected = activeVariant != null
-            val label = if (activeVariant != null && family.variants.size > 1) {
-                "${family.name} · ${activeVariant.name}"
-            } else {
-                family.name
+        BUNDLED_THEME_FAMILIES.chunked(3).forEach { rowFamilies ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                rowFamilies.forEach { family ->
+                    val activeVariant = family.variants.firstOrNull { it.id == selectedThemeId }
+                    val selected = activeVariant != null
+                    val label = if (activeVariant != null && family.variants.size > 1) {
+                        "${family.name} · ${activeVariant.name}"
+                    } else {
+                        family.name
+                    }
+                    ThemePreviewCard(
+                        label = label,
+                        palettes = family.variants.take(4).map { it.palette },
+                        selected = selected,
+                        enabled = !adaptiveTheme,
+                        onClick = { onPickFamily(family) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                repeat(3 - rowFamilies.size) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
             }
-            ThemePreviewCard(
-                label = label,
-                palettes = family.variants.take(4).map { it.palette },
-                selected = selected,
-                enabled = !adaptiveTheme,
-                onClick = { onPickFamily(family) },
-            )
         }
     }
 }
@@ -2594,10 +2612,10 @@ private fun ThemePreviewCard(
     selected: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = Modifier
-            .width(88.dp)
+        modifier = modifier
             .alpha(if (enabled) 1f else 0.42f)
             .clip(RoundedCornerShape(10.dp))
             .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier)
