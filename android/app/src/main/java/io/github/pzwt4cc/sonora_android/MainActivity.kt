@@ -31,7 +31,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -70,7 +70,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -1222,16 +1224,27 @@ private fun SonoraLibraryScreen() {
         isLocalRefreshing
     }
 
-    val playerExpandProgress by animateFloatAsState(
-        targetValue = if (showNowPlaying && nowPlaying != null) 1f else 0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = 340f,
-            visibilityThreshold = 0.0005f,
-        ),
-        label = "nowPlayingExpand",
-    )
-    val isNowPlayingMounted = (showNowPlaying || playerExpandProgress > 0.002f) && nowPlaying != null
+    val playerExpandAnim = remember { Animatable(0f) }
+    val isNowPlayingMounted by remember {
+        derivedStateOf {
+            (showNowPlaying || playerExpandAnim.value > 0.001f) && nowPlaying != null
+        }
+    }
+    LaunchedEffect(showNowPlaying, nowPlaying != null) {
+        val target = if (showNowPlaying && nowPlaying != null) 1f else 0f
+        if (target == 1f && playerExpandAnim.value < 0.01f) {
+            // Wait for NowPlayingScreen's first mount frame before stepping the spring.
+            withFrameNanos { }
+        }
+        playerExpandAnim.animateTo(
+            targetValue = target,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = 340f,
+                visibilityThreshold = 0.0005f,
+            ),
+        )
+    }
     LaunchedEffect(isNowPlayingMounted) {
         if (!isNowPlayingMounted) {
             showNowPlayingLyrics = false
@@ -1782,7 +1795,13 @@ private fun SonoraLibraryScreen() {
                             state = current,
                             isPlaying = isPlaying,
                             progress = progress,
-                            hideArtwork = isNowPlayingMounted && !showNowPlayingLyrics && miniPlayerArtBounds != null && playerExpandProgress > 0.005f,
+                            artworkAlphaProvider = {
+                                val hide = isNowPlayingMounted &&
+                                    !showNowPlayingLyrics &&
+                                    miniPlayerArtBounds != null &&
+                                    playerExpandAnim.value > 0.005f
+                                if (hide) 0f else 1f
+                            },
                             onArtworkBoundsChanged = { bounds ->
                                 if (bounds.width > 1f && bounds.height > 1f) {
                                     miniPlayerArtBounds = bounds
@@ -1902,7 +1921,7 @@ private fun SonoraLibraryScreen() {
                     showTimeLeft = settings.showTimeLeft,
                     keepScreenOn = settings.keepScreenOn,
                     isOpen = showNowPlaying,
-                    expandProgress = playerExpandProgress,
+                    expandProgressProvider = { playerExpandAnim.value },
                     miniArtBounds = miniPlayerArtBounds,
                     showLyrics = showNowPlayingLyrics,
                     onShowLyricsChange = { showNowPlayingLyrics = it },

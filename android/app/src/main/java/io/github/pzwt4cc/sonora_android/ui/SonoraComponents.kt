@@ -1470,7 +1470,7 @@ internal fun MiniPlayer(
     state: NowPlayingState,
     isPlaying: Boolean,
     progress: Float,
-    hideArtwork: Boolean = false,
+    artworkAlphaProvider: () -> Float = { 1f },
     onArtworkBoundsChanged: ((Rect) -> Unit)? = null,
     onOpenNowPlaying: () -> Unit,
     onPrevious: () -> Unit,
@@ -1520,7 +1520,7 @@ internal fun MiniPlayer(
                                 Modifier
                             },
                         )
-                        .graphicsLayer { alpha = if (hideArtwork) 0f else 1f },
+                        .graphicsLayer { alpha = artworkAlphaProvider() },
                     cornerRadius = 6.dp,
                     iconSize = 16.dp,
                     isActive = false,
@@ -1596,6 +1596,7 @@ internal fun AlbumArt(
     cornerRadius: Dp,
     iconSize: Dp,
     isActive: Boolean,
+    crossfade: Boolean = true,
 ) {
     val context = LocalContext.current
     val shape = RoundedCornerShape(cornerRadius)
@@ -1615,7 +1616,7 @@ internal fun AlbumArt(
             AsyncImage(
                 model = ImageRequest.Builder(context)
                     .data(uri)
-                    .crossfade(true)
+                    .crossfade(crossfade)
                     .build(),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
