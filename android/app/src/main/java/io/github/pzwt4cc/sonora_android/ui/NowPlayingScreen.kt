@@ -23,6 +23,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.verticalDrag
@@ -62,6 +63,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,6 +82,9 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -103,6 +108,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import uniffi.sonora_ffi.LyricsData
 import uniffi.sonora_ffi.fetchLyrics
@@ -985,22 +991,40 @@ internal fun NowPlayingScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
+                        val shuffleTint by animateColorAsState(
+                            targetValue = if (shuffleEnabled) accentColor else SonoraTextSecondary,
+                            animationSpec = tween(durationMillis = 160),
+                            label = "shuffleTint",
+                        )
+                        val shuffleDotProgress by animateFloatAsState(
+                            targetValue = if (shuffleEnabled) 1f else 0f,
+                            animationSpec = tween(durationMillis = 160),
+                            label = "shuffleDot",
+                        )
                         IconButton(
                             onClick = onToggleShuffle,
                             modifier = Modifier.size(auxButtonSize),
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(modifier = Modifier.fillMaxSize()) {
                                 Icon(
                                     painter = painterResource(R.drawable.ic_sonora_shuffle),
                                     contentDescription = "Shuffle",
-                                    tint = if (shuffleEnabled) accentColor else SonoraTextSecondary,
-                                    modifier = Modifier.size(auxIconSize),
+                                    tint = shuffleTint,
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .size(auxIconSize),
                                 )
-                                if (shuffleEnabled) {
-                                    Spacer(modifier = Modifier.height(3.dp))
+                                if (shuffleDotProgress > 0.01f) {
                                     Box(
                                         modifier = Modifier
+                                            .align(Alignment.Center)
+                                            .offset(y = auxIconSize / 2 + 5.dp)
                                             .size(4.dp)
+                                            .graphicsLayer {
+                                                alpha = shuffleDotProgress
+                                                scaleX = shuffleDotProgress
+                                                scaleY = shuffleDotProgress
+                                            }
                                             .clip(CircleShape)
                                             .background(accentColor),
                                     )
@@ -1055,11 +1079,21 @@ internal fun NowPlayingScreen(
                         }
 
                         val repeatActive = repeatMode != Player.REPEAT_MODE_OFF
+                        val repeatTint by animateColorAsState(
+                            targetValue = if (repeatActive) accentColor else SonoraTextSecondary,
+                            animationSpec = tween(durationMillis = 160),
+                            label = "repeatTint",
+                        )
+                        val repeatDotProgress by animateFloatAsState(
+                            targetValue = if (repeatActive) 1f else 0f,
+                            animationSpec = tween(durationMillis = 160),
+                            label = "repeatDot",
+                        )
                         IconButton(
                             onClick = onCycleRepeat,
                             modifier = Modifier.size(auxButtonSize),
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(modifier = Modifier.fillMaxSize()) {
                                 Icon(
                                     painter = painterResource(
                                         if (repeatMode == Player.REPEAT_MODE_ONE) {
@@ -1069,14 +1103,22 @@ internal fun NowPlayingScreen(
                                         },
                                     ),
                                     contentDescription = "Repeat",
-                                    tint = if (repeatActive) accentColor else SonoraTextSecondary,
-                                    modifier = Modifier.size(auxIconSize),
+                                    tint = repeatTint,
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .size(auxIconSize),
                                 )
-                                if (repeatActive) {
-                                    Spacer(modifier = Modifier.height(3.dp))
+                                if (repeatDotProgress > 0.01f) {
                                     Box(
                                         modifier = Modifier
+                                            .align(Alignment.Center)
+                                            .offset(y = auxIconSize / 2 + 5.dp)
                                             .size(4.dp)
+                                            .graphicsLayer {
+                                                alpha = repeatDotProgress
+                                                scaleX = repeatDotProgress
+                                                scaleY = repeatDotProgress
+                                            }
                                             .clip(CircleShape)
                                             .background(accentColor),
                                     )
@@ -1165,6 +1207,18 @@ private fun LyricsDeck(
         is LyricsUiState.Loaded -> {
             val data = state.data
             val listState = rememberLazyListState()
+            var hasPositioned by remember(data) { mutableStateOf(false) }
+            var lastUserScrollMs by remember(data) { mutableLongStateOf(0L) }
+            val userScrollPauseConnection = remember(data) {
+                object : NestedScrollConnection {
+                    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                        if (source == NestedScrollSource.UserInput) {
+                            lastUserScrollMs = System.currentTimeMillis()
+                        }
+                        return Offset.Zero
+                    }
+                }
+            }
             val activeIndex = remember(data, positionMs) {
                 if (!data.isSynced || data.lines.isEmpty()) {
                     -1
@@ -1182,10 +1236,31 @@ private fun LyricsDeck(
             }
 
             LaunchedEffect(activeIndex, data) {
-                if (activeIndex >= 0) {
-                    val viewportHeight = listState.layoutInfo.viewportSize.height
-                    val offset = if (viewportHeight > 0) -(viewportHeight / 3) else 0
-                    listState.animateScrollToItem(index = activeIndex, scrollOffset = offset)
+                if (activeIndex < 0) return@LaunchedEffect
+                if (System.currentTimeMillis() - lastUserScrollMs < 3_500L) return@LaunchedEffect
+                val viewportHeight = listState.layoutInfo.viewportSize.height.takeIf { it > 0 }
+                    ?: snapshotFlow { listState.layoutInfo.viewportSize.height }.first { it > 0 }
+                val targetOffset = (viewportHeight * 0.28f).roundToInt()
+                if (!hasPositioned) {
+                    hasPositioned = true
+                    listState.scrollToItem(index = activeIndex, scrollOffset = -targetOffset)
+                    return@LaunchedEffect
+                }
+                val visibleItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeIndex }
+                if (visibleItem != null) {
+                    val delta = (visibleItem.offset - targetOffset).toFloat()
+                    if (abs(delta) > 1f) {
+                        listState.animateScrollBy(
+                            value = delta,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = 140f,
+                                visibilityThreshold = 0.5f,
+                            ),
+                        )
+                    }
+                } else {
+                    listState.animateScrollToItem(index = activeIndex, scrollOffset = -targetOffset)
                 }
             }
 
@@ -1193,6 +1268,7 @@ private fun LyricsDeck(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
+                    .nestedScroll(userScrollPauseConnection)
                     .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                     .drawWithContent {
                         drawContent()
@@ -1206,15 +1282,33 @@ private fun LyricsDeck(
                             blendMode = BlendMode.DstIn,
                         )
                     },
-                contentPadding = PaddingValues(vertical = 44.dp),
+                contentPadding = PaddingValues(top = 44.dp, bottom = 160.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 itemsIndexed(data.lines) { index, line ->
                     val isActive = data.isSynced && index == activeIndex
                     val lineScale by animateFloatAsState(
                         targetValue = if (isActive) 1.05f else 1.0f,
-                        animationSpec = tween(durationMillis = 220),
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = 220f,
+                        ),
                         label = "lyricLineScale",
+                    )
+                    val activeBlend by animateFloatAsState(
+                        targetValue = if (isActive) 1f else 0f,
+                        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                        label = "lyricActiveBlend",
+                    )
+                    val inactiveTarget = when {
+                        !data.isSynced -> SonoraTextPrimary.copy(alpha = 0.84f)
+                        activeIndex >= 0 && index < activeIndex -> SonoraTextMuted.copy(alpha = 0.42f)
+                        else -> SonoraTextMuted.copy(alpha = 0.52f)
+                    }
+                    val inactiveColor by animateColorAsState(
+                        targetValue = inactiveTarget,
+                        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                        label = "lyricLineColor",
                     )
 
                     val lineStartMs = line.timeMs.toLong()
@@ -1244,6 +1338,7 @@ private fun LyricsDeck(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
                                 ) {
+                                    lastUserScrollMs = 0L
                                     onSeekTo(lineStartMs)
                                 }
                             } else {
@@ -1251,11 +1346,13 @@ private fun LyricsDeck(
                             },
                         )
 
-                    if (isActive) {
-                        val brightColor = SonoraTextPrimary
-                        val dimColor = SonoraTextPrimary.copy(alpha = 0.38f)
+                    if (isActive || activeBlend > 0.01f) {
+                        val brightColor = lerp(inactiveColor, SonoraTextPrimary, activeBlend)
+                        val dimColor = lerp(inactiveColor, SonoraTextPrimary.copy(alpha = 0.38f), activeBlend)
 
-                        val charCursor = if (inlineParsed != null) {
+                        val charCursor = if (!isActive) {
+                            cleanDisplayText.length.toFloat() + 2f
+                        } else if (inlineParsed != null) {
                             computeInlineCharCursor(inlineParsed, positionMs)
                         } else {
                             val rawGapMs = (nextLineStartMs - lineStartMs).coerceAtLeast(400L)
@@ -1281,23 +1378,12 @@ private fun LyricsDeck(
                             modifier = modifier,
                         )
                     } else {
-                        val inactiveTarget = when {
-                            !data.isSynced -> SonoraTextPrimary.copy(alpha = 0.84f)
-                            activeIndex >= 0 && index < activeIndex -> SonoraTextMuted.copy(alpha = 0.42f)
-                            else -> SonoraTextMuted.copy(alpha = 0.48f)
-                        }
-                        val lineColor by animateColorAsState(
-                            targetValue = inactiveTarget,
-                            animationSpec = tween(durationMillis = 220),
-                            label = "lyricLineColor",
-                        )
-
                         Text(
                             text = cleanDisplayText,
                             fontSize = 18.sp,
                             lineHeight = 25.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = lineColor,
+                            fontWeight = FontWeight.SemiBold,
+                            color = inactiveColor,
                             modifier = modifier,
                         )
                     }

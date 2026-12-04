@@ -720,6 +720,13 @@ private fun SonoraLibraryScreen() {
         localQueueVersion++
     }
 
+    fun playQueueShuffled(queue: List<LocalTrack>) {
+        val mediaController = controller ?: return
+        if (queue.isEmpty()) return
+        mediaController.shuffleModeEnabled = true
+        playQueue(queue, queue.indices.random())
+    }
+
     fun playRemoteTrack(
         queue: List<RemoteTrack>,
         startIndex: Int,
@@ -795,6 +802,16 @@ private fun SonoraLibraryScreen() {
             }
         }
         remotePlayJob = launched
+    }
+
+    fun playRemoteQueueShuffled(queue: List<RemoteTrack>) {
+        if (queue.isEmpty()) return
+        remoteShuffleEnabled = true
+        remoteBaseQueue = queue
+        val startIndex = queue.indices.random()
+        val picked = queue[startIndex]
+        val remaining = queue.filterIndexed { idx, _ -> idx != startIndex }.shuffled()
+        playRemoteTrack(listOf(picked) + remaining, 0, preserveBase = true)
     }
 
     fun skipNextTrack() {
@@ -1244,6 +1261,7 @@ private fun SonoraLibraryScreen() {
                     onBack = { detailStack = detailStack.dropLast(1) },
                     onTogglePin = { togglePinLocalAlbum(detailAlbum) },
                     onPlayAll = { playQueue(detailAlbum.tracks, 0) },
+                    onShuffleAll = { playQueueShuffled(detailAlbum.tracks) },
                     onTrackClick = { idx -> playQueue(detailAlbum.tracks, idx) },
                     onTrackMenuClick = { track -> trackForPlaylistDialog = track },
                     onArtistClick = { artistName -> openLocalArtist(artistName) },
@@ -1276,6 +1294,7 @@ private fun SonoraLibraryScreen() {
                     bottomPadding = listBottomPadding,
                     onBack = { detailStack = detailStack.dropLast(1) },
                     onPlayAll = { playQueue(plTracks, 0) },
+                    onShuffleAll = { playQueueShuffled(plTracks) },
                     onTogglePin = { togglePinLocalPlaylist(detailPlaylist) },
                     onDeletePlaylist = {
                         scope.launch {
@@ -1315,6 +1334,7 @@ private fun SonoraLibraryScreen() {
                     onBack = { detailStack = detailStack.dropLast(1) },
                     onTogglePin = { togglePinRemotePlaylist(detailRemotePlaylist) },
                     onPlayTrack = { queue, idx -> playRemoteTrack(queue, idx) },
+                    onShufflePlay = { queue -> playRemoteQueueShuffled(queue) },
                     onTrackMenuClick = { track -> remoteTrackForMenu = track },
                 )
             } else if (detailRemoteAlbum != null) {
@@ -1337,6 +1357,7 @@ private fun SonoraLibraryScreen() {
                         null
                     },
                     onPlayTrack = { queue, idx -> playRemoteTrack(queue, idx) },
+                    onShufflePlay = { queue -> playRemoteQueueShuffled(queue) },
                     onArtistClick = { artistName ->
                         openRemoteArtist(artistName, detailRemoteAlbum.provider)
                     },

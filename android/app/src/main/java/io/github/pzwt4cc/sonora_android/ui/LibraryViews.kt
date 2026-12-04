@@ -531,6 +531,7 @@ internal fun AlbumDetailView(
     onBack: () -> Unit,
     onTogglePin: (() -> Unit)? = null,
     onPlayAll: () -> Unit,
+    onShuffleAll: (() -> Unit)? = null,
     onTrackClick: (Int) -> Unit,
     onTrackMenuClick: (LocalTrack) -> Unit,
     onArtistClick: ((String) -> Unit)? = null,
@@ -639,7 +640,7 @@ internal fun AlbumDetailView(
                             )
                         }
                         Spacer(modifier = Modifier.height(2.dp))
-                        PlayAllButton(onClick = onPlayAll)
+                        PlayAllButton(onClick = onPlayAll, onShuffleClick = onShuffleAll)
                     }
                 }
                 HorizontalDivider(color = SonoraRowDivider, thickness = 0.5.dp)
@@ -759,6 +760,7 @@ internal fun PlaylistDetailView(
     bottomPadding: Dp,
     onBack: () -> Unit,
     onPlayAll: () -> Unit,
+    onShuffleAll: (() -> Unit)? = null,
     onTogglePin: (() -> Unit)? = null,
     onDeletePlaylist: () -> Unit,
     onTrackClick: (Int) -> Unit,
@@ -847,7 +849,7 @@ internal fun PlaylistDetailView(
                         )
                         if (tracks.isNotEmpty()) {
                             Spacer(modifier = Modifier.height(2.dp))
-                            PlayAllButton(onClick = onPlayAll)
+                            PlayAllButton(onClick = onPlayAll, onShuffleClick = onShuffleAll)
                         }
                     }
                 }
@@ -911,6 +913,7 @@ internal fun RemotePlaylistDetailView(
     onBack: () -> Unit,
     onTogglePin: (() -> Unit)? = null,
     onPlayTrack: (List<RemoteTrack>, Int) -> Unit,
+    onShufflePlay: ((List<RemoteTrack>) -> Unit)? = null,
     onTrackMenuClick: ((RemoteTrack) -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
@@ -1014,7 +1017,10 @@ internal fun RemotePlaylistDetailView(
                         }
                         if (tracks.isNotEmpty()) {
                             Spacer(modifier = Modifier.height(2.dp))
-                            PlayAllButton(onClick = { onPlayTrack(tracks, 0) })
+                            PlayAllButton(
+                                onClick = { onPlayTrack(tracks, 0) },
+                                onShuffleClick = onShufflePlay?.let { fn -> { fn(tracks) } },
+                            )
                         }
                     }
                 }
@@ -1125,6 +1131,7 @@ internal fun RemoteAlbumDetailView(
     onBack: () -> Unit,
     onTogglePin: (() -> Unit)? = null,
     onPlayTrack: (List<RemoteTrack>, Int) -> Unit,
+    onShufflePlay: ((List<RemoteTrack>) -> Unit)? = null,
     onArtistClick: ((String) -> Unit)? = null,
     onTrackMenuClick: ((RemoteTrack) -> Unit)? = null,
 ) {
@@ -1270,7 +1277,10 @@ internal fun RemoteAlbumDetailView(
                         }
                         if (tracks.isNotEmpty()) {
                             Spacer(modifier = Modifier.height(2.dp))
-                            PlayAllButton(onClick = { onPlayTrack(tracks, 0) })
+                            PlayAllButton(
+                                onClick = { onPlayTrack(tracks, 0) },
+                                onShuffleClick = onShufflePlay?.let { fn -> { fn(tracks) } },
+                            )
                         }
                     }
                 }
@@ -1641,31 +1651,64 @@ private fun DetailTopBar(
 }
 
 @Composable
-private fun PlayAllButton(onClick: () -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = SonoraTextPrimary,
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick),
+private fun PlayAllButton(
+    onClick: () -> Unit,
+    onShuffleClick: (() -> Unit)? = null,
+) {
+    val strings = LocalAppStrings.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = SonoraTextPrimary,
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .height(34.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onClick),
         ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_sonora_play),
-                contentDescription = null,
-                tint = SonoraBg,
-                modifier = Modifier.size(14.dp),
-            )
-            Text(
-                text = LocalAppStrings.current.playAll,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = SonoraBg,
-            )
+            Row(
+                modifier = Modifier.padding(horizontal = 13.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_sonora_play),
+                    contentDescription = null,
+                    tint = SonoraBg,
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = strings.playAll,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = SonoraBg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (onShuffleClick != null) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = SonoraSurface,
+                border = BorderStroke(1.dp, SonoraBorder),
+                modifier = Modifier
+                    .size(width = 38.dp, height = 34.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onShuffleClick),
+            ) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_sonora_shuffle),
+                        contentDescription = strings.shuffleMixDesc,
+                        tint = SonoraTextPrimary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
         }
     }
 }
