@@ -634,7 +634,7 @@ private fun LanguageSelectorSection(
     val currentSubtitle = if (selectedLanguage == AppLanguage.System) {
         resolvedSystem.nativeLabel
     } else {
-        selectedLanguage.id
+        null
     }
 
     Row(
@@ -657,13 +657,15 @@ private fun LanguageSelectorSection(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = currentSubtitle,
-                fontSize = 12.sp,
-                color = SonoraTextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (currentSubtitle != null) {
+                Text(
+                    text = currentSubtitle,
+                    fontSize = 12.sp,
+                    color = SonoraTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         Icon(
             painter = painterResource(R.drawable.ic_sonora_chevron_right),
