@@ -14,9 +14,15 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.LocalDate
 
 private const val LATEST_RELEASE_API = "https://api.github.com/repos/pzwt4cc/sonora-android/releases/latest"
 private const val USER_AGENT = "Sonora-Android"
+private const val UPDATER_PREFS = "sonora_updater"
+private const val KEY_LAST_CHECK_DAY = "last_check_day"
+private const val KEY_CACHED_TAG = "cached_tag"
+private const val KEY_CACHED_URL = "cached_url"
+private const val KEY_CACHED_SIZE = "cached_size"
 
 internal data class AppReleaseInfo(
     val tagName: String,
@@ -61,6 +67,64 @@ internal fun isNewerVersion(remote: String, current: String): Boolean {
         if (rv != cv) return rv > cv
     }
     return c.isPreRelease && !r.isPreRelease
+}
+
+internal fun shouldAutoCheckUpdates(
+    context: Context,
+    todayEpochDay: Long = LocalDate.now().toEpochDay(),
+): Boolean {
+    val lastCheckDay = context.getSharedPreferences(UPDATER_PREFS, Context.MODE_PRIVATE)
+        .getLong(KEY_LAST_CHECK_DAY, Long.MIN_VALUE)
+    return lastCheckDay != todayEpochDay
+}
+
+internal fun cachedAvailableUpdate(context: Context, currentVersion: String): AppUpdateStatus? {
+    val prefs = context.getSharedPreferences(UPDATER_PREFS, Context.MODE_PRIVATE)
+    val tag = prefs.getString(KEY_CACHED_TAG, null)?.takeIf { it.isNotBlank() } ?: return null
+    val url = prefs.getString(KEY_CACHED_URL, null)?.takeIf { it.isNotBlank() } ?: return null
+    if (!isNewerVersion(tag, currentVersion)) return null
+    val size = prefs.getLong(KEY_CACHED_SIZE, -1L)
+    val release = AppReleaseInfo(
+        tagName = tag,
+        version = tag.removePrefix("v").removePrefix("V"),
+        apkUrl = url,
+        sizeBytes = size,
+    )
+    val apk = cachedReleaseApk(context, release)
+    return if (apk != null) AppUpdateStatus.ReadyToInstall(release, apk) else AppUpdateStatus.Available(release)
+}
+
+internal fun saveUpdateCheckResult(
+    context: Context,
+    status: AppUpdateStatus,
+    todayEpochDay: Long = LocalDate.now().toEpochDay(),
+) {
+    if (status !is AppUpdateStatus.UpToDate &&
+        status !is AppUpdateStatus.Available &&
+        status !is AppUpdateStatus.ReadyToInstall
+    ) {
+        return
+    }
+    val editor = context.getSharedPreferences(UPDATER_PREFS, Context.MODE_PRIVATE)
+        .edit()
+        .putLong(KEY_LAST_CHECK_DAY, todayEpochDay)
+    val release = when (status) {
+        is AppUpdateStatus.Available -> status.release
+        is AppUpdateStatus.ReadyToInstall -> status.release
+        else -> null
+    }
+    if (release != null) {
+        editor
+            .putString(KEY_CACHED_TAG, release.tagName)
+            .putString(KEY_CACHED_URL, release.apkUrl)
+            .putLong(KEY_CACHED_SIZE, release.sizeBytes)
+    } else {
+        editor
+            .remove(KEY_CACHED_TAG)
+            .remove(KEY_CACHED_URL)
+            .remove(KEY_CACHED_SIZE)
+    }
+    editor.apply()
 }
 
 internal fun cachedReleaseApk(context: Context, release: AppReleaseInfo): File? {

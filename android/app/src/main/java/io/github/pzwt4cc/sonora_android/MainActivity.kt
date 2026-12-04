@@ -440,17 +440,23 @@ private fun SonoraLibraryScreen() {
         signedInProviders = loaded.second
     }
 
-    fun checkForUpdates() {
+    fun checkForUpdates(force: Boolean = true) {
         if (updateStatus is AppUpdateStatus.Checking || updateStatus is AppUpdateStatus.Downloading) return
+        if (!force && !shouldAutoCheckUpdates(context)) {
+            cachedAvailableUpdate(context, appVersion)?.let { updateStatus = it }
+            return
+        }
         updateStatus = AppUpdateStatus.Checking
         scope.launch {
             val res = checkLatestRelease(appVersion)
-            updateStatus = if (res is AppUpdateStatus.Available) {
+            val resolved = if (res is AppUpdateStatus.Available) {
                 val cached = cachedReleaseApk(context, res.release)
                 if (cached != null) AppUpdateStatus.ReadyToInstall(res.release, cached) else res
             } else {
                 res
             }
+            saveUpdateCheckResult(context, resolved)
+            updateStatus = resolved
         }
     }
 
@@ -490,7 +496,7 @@ private fun SonoraLibraryScreen() {
 
     LaunchedEffect(settings.onboardingCompleted) {
         if (settings.onboardingCompleted && settings.autoCheckUpdates && updateStatus is AppUpdateStatus.Idle) {
-            checkForUpdates()
+            checkForUpdates(force = false)
         }
     }
 
@@ -1992,7 +1998,7 @@ private fun SonoraLibraryScreen() {
                 trackCount = visibleTracks.size,
                 appVersion = appVersion,
                 updateStatus = updateStatus,
-                onCheckUpdates = ::checkForUpdates,
+                onCheckUpdates = { checkForUpdates(force = true) },
                 onInstallUpdate = ::installOrDownloadUpdate,
                 onRescanLibrary = {
                     if (hasAudioPermission) {
