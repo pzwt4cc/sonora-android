@@ -71,6 +71,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
@@ -1466,6 +1470,8 @@ internal fun MiniPlayer(
     state: NowPlayingState,
     isPlaying: Boolean,
     progress: Float,
+    hideArtwork: Boolean = false,
+    onArtworkBoundsChanged: ((Rect) -> Unit)? = null,
     onOpenNowPlaying: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
@@ -1502,7 +1508,18 @@ internal fun MiniPlayer(
             ) {
                 AlbumArt(
                     uri = state.artworkUri,
-                    modifier = Modifier.size(36.dp),
+                    modifier = Modifier
+                        .size(36.dp)
+                        .then(
+                            if (onArtworkBoundsChanged != null) {
+                                Modifier.onGloballyPositioned { coords ->
+                                    onArtworkBoundsChanged(coords.boundsInRoot())
+                                }
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .graphicsLayer { alpha = if (hideArtwork) 0f else 1f },
                     cornerRadius = 6.dp,
                     iconSize = 16.dp,
                     isActive = false,

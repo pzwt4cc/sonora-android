@@ -30,6 +30,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -71,6 +74,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -225,6 +229,8 @@ private fun SonoraLibraryScreen() {
     var signedInProviders by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showSettings by remember { mutableStateOf(false) }
     var showNowPlaying by remember { mutableStateOf(false) }
+    var showNowPlayingLyrics by remember { mutableStateOf(false) }
+    var miniPlayerArtBounds by remember { mutableStateOf<Rect?>(null) }
     var showQueue by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var searchExpanded by remember { mutableStateOf(false) }
@@ -1216,6 +1222,22 @@ private fun SonoraLibraryScreen() {
         isLocalRefreshing
     }
 
+    val playerExpandProgress by animateFloatAsState(
+        targetValue = if (showNowPlaying && nowPlaying != null) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = 360f,
+            visibilityThreshold = 0.001f,
+        ),
+        label = "nowPlayingExpand",
+    )
+    val isNowPlayingMounted = (showNowPlaying || playerExpandProgress > 0.002f) && nowPlaying != null
+    LaunchedEffect(isNowPlayingMounted) {
+        if (!isNowPlayingMounted) {
+            showNowPlayingLyrics = false
+        }
+    }
+
     val layoutDirection = if (effectiveLanguage.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
     CompositionLocalProvider(
@@ -1760,6 +1782,12 @@ private fun SonoraLibraryScreen() {
                             state = current,
                             isPlaying = isPlaying,
                             progress = progress,
+                            hideArtwork = isNowPlayingMounted && !showNowPlayingLyrics && miniPlayerArtBounds != null && playerExpandProgress > 0.02f,
+                            onArtworkBoundsChanged = { bounds ->
+                                if (bounds.width > 1f && bounds.height > 1f) {
+                                    miniPlayerArtBounds = bounds
+                                }
+                            },
                             onOpenNowPlaying = { showNowPlaying = true },
                             onTogglePlayPause = {
                                 val mc = controller ?: return@MiniPlayer
@@ -1859,11 +1887,7 @@ private fun SonoraLibraryScreen() {
             }
         }
 
-        AnimatedVisibility(
-            visible = showNowPlaying && nowPlaying != null,
-            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
-        ) {
+        if (isNowPlayingMounted) {
             nowPlaying?.let { current ->
                 NowPlayingScreen(
                     state = current,
@@ -1876,6 +1900,11 @@ private fun SonoraLibraryScreen() {
                     dynamicAccent = settings.dynamicAccent,
                     showTimeLeft = settings.showTimeLeft,
                     keepScreenOn = settings.keepScreenOn,
+                    isOpen = showNowPlaying,
+                    expandProgress = playerExpandProgress,
+                    miniArtBounds = miniPlayerArtBounds,
+                    showLyrics = showNowPlayingLyrics,
+                    onShowLyricsChange = { showNowPlayingLyrics = it },
                     onDismiss = { showNowPlaying = false },
                     onTogglePlayPause = {
                         val mc = controller ?: return@NowPlayingScreen

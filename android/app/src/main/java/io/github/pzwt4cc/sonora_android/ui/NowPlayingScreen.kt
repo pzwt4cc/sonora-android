@@ -73,6 +73,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -90,6 +91,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -412,6 +415,11 @@ internal fun NowPlayingScreen(
     dynamicAccent: Boolean,
     showTimeLeft: Boolean,
     keepScreenOn: Boolean,
+    isOpen: Boolean = true,
+    expandProgress: Float = 1f,
+    miniArtBounds: Rect? = null,
+    showLyrics: Boolean = false,
+    onShowLyricsChange: (Boolean) -> Unit = {},
     onDismiss: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onPrevious: () -> Unit,
@@ -428,17 +436,26 @@ internal fun NowPlayingScreen(
     var isSeeking by remember { mutableStateOf(false) }
     var sliderFraction by remember { mutableFloatStateOf(0f) }
     var targetAccent by remember { mutableStateOf(SonoraProgressBar) }
-    var showLyrics by remember { mutableStateOf(false) }
     var lyricsState by remember(state.mediaId) { mutableStateOf<LyricsUiState>(LyricsUiState.Idle) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    var dismissStartDragY by remember { mutableFloatStateOf(0f) }
+    var coverSlotBounds by remember { mutableStateOf<Rect?>(null) }
     val animatedOffsetY by animateFloatAsState(
         targetValue = dragOffsetY,
         label = "nowPlayingDragOffset",
     )
+    LaunchedEffect(isOpen) {
+        if (isOpen) {
+            dismissStartDragY = 0f
+            dragOffsetY = 0f
+        }
+    }
+    val effectiveDragY = if (isOpen) animatedOffsetY else dismissStartDragY * expandProgress
+    val chromeAlpha = ((expandProgress - 0.25f) / 0.75f).coerceIn(0f, 1f)
 
-    DisposableEffect(view, keepScreenOn) {
+    DisposableEffect(view, keepScreenOn, isOpen) {
         val previous = view.keepScreenOn
-        if (keepScreenOn) {
+        if (keepScreenOn && isOpen) {
             view.keepScreenOn = true
         }
         onDispose {
@@ -600,86 +617,105 @@ internal fun NowPlayingScreen(
         formatDuration(safeDuration)
     }
 
-    BackHandler(onBack = onDismiss)
+    BackHandler(enabled = isOpen) {
+        if (showLyrics) {
+            onShowLyricsChange(false)
+        } else {
+            onDismiss()
+        }
+    }
 
     // Root container intentionally has NO clickable() so empty space never triggers a ripple.
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .offset { IntOffset(0, animatedOffsetY.roundToInt()) }
-            .background(SonoraBg)
-            .pointerInput(onDismiss) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = true)
-                    val touchSlop = viewConfiguration.touchSlop
-                    var pendingDrag = 0f
-                    var draggingSheet = false
-                    var totalDrag = 0f
-                    val completed = verticalDrag(down.id) { change ->
-                        if (change.isConsumed) return@verticalDrag
-                        val delta = change.positionChange().y
-                        if (!draggingSheet) {
-                            pendingDrag += delta
-                            if (pendingDrag > touchSlop) {
-                                draggingSheet = true
-                                totalDrag = (pendingDrag - touchSlop).coerceAtLeast(0f)
-                                dragOffsetY = totalDrag
-                                change.consume()
-                            } else if (pendingDrag < -touchSlop) {
-                                return@verticalDrag
+            .offset { IntOffset(0, effectiveDragY.roundToInt()) }
+            .then(
+                if (isOpen) {
+                    Modifier.pointerInput(onDismiss) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = true)
+                            val touchSlop = viewConfiguration.touchSlop
+                            var pendingDrag = 0f
+                            var draggingSheet = false
+                            var totalDrag = 0f
+                            val completed = verticalDrag(down.id) { change ->
+                                if (change.isConsumed) return@verticalDrag
+                                val delta = change.positionChange().y
+                                if (!draggingSheet) {
+                                    pendingDrag += delta
+                                    if (pendingDrag > touchSlop) {
+                                        draggingSheet = true
+                                        totalDrag = (pendingDrag - touchSlop).coerceAtLeast(0f)
+                                        dragOffsetY = totalDrag
+                                        change.consume()
+                                    } else if (pendingDrag < -touchSlop) {
+                                        return@verticalDrag
+                                    }
+                                } else {
+                                    totalDrag = (totalDrag + delta).coerceAtLeast(0f)
+                                    dragOffsetY = totalDrag
+                                    change.consume()
+                                }
                             }
-                        } else {
-                            totalDrag = (totalDrag + delta).coerceAtLeast(0f)
-                            dragOffsetY = totalDrag
-                            change.consume()
+                            if (completed && draggingSheet && totalDrag > 180f) {
+                                dismissStartDragY = animatedOffsetY
+                                dragOffsetY = 0f
+                                onDismiss()
+                            } else {
+                                dragOffsetY = 0f
+                            }
                         }
                     }
-                    if (completed && draggingSheet && totalDrag > 180f) {
-                        dragOffsetY = 0f
-                        onDismiss()
-                    } else {
-                        dragOffsetY = 0f
+                } else {
+                    Modifier
+                },
+            ),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = expandProgress.coerceIn(0f, 1f) }
+                .background(SonoraBg),
+        ) {
+            if (ambientBackdrop) {
+                Crossfade(
+                    targetState = state.artworkUri,
+                    animationSpec = tween(durationMillis = 480),
+                    label = "ambientBackdrop",
+                    modifier = Modifier.fillMaxSize(),
+                ) { artworkUri ->
+                    if (artworkUri != null) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(artworkUri)
+                                .build(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .blur(72.dp)
+                                .alpha(0.36f),
+                        )
                     }
                 }
-            },
-    ) {
-        if (ambientBackdrop) {
-            Crossfade(
-                targetState = state.artworkUri,
-                animationSpec = tween(durationMillis = 480),
-                label = "ambientBackdrop",
-                modifier = Modifier.fillMaxSize(),
-            ) { artworkUri ->
-                if (artworkUri != null) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(artworkUri)
-                            .build(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .blur(72.dp)
-                            .alpha(0.36f),
-                    )
-                }
-            }
 
-            // Deep vignette overlay matches Sonora ambient backdrop readability.
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                SonoraBg.copy(alpha = 0.62f),
-                                SonoraBg.copy(alpha = 0.74f),
-                                SonoraBg.copy(alpha = 0.90f),
-                                SonoraBg.copy(alpha = 0.98f),
+                // Deep vignette overlay matches Sonora ambient backdrop readability.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    SonoraBg.copy(alpha = 0.62f),
+                                    SonoraBg.copy(alpha = 0.74f),
+                                    SonoraBg.copy(alpha = 0.90f),
+                                    SonoraBg.copy(alpha = 0.98f),
+                                ),
                             ),
                         ),
-                    ),
-            )
+                )
+            }
         }
 
         Column(
@@ -691,7 +727,12 @@ internal fun NowPlayingScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        alpha = chromeAlpha
+                        translationY = (1f - expandProgress) * 20.dp.toPx()
+                    },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(
@@ -771,7 +812,7 @@ internal fun NowPlayingScreen(
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                            onClick = { showLyrics = !showLyrics },
+                            onClick = { onShowLyricsChange(!showLyrics) },
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -796,42 +837,76 @@ internal fun NowPlayingScreen(
                     Box(modifier = Modifier.fillMaxSize()) {
                         if (lyricsProgress < 0.99f) {
                             val coverAlpha = (1f - lyricsProgress * 1.4f).coerceIn(0f, 1f)
+                            val mini = miniArtBounds
+                            val slot = coverSlotBounds
+                            val canFly = mini != null && slot != null && slot.width > 1f && mini.width > 1f
+                            val targetScale = if (canFly) (mini!!.width / slot!!.width).coerceIn(0.05f, 1f) else 1f
+                            val flightScale = targetScale + (1f - targetScale) * expandProgress
+                            val cornerRadiusDp = if (canFly && expandProgress < 0.999f) {
+                                val desiredVisualCorner = 6f + (12f - 6f) * expandProgress
+                                (desiredVisualCorner / flightScale.coerceAtLeast(0.05f)).dp
+                            } else {
+                                12.dp
+                            }
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .graphicsLayer { alpha = coverAlpha },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Surface(
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .aspectRatio(1f)
-                                        .graphicsLayer {
-                                            scaleX = coverScale
-                                            scaleY = coverScale
+                                        .onGloballyPositioned { coords ->
+                                            coverSlotBounds = coords.boundsInRoot()
                                         },
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = SonoraSurface,
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
-                                    shadowElevation = 24.dp,
                                 ) {
-                                    AlbumArt(
-                                        uri = state.artworkUri,
-                                        modifier = Modifier.fillMaxSize(),
-                                        cornerRadius = 12.dp,
-                                        iconSize = 84.dp,
-                                        isActive = true,
-                                    )
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer {
+                                                val effectivePauseScale = 1f + (coverScale - 1f) * expandProgress
+                                                val s = flightScale * effectivePauseScale
+                                                scaleX = s
+                                                scaleY = s
+                                                if (canFly && expandProgress < 0.999f) {
+                                                    val inv = 1f - expandProgress
+                                                    translationX = (mini!!.center.x - slot!!.center.x) * inv
+                                                    translationY = (mini.center.y - slot.center.y) * inv
+                                                } else if (mini != null && slot == null && expandProgress < 0.999f) {
+                                                    alpha = 0f
+                                                } else if (!canFly && expandProgress < 0.999f) {
+                                                    translationY = (1f - expandProgress) * size.height * 0.35f
+                                                    alpha = expandProgress
+                                                }
+                                            },
+                                        shape = RoundedCornerShape(cornerRadiusDp),
+                                        color = SonoraSurface,
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f * expandProgress)),
+                                        shadowElevation = 24.dp * expandProgress,
+                                    ) {
+                                        AlbumArt(
+                                            uri = state.artworkUri,
+                                            modifier = Modifier.fillMaxSize(),
+                                            cornerRadius = cornerRadiusDp,
+                                            iconSize = 84.dp,
+                                            isActive = true,
+                                        )
+                                    }
                                 }
                             }
                         }
 
                         if (lyricsProgress > 0.01f) {
-                            val lyricsAlpha = ((lyricsProgress - 0.15f) / 0.85f).coerceIn(0f, 1f)
+                            val lyricsAlpha = ((lyricsProgress - 0.15f) / 0.85f).coerceIn(0f, 1f) * chromeAlpha
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .graphicsLayer { alpha = lyricsAlpha },
+                                    .graphicsLayer {
+                                        alpha = lyricsAlpha
+                                        translationY = (1f - expandProgress) * 28.dp.toPx()
+                                    },
                             ) {
                                 LyricsDeck(
                                     state = lyricsState,
@@ -851,7 +926,8 @@ internal fun NowPlayingScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .graphicsLayer {
-                                alpha = (1f - lyricsProgress * 1.6f).coerceIn(0f, 1f)
+                                alpha = (1f - lyricsProgress * 1.6f).coerceIn(0f, 1f) * chromeAlpha
+                                translationY = (1f - expandProgress) * 28.dp.toPx()
                             },
                     ) {
                         Spacer(modifier = Modifier.height(22.dp))
@@ -939,7 +1015,10 @@ internal fun NowPlayingScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .alpha(controlsAlpha),
+                            .graphicsLayer {
+                                alpha = controlsAlpha * chromeAlpha
+                                translationY = (1f - expandProgress) * 32.dp.toPx()
+                            },
                     ) {
                     SonoraScrubber(
                         fraction = sliderFraction.coerceIn(0f, 1f),
@@ -1155,7 +1234,7 @@ internal fun NowPlayingScreen(
                 val mediaPlaceable = measurables[0].measure(Constraints.fixed(width, mediaH))
 
                 layout(width, height) {
-                    mediaPlaceable.placeRelative(0, topY)
+                    mediaPlaceable.placeRelative(0, topY, zIndex = if (expandProgress < 0.999f) 2f else 0f)
                     if (visibleTitleH > 0) {
                         titlePlaceable.placeRelative(0, topY + mediaH)
                     }
