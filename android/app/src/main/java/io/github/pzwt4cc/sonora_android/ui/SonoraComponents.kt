@@ -101,7 +101,9 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.isActive
 import uniffi.sonora_ffi.RemoteAlbum
+import io.github.pzwt4cc.sonora_android.data.remotePlaylistPinKey
 import uniffi.sonora_ffi.RemoteArtist
+import uniffi.sonora_ffi.RemotePlaylist
 import uniffi.sonora_ffi.RemoteTrack
 import uniffi.sonora_ffi.SonoraException
 
@@ -452,12 +454,14 @@ internal enum class RemoteSearchTab {
     Tracks,
     Albums,
     Artists,
+    Playlists,
 }
 
 internal fun RemoteSearchTab.title(strings: AppStrings): String = when (this) {
     RemoteSearchTab.Tracks -> strings.libraryTabTracks
     RemoteSearchTab.Albums -> strings.libraryTabAlbums
     RemoteSearchTab.Artists -> strings.libraryTabArtists
+    RemoteSearchTab.Playlists -> strings.libraryTabPlaylists
 }
 
 @DrawableRes
@@ -465,6 +469,7 @@ internal fun RemoteSearchTab.iconRes(): Int = when (this) {
     RemoteSearchTab.Tracks -> R.drawable.ic_sonora_music_note
     RemoteSearchTab.Albums -> R.drawable.ic_sonora_albums
     RemoteSearchTab.Artists -> R.drawable.ic_sonora_artists
+    RemoteSearchTab.Playlists -> R.drawable.ic_sonora_playlists
 }
 
 internal val SonoraTabSpring = spring<Float>(
@@ -500,9 +505,6 @@ internal fun Modifier.slidingTabIndicator(
 @Composable
 private fun RemoteSearchFilterStrip(
     selectedTab: RemoteSearchTab,
-    trackCount: Int,
-    albumCount: Int,
-    artistCount: Int,
     onSelectTab: (RemoteSearchTab) -> Unit,
     pageProgressProvider: (() -> Float)? = null,
     modifier: Modifier = Modifier,
@@ -540,32 +542,26 @@ private fun RemoteSearchFilterStrip(
                     }
                 }
                 val itemColor = lerp(SonoraTextSecondary, SonoraBg, activeFraction)
-                val count = when (tab) {
-                    RemoteSearchTab.Tracks -> trackCount
-                    RemoteSearchTab.Albums -> albumCount
-                    RemoteSearchTab.Artists -> artistCount
-                }
-                val label = if (count > 0) "${tab.title(strings)} ($count)" else tab.title(strings)
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(6.dp))
                         .clickable { onSelectTab(tab) }
-                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                        .padding(vertical = 7.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         Icon(
                             painter = painterResource(tab.iconRes()),
                             contentDescription = null,
                             tint = itemColor,
-                            modifier = Modifier.size(14.dp),
+                            modifier = Modifier.size(15.dp),
                         )
                         Text(
-                            text = label,
+                            text = tab.title(strings),
                             fontSize = 11.sp,
                             fontWeight = if (activeFraction >= 0.5f) FontWeight.SemiBold else FontWeight.Medium,
                             color = itemColor,
@@ -584,6 +580,8 @@ internal fun RemoteLibraryContent(
     tracks: List<RemoteTrack>,
     albums: List<RemoteAlbum> = emptyList(),
     artists: List<RemoteArtist> = emptyList(),
+    playlists: List<RemotePlaylist> = emptyList(),
+    pinnedPlaylistKeys: Set<String> = emptySet(),
     selectedSearchTab: RemoteSearchTab = RemoteSearchTab.Tracks,
     onSelectSearchTab: (RemoteSearchTab) -> Unit = {},
     recentItems: List<RecentlyPlayedCardItem>,
@@ -602,10 +600,12 @@ internal fun RemoteLibraryContent(
     onTrackClick: (Int) -> Unit,
     onAlbumClick: (RemoteAlbum) -> Unit = {},
     onArtistClick: (RemoteArtist) -> Unit = {},
+    onPlaylistClick: (RemotePlaylist) -> Unit = {},
+    onTogglePinPlaylist: (RemotePlaylist) -> Unit = {},
     onTrackMenuClick: ((RemoteTrack) -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
-    val allEmpty = tracks.isEmpty() && (!isSearchActive || (albums.isEmpty() && artists.isEmpty()))
+    val allEmpty = tracks.isEmpty() && (!isSearchActive || (albums.isEmpty() && artists.isEmpty() && playlists.isEmpty()))
     val pagerAttached = isSearchActive && !(isLoading && allEmpty) && !(errorMessage != null && allEmpty)
     val pagerState = rememberPagerState(
         initialPage = selectedSearchTab.ordinal,
@@ -649,9 +649,6 @@ internal fun RemoteLibraryContent(
         if (isSearchActive) {
             RemoteSearchFilterStrip(
                 selectedTab = selectedSearchTab,
-                trackCount = tracks.size,
-                albumCount = albums.size,
-                artistCount = artists.size,
                 onSelectTab = onSelectSearchTab,
                 pageProgressProvider = if (pagerAttached) pagerProgressProvider else null,
             )
@@ -852,6 +849,47 @@ internal fun RemoteLibraryContent(
                                 }
                             }
                         }
+                    
+                        RemoteSearchTab.Playlists -> {
+                            if (playlists.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(bottom = bottomPadding),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = strings.remoteNoSearchResults,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = SonoraTextSecondary,
+                                    )
+                                }
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(bottom = bottomPadding),
+                                ) {
+                                    itemsIndexed(
+                                        playlists,
+                                        key = { _, playlist -> "${playlist.provider}:${playlist.id}" },
+                                    ) { index, playlist ->
+                                        RemotePlaylistRow(
+                                            playlist = playlist,
+                                            isPinned = remotePlaylistPinKey(playlist) in pinnedPlaylistKeys,
+                                            onClick = { onPlaylistClick(playlist) },
+                                            onTogglePin = { onTogglePinPlaylist(playlist) },
+                                        )
+                                        if (index < playlists.lastIndex) {
+                                            HorizontalDivider(
+                                                color = SonoraRowDivider,
+                                                thickness = 0.5.dp,
+                                                modifier = Modifier.padding(horizontal = 14.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1025,6 +1063,75 @@ internal fun RemoteArtistRow(
             tint = SonoraTextMuted,
             modifier = Modifier.size(16.dp),
         )
+    }
+}
+
+@Composable
+internal fun RemotePlaylistRow(
+    playlist: RemotePlaylist,
+    isPinned: Boolean,
+    onClick: () -> Unit,
+    onTogglePin: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    val artworkUri = remember(playlist.artworkUrl) {
+        playlist.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+    }
+    val meta = buildString {
+        if (playlist.subtitle.isNotBlank()) append(playlist.subtitle)
+        if (playlist.trackCount > 0u) {
+            if (isNotEmpty()) append(" · ")
+            append(strings.formatTracksCount(playlist.trackCount.toInt()))
+        }
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AlbumArt(
+            uri = artworkUri,
+            modifier = Modifier.size(44.dp),
+            cornerRadius = 6.dp,
+            iconSize = 20.dp,
+            isActive = false,
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = playlist.title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = SonoraTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (meta.isNotEmpty()) {
+                Text(
+                    text = meta,
+                    fontSize = 12.sp,
+                    color = SonoraTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        IconButton(
+            onClick = onTogglePin,
+            modifier = Modifier.size(34.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_sonora_pin),
+                contentDescription = if (isPinned) strings.unpinAction else strings.pinAction,
+                tint = if (isPinned) SonoraTextPrimary else SonoraTextMuted,
+                modifier = Modifier.size(16.dp),
+            )
+        }
     }
 }
 

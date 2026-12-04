@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uniffi.sonora_ffi.PlaylistRecord
+import uniffi.sonora_ffi.RemoteAlbum
 import uniffi.sonora_ffi.RemotePlaylist
 import uniffi.sonora_ffi.RemoteTrack
 import kotlin.random.Random
@@ -157,6 +158,8 @@ internal fun HomeScreenContent(
     recentRemoteTracks: List<RemoteTrack>,
     remoteLibraryTracks: List<RemoteTrack>,
     remotePlaylists: List<RemotePlaylist>,
+    pinnedRemotePlaylists: List<RemotePlaylist> = emptyList(),
+    pinnedLocalPlaylists: List<PlaylistRecord> = emptyList(),
     remoteLoading: Boolean,
     remotePlaylistsLoading: Boolean,
     remoteError: String?,
@@ -170,8 +173,11 @@ internal fun HomeScreenContent(
     onPlayLocalQueue: (List<LocalTrack>, Int) -> Unit,
     onPlayRemoteQueue: (List<RemoteTrack>, Int) -> Unit,
     onOpenAlbum: (LibraryAlbum) -> Unit,
+    onOpenRemoteAlbum: (RemoteAlbum) -> Unit = {},
     onOpenLocalPlaylist: (PlaylistRecord) -> Unit,
     onOpenRemotePlaylist: (RemotePlaylist) -> Unit,
+    onUnpinRemotePlaylist: (RemotePlaylist) -> Unit = {},
+    onUnpinLocalPlaylist: (PlaylistRecord) -> Unit = {},
     onCreatePlaylist: () -> Unit,
     onOpenLibraryTab: (LibraryTab) -> Unit,
 ) {
@@ -179,7 +185,10 @@ internal fun HomeScreenContent(
     var pickSeed by remember { mutableIntStateOf(0) }
 
     if (showingOnlineLibrary) {
-        val nothingLoaded = remoteLibraryTracks.isEmpty() && remotePlaylists.isEmpty() && recentRemoteTracks.isEmpty()
+        val nothingLoaded = remoteLibraryTracks.isEmpty() &&
+            remotePlaylists.isEmpty() &&
+            recentRemoteTracks.isEmpty() &&
+            pinnedRemotePlaylists.isEmpty()
         if ((remoteLoading || remotePlaylistsLoading) && nothingLoaded) {
             Box(
                 modifier = Modifier
@@ -276,7 +285,12 @@ internal fun HomeScreenContent(
                 .take(15)
         }
 
-        if (recentCards.isEmpty() && remotePlaylists.isEmpty() && !remotePlaylistsLoading && quickPicks.isEmpty()) {
+        if (recentCards.isEmpty() &&
+            pinnedRemotePlaylists.isEmpty() &&
+            remotePlaylists.isEmpty() &&
+            !remotePlaylistsLoading &&
+            quickPicks.isEmpty()
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -306,6 +320,16 @@ internal fun HomeScreenContent(
                         nowPlayingId = nowPlayingId,
                         onItemClick = { idx -> onPlayRemoteQueue(recentRemoteTracks, idx) },
                         showBottomDivider = false,
+                    )
+                }
+            }
+
+            if (pinnedRemotePlaylists.isNotEmpty()) {
+                item(key = "home_remote_pinned") {
+                    PinnedRemotePlaylistsShelf(
+                        playlists = pinnedRemotePlaylists,
+                        onPlaylistClick = onOpenRemotePlaylist,
+                        onUnpinClick = onUnpinRemotePlaylist,
                     )
                 }
             }
@@ -345,7 +369,18 @@ internal fun HomeScreenContent(
                 item(key = "home_remote_albums") {
                     RemoteAlbumsShelf(
                         albums = remoteAlbums,
-                        onAlbumClick = { album -> onPlayRemoteQueue(album.tracks, 0) },
+                        onAlbumClick = { album ->
+                            onOpenRemoteAlbum(
+                                RemoteAlbum(
+                                    id = "",
+                                    title = album.title,
+                                    artist = album.artist,
+                                    year = null,
+                                    artworkUrl = album.artworkUri?.toString(),
+                                    provider = album.tracks.firstOrNull()?.provider.orEmpty(),
+                                ),
+                            )
+                        },
                     )
                 }
             }
@@ -394,6 +429,18 @@ internal fun HomeScreenContent(
                     nowPlayingId = nowPlayingId,
                     onItemClick = { idx -> onPlayLocalQueue(recentLocalTracks, idx) },
                     showBottomDivider = false,
+                )
+            }
+        }
+
+        if (pinnedLocalPlaylists.isNotEmpty()) {
+            item(key = "home_local_pinned") {
+                PinnedLocalPlaylistsShelf(
+                    playlists = pinnedLocalPlaylists,
+                    trackByUri = trackByUri,
+                    trackById = trackById,
+                    onPlaylistClick = onOpenLocalPlaylist,
+                    onUnpinClick = onUnpinLocalPlaylist,
                 )
             }
         }
@@ -505,6 +552,75 @@ private fun HomeSectionHeader(
 }
 
 @Composable
+private fun PinnedRemotePlaylistsShelf(
+    playlists: List<RemotePlaylist>,
+    onPlaylistClick: (RemotePlaylist) -> Unit,
+    onUnpinClick: (RemotePlaylist) -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        HomeSectionHeader(title = strings.pinnedSectionTitle)
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(playlists, key = { "pin:${it.provider}:${it.id}" }) { playlist ->
+                val artworkUri = remember(playlist.artworkUrl) {
+                    playlist.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+                }
+                val subtitle = when {
+                    playlist.trackCount > 0u -> strings.formatTracksCount(playlist.trackCount.toInt())
+                    playlist.subtitle.isNotBlank() -> playlist.subtitle
+                    else -> strings.playlistDetailTitle
+                }
+                ShelfSquareCard(
+                    title = playlist.title,
+                    subtitle = subtitle,
+                    artworkUri = artworkUri,
+                    onClick = { onPlaylistClick(playlist) },
+                    onUnpinClick = { onUnpinClick(playlist) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PinnedLocalPlaylistsShelf(
+    playlists: List<PlaylistRecord>,
+    trackByUri: Map<String, LocalTrack>,
+    trackById: Map<String, LocalTrack>,
+    onPlaylistClick: (PlaylistRecord) -> Unit,
+    onUnpinClick: (PlaylistRecord) -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        HomeSectionHeader(title = strings.pinnedSectionTitle)
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(playlists, key = { "pin_local:${it.id}" }) { playlist ->
+                val resolved = resolvePlaylistTracks(playlist, trackByUri, trackById)
+                ShelfSquareCard(
+                    title = playlist.name,
+                    subtitle = strings.formatTracksCount(resolved.size),
+                    artworkUri = resolved.firstOrNull()?.albumArtUri,
+                    onClick = { onPlaylistClick(playlist) },
+                    onUnpinClick = { onUnpinClick(playlist) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun RemotePlaylistsShelf(
     playlists: List<RemotePlaylist>,
     isLoading: Boolean,
@@ -602,7 +718,9 @@ private fun ShelfSquareCard(
     subtitle: String,
     artworkUri: Uri?,
     onClick: () -> Unit,
+    onUnpinClick: (() -> Unit)? = null,
 ) {
+    val strings = LocalAppStrings.current
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = SonoraPopover,
@@ -616,15 +734,39 @@ private fun ShelfSquareCard(
             modifier = Modifier.padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            AlbumArt(
-                uri = artworkUri,
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1f),
-                cornerRadius = 8.dp,
-                iconSize = 28.dp,
-                isActive = false,
-            )
+            ) {
+                AlbumArt(
+                    uri = artworkUri,
+                    modifier = Modifier.fillMaxSize(),
+                    cornerRadius = 8.dp,
+                    iconSize = 28.dp,
+                    isActive = false,
+                )
+                if (onUnpinClick != null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(5.dp)
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(SonoraBg.copy(alpha = 0.78f))
+                            .border(1.dp, SonoraBorder, CircleShape)
+                            .clickable(onClick = onUnpinClick),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_sonora_pin),
+                            contentDescription = strings.unpinAction,
+                            tint = SonoraTextPrimary,
+                            modifier = Modifier.size(12.dp),
+                        )
+                    }
+                }
+            }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = title,

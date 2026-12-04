@@ -531,6 +531,7 @@ internal fun AlbumDetailView(
     onPlayAll: () -> Unit,
     onTrackClick: (Int) -> Unit,
     onTrackMenuClick: (LocalTrack) -> Unit,
+    onArtistClick: ((String) -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     Column(modifier = Modifier.fillMaxSize()) {
@@ -574,13 +575,49 @@ internal fun AlbumDetailView(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text(
-                            text = "${album.artist} · ${strings.formatTracksCount(album.tracks.size)}",
-                            fontSize = 13.sp,
-                            color = SonoraTextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .then(
+                                        if (onArtistClick != null && album.artist.isNotBlank()) {
+                                            Modifier.clickable { onArtistClick(album.artist) }
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    .padding(vertical = 1.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = album.artist,
+                                    fontSize = 13.sp,
+                                    color = if (onArtistClick != null) SonoraTextPrimary.copy(alpha = 0.85f) else SonoraTextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                if (onArtistClick != null && album.artist.isNotBlank()) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_sonora_chevron_right),
+                                        contentDescription = strings.goToArtistAction,
+                                        tint = SonoraTextMuted,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = " · ${strings.formatTracksCount(album.tracks.size)}",
+                                fontSize = 13.sp,
+                                color = SonoraTextSecondary,
+                                maxLines = 1,
+                            )
+                        }
                         Spacer(modifier = Modifier.height(2.dp))
                         PlayAllButton(onClick = onPlayAll)
                     }
@@ -693,6 +730,7 @@ internal fun ArtistDetailView(
 internal fun PlaylistDetailView(
     playlist: PlaylistRecord,
     tracks: List<LocalTrack>,
+    isPinned: Boolean = false,
     nowPlayingId: String?,
     isPlaying: Boolean,
     showTrackNumbers: Boolean,
@@ -701,6 +739,7 @@ internal fun PlaylistDetailView(
     bottomPadding: Dp,
     onBack: () -> Unit,
     onPlayAll: () -> Unit,
+    onTogglePin: (() -> Unit)? = null,
     onDeletePlaylist: () -> Unit,
     onTrackClick: (Int) -> Unit,
     onRemoveTrack: (LocalTrack) -> Unit,
@@ -711,16 +750,34 @@ internal fun PlaylistDetailView(
             title = strings.playlistDetailTitle,
             onBack = onBack,
             trailingAction = {
-                IconButton(
-                    onClick = onDeletePlaylist,
-                    modifier = Modifier.size(36.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_sonora_trash),
-                        contentDescription = strings.deletePlaylistDesc,
-                        tint = SonoraTextSecondary,
-                        modifier = Modifier.size(18.dp),
-                    )
+                    if (onTogglePin != null) {
+                        IconButton(
+                            onClick = onTogglePin,
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_sonora_pin),
+                                contentDescription = if (isPinned) strings.unpinAction else strings.pinAction,
+                                tint = if (isPinned) SonoraTextPrimary else SonoraTextSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onDeletePlaylist,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_sonora_trash),
+                            contentDescription = strings.deletePlaylistDesc,
+                            tint = SonoraTextSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             },
         )
@@ -823,6 +880,7 @@ internal fun PlaylistDetailView(
 internal fun RemotePlaylistDetailView(
     dataDir: String,
     playlist: RemotePlaylist,
+    isPinned: Boolean = false,
     nowPlayingId: String?,
     isPlaying: Boolean,
     resolvingTrackId: String?,
@@ -831,6 +889,7 @@ internal fun RemotePlaylistDetailView(
     showCovers: Boolean,
     bottomPadding: Dp,
     onBack: () -> Unit,
+    onTogglePin: (() -> Unit)? = null,
     onPlayTrack: (List<RemoteTrack>, Int) -> Unit,
     onTrackMenuClick: ((RemoteTrack) -> Unit)? = null,
 ) {
@@ -860,7 +919,25 @@ internal fun RemotePlaylistDetailView(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        DetailTopBar(title = strings.playlistDetailTitle, onBack = onBack)
+        DetailTopBar(
+            title = strings.playlistDetailTitle,
+            onBack = onBack,
+            trailingAction = onTogglePin?.let { toggle ->
+                {
+                    IconButton(
+                        onClick = toggle,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_sonora_pin),
+                            contentDescription = if (isPinned) strings.unpinAction else strings.pinAction,
+                            tint = if (isPinned) SonoraTextPrimary else SonoraTextSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            },
+        )
         HorizontalDivider(color = SonoraRowDivider, thickness = 1.dp)
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -1026,6 +1103,7 @@ internal fun RemoteAlbumDetailView(
     bottomPadding: Dp,
     onBack: () -> Unit,
     onPlayTrack: (List<RemoteTrack>, Int) -> Unit,
+    onArtistClick: ((String) -> Unit)? = null,
     onTrackMenuClick: ((RemoteTrack) -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
@@ -1094,25 +1172,61 @@ internal fun RemoteAlbumDetailView(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        val meta = buildString {
-                            if (album.artist.isNotBlank()) append(album.artist)
-                            album.year?.let { y ->
-                                if (isNotEmpty()) append(" · ")
-                                append(y)
-                            }
+                        val tailMeta = buildString {
+                            album.year?.let { y -> append(y) }
                             if (tracks.isNotEmpty()) {
                                 if (isNotEmpty()) append(" · ")
                                 append(strings.formatTracksCount(tracks.size))
                             }
                         }
-                        if (meta.isNotEmpty()) {
-                            Text(
-                                text = meta,
-                                fontSize = 13.sp,
-                                color = SonoraTextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                        if (album.artist.isNotBlank() || tailMeta.isNotEmpty()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                if (album.artist.isNotBlank()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f, fill = false)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .then(
+                                                if (onArtistClick != null) {
+                                                    Modifier.clickable { onArtistClick(album.artist) }
+                                                } else {
+                                                    Modifier
+                                                },
+                                            )
+                                            .padding(vertical = 1.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = album.artist,
+                                            fontSize = 13.sp,
+                                            color = if (onArtistClick != null) SonoraTextPrimary.copy(alpha = 0.85f) else SonoraTextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        if (onArtistClick != null) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_sonora_chevron_right),
+                                                contentDescription = strings.goToArtistAction,
+                                                tint = SonoraTextMuted,
+                                                modifier = Modifier.size(13.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                if (tailMeta.isNotEmpty()) {
+                                    Text(
+                                        text = if (album.artist.isNotBlank()) " · $tailMeta" else tailMeta,
+                                        fontSize = 13.sp,
+                                        color = SonoraTextSecondary,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
                         }
                         if (tracks.isNotEmpty()) {
                             Spacer(modifier = Modifier.height(2.dp))
@@ -1619,6 +1733,8 @@ internal fun AddToPlaylistDialog(
     onCreateNewClick: () -> Unit,
     onPlayNext: (() -> Unit)? = null,
     onAddToQueue: (() -> Unit)? = null,
+    onGoToArtist: (() -> Unit)? = null,
+    onGoToAlbum: (() -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     val trackUri = track.contentUri.toString()
@@ -1663,6 +1779,20 @@ internal fun AddToPlaylistDialog(
                         iconRes = R.drawable.ic_sonora_plus,
                         label = strings.addToQueueAction,
                         onClick = onAddToQueue,
+                    )
+                }
+                if (onGoToArtist != null) {
+                    DialogActionRow(
+                        iconRes = R.drawable.ic_sonora_artists,
+                        label = strings.goToArtistAction,
+                        onClick = onGoToArtist,
+                    )
+                }
+                if (onGoToAlbum != null) {
+                    DialogActionRow(
+                        iconRes = R.drawable.ic_sonora_albums,
+                        label = strings.goToAlbumAction,
+                        onClick = onGoToAlbum,
                     )
                 }
                 Surface(

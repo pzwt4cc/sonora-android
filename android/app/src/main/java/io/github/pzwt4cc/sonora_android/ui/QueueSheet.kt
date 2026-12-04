@@ -465,6 +465,8 @@ internal fun RemoteTrackActionsDialog(
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
     onStartRadio: (() -> Unit)?,
+    onGoToArtist: (() -> Unit)? = null,
+    onGoToAlbum: (() -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     AlertDialog(
@@ -509,6 +511,20 @@ internal fun RemoteTrackActionsDialog(
                         iconRes = R.drawable.ic_sonora_shuffle,
                         label = strings.startRadioAction,
                         onClick = onStartRadio,
+                    )
+                }
+                if (onGoToArtist != null) {
+                    DialogActionRow(
+                        iconRes = R.drawable.ic_sonora_artists,
+                        label = strings.goToArtistAction,
+                        onClick = onGoToArtist,
+                    )
+                }
+                if (onGoToAlbum != null) {
+                    DialogActionRow(
+                        iconRes = R.drawable.ic_sonora_albums,
+                        label = strings.goToAlbumAction,
+                        onClick = onGoToAlbum,
                     )
                 }
             }

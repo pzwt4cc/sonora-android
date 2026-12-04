@@ -414,6 +414,8 @@ internal fun NowPlayingScreen(
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onOpenQueue: () -> Unit = {},
+    onArtistClick: (() -> Unit)? = null,
+    onAlbumClick: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -860,13 +862,68 @@ internal fun NowPlayingScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text(
-                                text = state.artist,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = SonoraTextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .then(
+                                        if (onArtistClick != null) {
+                                            Modifier.clickable(onClick = onArtistClick)
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    .padding(vertical = 1.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = state.artist,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = SonoraTextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                if (onArtistClick != null) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_sonora_chevron_right),
+                                        contentDescription = LocalAppStrings.current.goToArtistAction,
+                                        tint = SonoraTextMuted,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            }
+                            if (state.album.isNotBlank() && onAlbumClick != null) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .clickable(onClick = onAlbumClick)
+                                        .padding(vertical = 1.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_sonora_albums),
+                                        contentDescription = null,
+                                        tint = SonoraTextMuted,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                    Text(
+                                        text = state.album,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = SonoraTextMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_sonora_chevron_right),
+                                        contentDescription = LocalAppStrings.current.goToAlbumAction,
+                                        tint = SonoraTextMuted,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                }
+                            }
                         }
 
                         Spacer(modifier = Modifier.height(16.dp))
