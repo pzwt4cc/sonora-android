@@ -79,9 +79,7 @@ jobs:
             "ndk;27.2.12479018"
 
       - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@master
-        with:
-          targets: aarch64-linux-android
+        run: rustup toolchain install && rustup target add aarch64-linux-android
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
