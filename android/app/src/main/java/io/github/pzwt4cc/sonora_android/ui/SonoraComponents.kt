@@ -22,6 +22,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -63,8 +67,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -86,8 +92,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -104,6 +116,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import uniffi.sonora_ffi.RemoteAlbum
 import io.github.pzwt4cc.sonora_android.data.remoteAlbumPinKey
 import io.github.pzwt4cc.sonora_android.data.remotePlaylistPinKey
@@ -1485,12 +1498,83 @@ internal fun MiniPlayer(
     artworkAlphaProvider: () -> Float = { 1f },
     onArtworkBoundsChanged: ((Rect) -> Unit)? = null,
     onOpenNowPlaying: () -> Unit,
+    onDismiss: () -> Unit,
     onPrevious: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val dismissDistancePx = with(density) { 40.dp.toPx() }
+    val snapBackAnim = remember(state.mediaId) { Animatable(0f) }
+    var isDragging by remember(state.mediaId) { mutableStateOf(false) }
+    var dragOffsetY by remember(state.mediaId) { mutableFloatStateOf(0f) }
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
+    val currentOffsetY = if (isDragging) dragOffsetY else snapBackAnim.value
+
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .offset { IntOffset(0, currentOffsetY.roundToInt()) }
+            .graphicsLayer {
+                alpha = (1f - (currentOffsetY / (dismissDistancePx * 2f))).coerceIn(0.25f, 1f)
+            }
+            .pointerInput(state.mediaId) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = true)
+                    val touchSlop = viewConfiguration.touchSlop
+                    val velocityTracker = VelocityTracker()
+                    var pendingDrag = 0f
+                    var dragging = false
+                    var totalDrag = 0f
+                    val completed = verticalDrag(down.id) { change ->
+                        val delta = change.positionChange().y
+                        if (!dragging) {
+                            pendingDrag += delta
+                            if (pendingDrag > touchSlop) {
+                                val baseDrag = snapBackAnim.value
+                                scope.launch { snapBackAnim.stop() }
+                                dragging = true
+                                isDragging = true
+                                totalDrag = (baseDrag + pendingDrag - touchSlop).coerceAtLeast(0f)
+                                dragOffsetY = totalDrag
+                                velocityTracker.addPosition(change.uptimeMillis, Offset(0f, totalDrag))
+                                change.consume()
+                            } else if (pendingDrag < -touchSlop) {
+                                return@verticalDrag
+                            }
+                        } else {
+                            totalDrag = (totalDrag + delta).coerceAtLeast(0f)
+                            dragOffsetY = totalDrag
+                            velocityTracker.addPosition(change.uptimeMillis, Offset(0f, totalDrag))
+                            change.consume()
+                        }
+                    }
+                    val velocityY = velocityTracker.calculateVelocity().y
+                    if (completed && dragging && (totalDrag > dismissDistancePx || (totalDrag > dismissDistancePx * 0.35f && velocityY > 600f))) {
+                        isDragging = false
+                        dragOffsetY = 0f
+                        currentOnDismiss()
+                    } else if (dragging && totalDrag > 0f) {
+                        val startY = totalDrag
+                        scope.launch {
+                            snapBackAnim.snapTo(startY)
+                            isDragging = false
+                            dragOffsetY = 0f
+                            snapBackAnim.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow,
+                                ),
+                            )
+                        }
+                    } else {
+                        isDragging = false
+                        dragOffsetY = 0f
+                    }
+                }
+            },
         shape = RoundedCornerShape(12.dp),
         color = SonoraPopover,
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),

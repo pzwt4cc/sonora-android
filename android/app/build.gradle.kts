@@ -18,6 +18,13 @@ val appVersionCode = providers.gradleProperty("sonoraVersionCode").map(String::t
 
 val buildRustLib = tasks.register<Exec>("buildRustLib") {
     workingDir = repoRoot
+    environment(
+        "CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS",
+        listOfNotNull(
+            System.getenv("CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS")?.takeIf { it.isNotBlank() },
+            "-C link-arg=-Wl,-z,max-page-size=16384",
+        ).joinToString(" "),
+    )
     val args = mutableListOf(
         "cargo", "build",
         "-p", "sonora-ffi",
@@ -82,11 +89,15 @@ android {
                 storePassword = System.getenv("SONORA_KEYSTORE_PASSWORD")
                 keyAlias = System.getenv("SONORA_KEY_ALIAS")
                 keyPassword = System.getenv("SONORA_KEY_PASSWORD")
+                enableV3Signing = true
             }
         }
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+        }
         release {
             isMinifyEnabled = false
             signingConfigs.findByName("release")?.let { signingConfig = it }

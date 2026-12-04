@@ -766,9 +766,28 @@ private fun SonoraLibraryScreen() {
         upNextLoading = false
     }
 
-    fun playQueue(queue: List<LocalTrack>, startIndex: Int) {
+    fun playQueue(
+        queue: List<LocalTrack>,
+        startIndex: Int,
+        toggleIfCurrent: Boolean = false,
+    ) {
         val mediaController = controller ?: return
         if (queue.isEmpty() || startIndex !in queue.indices) return
+        if (toggleIfCurrent &&
+            activeRemoteQueue.isEmpty() &&
+            mediaController.mediaItemCount > 0 &&
+            nowPlaying?.mediaId == queue[startIndex].id.toString()
+        ) {
+            if (mediaController.isPlaying) {
+                mediaController.pause()
+            } else {
+                if (mediaController.playbackState == Player.STATE_ENDED) {
+                    mediaController.seekTo(0L)
+                }
+                mediaController.play()
+            }
+            return
+        }
         remotePlayJob?.cancel()
         resolvingRemoteTrackId = null
         activeRemoteQueue = emptyList()
@@ -794,10 +813,33 @@ private fun SonoraLibraryScreen() {
         queue: List<RemoteTrack>,
         startIndex: Int,
         preserveBase: Boolean = false,
+        toggleIfCurrent: Boolean = false,
     ) {
         val mediaController = controller ?: return
         if (queue.isEmpty() || startIndex !in queue.indices) return
         val track = queue[startIndex]
+        if (toggleIfCurrent) {
+            if (resolvingRemoteTrackId == track.id && remotePlayJob?.isActive == true) {
+                return
+            }
+            val currentRemote = activeRemoteQueue.getOrNull(activeRemoteIndex)
+            if (currentRemote != null &&
+                currentRemote.id == track.id &&
+                currentRemote.provider == track.provider &&
+                nowPlaying?.mediaId == track.id &&
+                mediaController.mediaItemCount > 0
+            ) {
+                if (mediaController.isPlaying) {
+                    mediaController.pause()
+                } else {
+                    if (mediaController.playbackState == Player.STATE_ENDED) {
+                        mediaController.seekTo(0L)
+                    }
+                    mediaController.play()
+                }
+                return
+            }
+        }
         remotePlayJob?.cancel()
         if (!preserveBase) {
             remoteBaseQueue = queue
@@ -952,6 +994,30 @@ private fun SonoraLibraryScreen() {
             Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
             Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
             else -> Player.REPEAT_MODE_OFF
+        }
+    }
+
+    fun dismissActiveTrack() {
+        remotePlayJob?.cancel()
+        remotePlayJob = null
+        resolvingRemoteTrackId = null
+        activeRemoteQueue = emptyList()
+        remoteBaseQueue = emptyList()
+        activeRemoteIndex = -1
+        upNextSeedId = null
+        upNextTracks = emptyList()
+        upNextLoading = false
+        showNowPlaying = false
+        showNowPlayingLyrics = false
+        showQueue = false
+        isPlaying = false
+        nowPlaying = null
+        positionMs = 0L
+        durationMs = 0L
+        controller?.let { mc ->
+            mc.stop()
+            mc.clearMediaItems()
+            localQueueVersion++
         }
     }
 
@@ -1375,7 +1441,7 @@ private fun SonoraLibraryScreen() {
                     onTogglePin = { togglePinLocalAlbum(detailAlbum) },
                     onPlayAll = { playQueue(detailAlbum.tracks, 0) },
                     onShuffleAll = { playQueueShuffled(detailAlbum.tracks) },
-                    onTrackClick = { idx -> playQueue(detailAlbum.tracks, idx) },
+                    onTrackClick = { idx -> playQueue(detailAlbum.tracks, idx, toggleIfCurrent = true) },
                     onTrackMenuClick = { track -> trackForPlaylistDialog = track },
                     onArtistClick = { artistName -> openLocalArtist(artistName) },
                 )
@@ -1390,7 +1456,7 @@ private fun SonoraLibraryScreen() {
                     bottomPadding = listBottomPadding,
                     onBack = { detailStack = detailStack.dropLast(1) },
                     onPlayAll = { playQueue(detailArtist.tracks, 0) },
-                    onTrackClick = { idx -> playQueue(detailArtist.tracks, idx) },
+                    onTrackClick = { idx -> playQueue(detailArtist.tracks, idx, toggleIfCurrent = true) },
                     onTrackMenuClick = { track -> trackForPlaylistDialog = track },
                 )
             } else if (detailPlaylist != null) {
@@ -1421,7 +1487,7 @@ private fun SonoraLibraryScreen() {
                             }
                         }
                     },
-                    onTrackClick = { idx -> playQueue(plTracks, idx) },
+                    onTrackClick = { idx -> playQueue(plTracks, idx, toggleIfCurrent = true) },
                     onRemoveTrack = { track ->
                         scope.launch {
                             withContext(Dispatchers.IO) {
@@ -1446,7 +1512,7 @@ private fun SonoraLibraryScreen() {
                     bottomPadding = listBottomPadding,
                     onBack = { detailStack = detailStack.dropLast(1) },
                     onTogglePin = { togglePinRemotePlaylist(detailRemotePlaylist) },
-                    onPlayTrack = { queue, idx -> playRemoteTrack(queue, idx) },
+                    onPlayTrack = { queue, idx -> playRemoteTrack(queue, idx, toggleIfCurrent = true) },
                     onShufflePlay = { queue -> playRemoteQueueShuffled(queue) },
                     onTrackMenuClick = { track -> remoteTrackForMenu = track },
                 )
@@ -1469,7 +1535,7 @@ private fun SonoraLibraryScreen() {
                     } else {
                         null
                     },
-                    onPlayTrack = { queue, idx -> playRemoteTrack(queue, idx) },
+                    onPlayTrack = { queue, idx -> playRemoteTrack(queue, idx, toggleIfCurrent = true) },
                     onShufflePlay = { queue -> playRemoteQueueShuffled(queue) },
                     onArtistClick = { artistName ->
                         openRemoteArtist(artistName, detailRemoteAlbum.provider)
@@ -1488,7 +1554,7 @@ private fun SonoraLibraryScreen() {
                     showCovers = settings.showListCovers,
                     bottomPadding = listBottomPadding,
                     onBack = { detailStack = detailStack.dropLast(1) },
-                    onPlayTrack = { queue, idx -> playRemoteTrack(queue, idx) },
+                    onPlayTrack = { queue, idx -> playRemoteTrack(queue, idx, toggleIfCurrent = true) },
                     onAlbumClick = { alb -> detailStack = detailStack + LibraryDetail.RemoteAlbum(alb) },
                     onTrackMenuClick = { track -> remoteTrackForMenu = track },
                 )
@@ -1566,8 +1632,8 @@ private fun SonoraLibraryScreen() {
                             isPlaying = isPlaying,
                             bottomPadding = listBottomPadding,
                             onRetryRemote = { remoteRefreshNonce++ },
-                            onPlayLocalQueue = { queue, idx -> playQueue(queue, idx) },
-                            onPlayRemoteQueue = { queue, idx -> playRemoteTrack(queue, idx) },
+                            onPlayLocalQueue = { queue, idx -> playQueue(queue, idx, toggleIfCurrent = true) },
+                            onPlayRemoteQueue = { queue, idx -> playRemoteTrack(queue, idx, toggleIfCurrent = true) },
                             onOpenAlbum = { album -> detailStack = listOf(LibraryDetail.Album(album.key)) },
                             onOpenRemoteAlbum = { album ->
                                 if (album.id.isNotBlank()) {
@@ -1636,10 +1702,10 @@ private fun SonoraLibraryScreen() {
                                 }
                             },
                             onRecentTrackClick = { idx ->
-                                playRemoteTrack(recentRemoteTracks, idx)
+                                playRemoteTrack(recentRemoteTracks, idx, toggleIfCurrent = true)
                             },
                             onTrackClick = { idx ->
-                                playRemoteTrack(displayedRemoteTracks, idx)
+                                playRemoteTrack(displayedRemoteTracks, idx, toggleIfCurrent = true)
                             },
                             onAlbumClick = { album ->
                                 detailStack = detailStack + LibraryDetail.RemoteAlbum(album)
@@ -1688,7 +1754,7 @@ private fun SonoraLibraryScreen() {
                                         showCover = settings.showListCovers,
                                         isCurrent = isCurrent,
                                         isPlaying = isCurrent && isPlaying,
-                                        onClick = { playQueue(filteredTracks, index) },
+                                        onClick = { playQueue(filteredTracks, index, toggleIfCurrent = true) },
                                         onMenuClick = { trackForPlaylistDialog = track },
                                     )
                                     if (index < filteredTracks.lastIndex) {
@@ -1756,7 +1822,7 @@ private fun SonoraLibraryScreen() {
                                                     RecentlyPlayedSection(
                                                         items = recentCards,
                                                         nowPlayingId = nowPlaying?.mediaId,
-                                                        onItemClick = { idx -> playQueue(recentTracks, idx) },
+                                                        onItemClick = { idx -> playQueue(recentTracks, idx, toggleIfCurrent = true) },
                                                     )
                                                 }
                                             }
@@ -1770,7 +1836,7 @@ private fun SonoraLibraryScreen() {
                                                     showCover = settings.showListCovers,
                                                     isCurrent = isCurrent,
                                                     isPlaying = isCurrent && isPlaying,
-                                                    onClick = { playQueue(filteredTracks, index) },
+                                                    onClick = { playQueue(filteredTracks, index, toggleIfCurrent = true) },
                                                     onMenuClick = { trackForPlaylistDialog = track },
                                                 )
                                                 if (index < filteredTracks.lastIndex) {
@@ -1888,6 +1954,7 @@ private fun SonoraLibraryScreen() {
                                 }
                             },
                             onOpenNowPlaying = { showNowPlaying = true },
+                            onDismiss = ::dismissActiveTrack,
                             onPrevious = ::skipPreviousTrack,
                             onTogglePlayPause = {
                                 val mc = controller ?: return@MiniPlayer

@@ -61,17 +61,19 @@
 
 ## Features
 
-- **Local & Streaming Sources**: Play local device audio (`MediaStore`) or connect **YouTube Music**, **TIDAL**, **Subsonic**, **Jellyfin**, and **Plex** through the shared Rust core ([`crates/sonora-ffi`](crates/sonora-ffi)).
-- **Filtered Search & Pinning**: Search and filter by **Tracks**, **Albums**, **Artists**, and **Playlists**, jump straight to artist/album pages, and pin albums or playlists to Home.
-- **Fullscreen Player & Synced Lyrics**: Ambient blurred backdrop, dynamic accent colors extracted from cover art, smooth expand/collapse cover transition into the mini-player, queue management, shuffle/repeat, and word/line-synced lyrics via LRCLIB.
-- **Native Android Playback**: Foreground `Media3` / `ExoPlayer` service with lockscreen/notification media controls, pause-on-disconnect, and 21 UI languages (including RTL support).
+- **Local & Streaming Sources**: Play local audio (`MediaStore`) or connect **YouTube Music**, **TIDAL**, **Subsonic**, **Jellyfin**, and **Plex** via [`crates/sonora-ffi`](crates/sonora-ffi).
+- **Search & Pinning**: Filter by **Tracks**, **Albums**, **Artists**, and **Playlists**, open artist/album pages, and pin favorites to Home.
+- **Fullscreen Player & Lyrics**: Ambient cover backdrop, dynamic cover accents, smooth mini-player transitions (with swipe-down to close), queue controls, and synced LRCLIB lyrics.
+- **Native Playback**: Foreground `Media3` / `ExoPlayer` service, media notification controls, pause-on-disconnect, in-app GitHub updates, and 21 languages (including RTL).
 
 ## Download & Compatibility
 
-Download the `.apk` file (`sonora-android-v*-arm64-v8a.apk`) from [Releases](https://github.com/pzwt4cc/sonora-android/releases) — skip the `.apk.sha256` file unless you want to verify the checksum.
+Download `sonora-android-v*-arm64-v8a.apk` from [Releases](https://github.com/pzwt4cc/sonora-android/releases) (skip `.apk.sha256` unless verifying checksums).
 
-- **Supported Android versions**: **Android 8.0 Oreo through Android 15+** (API 26–35+). A single APK covers all of these versions; Android 7.1 and older are not supported.
-- **CPU architecture**: `arm64-v8a` (64-bit ARM — most smartphones from ~2017–2018 onward; 32-bit `armeabi-v7a` and `x86_64` emulators are not supported).
+| Requirement      | Supported                                                                                       |
+| ---------------- | ----------------------------------------------------------------------------------------------- |
+| **Android**      | **8.0 Oreo – 16+** (API 26+, single APK; 7.1 and older unsupported)                             |
+| **Architecture** | **`arm64-v8a`** (64-bit ARM, 16 KB page-aligned; 32-bit `armeabi-v7a` and `x86_64` unsupported) |
 
 ## Building from source
 
