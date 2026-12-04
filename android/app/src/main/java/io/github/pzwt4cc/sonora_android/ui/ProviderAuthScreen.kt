@@ -4,6 +4,7 @@ import io.github.pzwt4cc.sonora_android.R
 import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -62,12 +63,18 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -266,7 +273,7 @@ internal fun ProviderAuthScreen(
                     },
                 )
                 MusicProviderOption.Tidal,
-                MusicProviderOption.Plex -> ChallengeWebSignInContent(
+                MusicProviderOption.Plex -> ChallengeBrowserSignInContent(
                     provider = provider,
                     dataDir = dataDir,
                     onSuccess = onSuccess,
@@ -618,18 +625,28 @@ private fun YoutubeChannelPickerDialog(
     )
 }
 
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun ChallengeWebSignInContent(
+private fun ChallengeBrowserSignInContent(
     provider: MusicProviderOption,
     dataDir: String,
     onSuccess: () -> Unit,
 ) {
     val strings = LocalAppStrings.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var challenge by remember(provider) { mutableStateOf<AuthStartChallenge?>(null) }
     var errorMessage by remember(provider) { mutableStateOf<String?>(null) }
-    var pageProgress by remember { mutableIntStateOf(0) }
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var autoOpenedUrl by remember(provider) { mutableStateOf<String?>(null) }
+    val resumeTrigger = remember(provider) { Channel<Unit>(Channel.CONFLATED) }
+
+    fun openExternalBrowser(url: String) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            context.startActivity(intent)
+        }.onFailure { err ->
+            errorMessage = err.localizedMessage ?: "Cannot open browser"
+        }
+    }
 
     LaunchedEffect(provider) {
         val started = withContext(Dispatchers.IO) {
@@ -646,11 +663,32 @@ private fun ChallengeWebSignInContent(
         }
     }
 
+    LaunchedEffect(challenge?.authUrl) {
+        val authUrl = challenge?.authUrl ?: return@LaunchedEffect
+        if (autoOpenedUrl != authUrl) {
+            autoOpenedUrl = authUrl
+            openExternalBrowser(authUrl)
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, challenge) {
+        if (challenge == null) return@DisposableEffect onDispose {}
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                resumeTrigger.trySend(Unit)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     LaunchedEffect(challenge) {
         val active = challenge ?: return@LaunchedEffect
         val intervalMs = (active.intervalSecs.toLong().coerceAtLeast(1L)) * 1000L
         while (isActive) {
-            delay(intervalMs)
+            withTimeoutOrNull(intervalMs) {
+                resumeTrigger.receive()
+            }
             val polled = withContext(Dispatchers.IO) {
                 when (provider) {
                     MusicProviderOption.Tidal -> pollTidalDeviceAuth(dataDir, active.pollId)
@@ -659,7 +697,6 @@ private fun ChallengeWebSignInContent(
                 }
             } ?: break
             if (polled.ok) {
-                clearSonoraWebViewData(webViewRef)
                 onSuccess()
                 break
             } else if (!polled.pending) {
@@ -669,84 +706,103 @@ private fun ChallengeWebSignInContent(
         }
     }
 
-    DisposableEffect(provider) {
-        onDispose { clearSonoraWebViewData(webViewRef) }
-    }
-
     Column(modifier = Modifier.fillMaxSize()) {
         val active = challenge
-        if (active == null && errorMessage == null) {
+        if (errorMessage == null) {
             LinearProgressIndicator(
                 modifier = Modifier.fillMaxWidth().height(2.dp),
                 color = SonoraTextPrimary,
                 trackColor = SonoraMuted,
             )
-            Text(
-                text = strings.providerAuthLoading,
-                fontSize = 13.sp,
-                color = SonoraTextSecondary,
-                modifier = Modifier.padding(14.dp),
-            )
         }
-        if (active != null) {
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(20.dp),
+            contentAlignment = Alignment.Center,
+        ) {
             Surface(
-                color = SonoraSurface,
+                shape = RoundedCornerShape(12.dp),
+                color = SonoraPopover,
                 border = BorderStroke(1.dp, SonoraBorder),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
-                shape = RoundedCornerShape(7.dp),
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(
-                    text = strings.providerDeviceCodeHint(active.code),
-                    fontSize = 13.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.SemiBold,
-                    color = SonoraTextPrimary,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                )
-            }
-        }
-        errorMessage?.let { err ->
-            Text(
-                text = err,
-                fontSize = 12.sp,
-                color = Color(0xFFF87171),
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-            )
-        }
-        if (pageProgress in 1..99) {
-            LinearProgressIndicator(
-                progress = { pageProgress / 100f },
-                modifier = Modifier.fillMaxWidth().height(2.dp),
-                color = SonoraTextPrimary,
-                trackColor = SonoraMuted,
-            )
-        }
-        if (active != null) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { ctx ->
-                    clearSonoraWebViewData()
-                    WebView(ctx).apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT,
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(provider.iconRes()),
+                        contentDescription = null,
+                        tint = provider.brandColor(),
+                        modifier = Modifier.size(36.dp),
+                    )
+
+                    Text(
+                        text = if (active == null && errorMessage == null) {
+                            strings.providerAuthLoading
+                        } else {
+                            strings.providerAuthWaitingBrowser
+                        },
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = SonoraTextPrimary,
+                        textAlign = TextAlign.Center,
+                    )
+
+                    if (active != null && active.code.isNotBlank()) {
+                        Surface(
+                            color = SonoraSurface,
+                            border = BorderStroke(1.dp, SonoraBorder),
+                            shape = RoundedCornerShape(7.dp),
+                        ) {
+                            Text(
+                                text = strings.providerDeviceCodeHint(active.code),
+                                fontSize = 13.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SonoraTextPrimary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+
+                    errorMessage?.let { err ->
+                        Text(
+                            text = err,
+                            fontSize = 12.sp,
+                            color = Color(0xFFF87171),
+                            textAlign = TextAlign.Center,
                         )
-                        CookieManager.getInstance().setAcceptCookie(true)
-                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.userAgentString = settings.userAgentString.replace("; wv)", ")")
-                        webChromeClient = object : WebChromeClient() {
-                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                pageProgress = newProgress
+                    }
+
+                    if (active != null) {
+                        Surface(
+                            shape = RoundedCornerShape(7.dp),
+                            color = SonoraTextPrimary,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .clickable { openExternalBrowser(active.authUrl) },
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = strings.openProviderAction(provider.displayName),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = SonoraBg,
+                                )
                             }
                         }
-                        webViewClient = WebViewClient()
-                        webViewRef = this
-                        loadUrl(active.authUrl)
                     }
-                },
-            )
+                }
+            }
         }
     }
 }

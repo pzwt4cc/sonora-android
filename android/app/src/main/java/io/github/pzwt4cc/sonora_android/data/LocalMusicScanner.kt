@@ -2,14 +2,34 @@ package io.github.pzwt4cc.sonora_android.data
 
 import android.content.ContentResolver
 import android.content.ContentUris
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.drawable.BitmapDrawable
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.MediaStore
+import coil.Coil
+import coil.ImageLoader
+import coil.decode.DataSource
+import coil.fetch.DrawableResult
+import coil.fetch.FetchResult
+import coil.fetch.Fetcher
+import coil.request.Options
+import coil.size.Dimension
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.max
+
+internal const val LOCAL_ARTWORK_SCHEME = "sonora-art"
 
 data class LocalTrack(
     val id: Long,
     val title: String,
     val artist: String,
     val album: String,
+    val albumId: Long,
+    val hasNamedAlbum: Boolean,
+    val albumKey: String,
     val durationMs: Long,
     val contentUri: Uri,
     val albumArtUri: Uri,
@@ -18,8 +38,121 @@ data class LocalTrack(
 object LocalMusicScanner {
     private const val MIN_DURATION_MS = 5_000L
     private val ALBUM_ART_URI: Uri = Uri.parse("content://media/external/audio/albumart")
+    private val GENERIC_FOLDER_ALBUMS = setOf(
+        "audio",
+        "audiobooks",
+        "dcim",
+        "documents",
+        "download",
+        "downloads",
+        "music",
+        "notifications",
+        "podcasts",
+        "recordings",
+        "ringtones",
+        "sound_recorder",
+        "sounds",
+        "telegram",
+        "telegram audio",
+        "voice recorder",
+        "whatsapp audio",
+    )
+
+    private val noArtTrackIds = ConcurrentHashMap.newKeySet<Long>()
+
+    @Volatile
+    private var imageLoaderInstalled = false
+
+    private fun isGenericFolderAlbum(rawAlbum: String): Boolean =
+        rawAlbum.trim().lowercase() in GENERIC_FOLDER_ALBUMS
+
+    private fun localArtworkUri(trackId: Long, albumId: Long, allowAlbumFallback: Boolean): Uri =
+        Uri.Builder()
+            .scheme(LOCAL_ARTWORK_SCHEME)
+            .authority("local")
+            .appendPath(trackId.toString())
+            .appendQueryParameter("albumId", albumId.toString())
+            .appendQueryParameter("fallback", if (allowAlbumFallback) "1" else "0")
+            .build()
+
+    fun ensureImageLoader(context: Context) {
+        if (imageLoaderInstalled) return
+        synchronized(this) {
+            if (imageLoaderInstalled) return
+            val appContext = context.applicationContext
+            Coil.setImageLoader(
+                ImageLoader.Builder(appContext)
+                    .components {
+                        add(LocalArtworkFetcherFactory(appContext))
+                    }
+                    .build(),
+            )
+            imageLoaderInstalled = true
+        }
+    }
+
+    fun loadLocalArtworkBitmap(context: Context, uri: Uri, maxEdgePx: Int = 1024): Bitmap? {
+        if (uri.scheme != LOCAL_ARTWORK_SCHEME) return null
+        val trackId = uri.lastPathSegment?.toLongOrNull() ?: return null
+        if (trackId in noArtTrackIds) return null
+
+        val albumId = uri.getQueryParameter("albumId")?.toLongOrNull() ?: -1L
+        val allowFallback = uri.getQueryParameter("fallback") == "1"
+
+        val audioUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, trackId)
+        val embedded = extractEmbeddedPicture(context, audioUri)
+        if (embedded != null) {
+            val decoded = decodeSampledBitmap(embedded, maxEdgePx)
+            if (decoded != null) return decoded
+        }
+
+        if (allowFallback && albumId > 0L) {
+            val fallbackUri = ContentUris.withAppendedId(ALBUM_ART_URI, albumId)
+            val fallbackBytes = runCatching {
+                context.contentResolver.openInputStream(fallbackUri)?.use { it.readBytes() }
+            }.getOrNull()
+            if (fallbackBytes != null) {
+                val decoded = decodeSampledBitmap(fallbackBytes, maxEdgePx)
+                if (decoded != null) return decoded
+            }
+        }
+
+        noArtTrackIds.add(trackId)
+        return null
+    }
+
+    private fun extractEmbeddedPicture(context: Context, audioUri: Uri): ByteArray? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, audioUri)
+            retriever.embeddedPicture
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    private fun decodeSampledBitmap(bytes: ByteArray, maxEdgePx: Int): Bitmap? {
+        if (bytes.isEmpty()) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        var sampleSize = 1
+        val longest = max(bounds.outWidth, bounds.outHeight)
+        while (longest / (sampleSize * 2) >= maxEdgePx) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+    }
 
     fun scan(contentResolver: ContentResolver): List<LocalTrack> {
+        noArtTrackIds.clear()
         val projection = arrayOf(
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.TITLE,
@@ -57,11 +190,19 @@ object LocalMusicScanner {
                 } else {
                     rawArtist
                 }
-                val rawAlbum = cursor.getString(albumCol).orEmpty()
+                val rawAlbum = cursor.getString(albumCol).orEmpty().trim()
+                val hasNamedAlbum = rawAlbum.isNotBlank() &&
+                    rawAlbum != MediaStore.UNKNOWN_STRING &&
+                    !isGenericFolderAlbum(rawAlbum)
                 val album = if (rawAlbum.isBlank() || rawAlbum == MediaStore.UNKNOWN_STRING) {
                     "Unknown Album"
                 } else {
                     rawAlbum
+                }
+                val albumKey = if (hasNamedAlbum && albumId > 0L) {
+                    "id:$albumId"
+                } else {
+                    "none:${album.lowercase()}"
                 }
                 val durationMs = cursor.getLong(durationCol)
 
@@ -70,15 +211,47 @@ object LocalMusicScanner {
                     title = title,
                     artist = artist,
                     album = album,
+                    albumId = albumId,
+                    hasNamedAlbum = hasNamedAlbum,
+                    albumKey = albumKey,
                     durationMs = durationMs,
                     contentUri = ContentUris.withAppendedId(
                         MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                         id,
                     ),
-                    albumArtUri = ContentUris.withAppendedId(ALBUM_ART_URI, albumId),
+                    albumArtUri = localArtworkUri(id, albumId, hasNamedAlbum),
                 )
             }
         }
         return tracks
+    }
+}
+
+private class LocalArtworkFetcherFactory(
+    private val context: Context,
+) : Fetcher.Factory<Uri> {
+    override fun create(data: Uri, options: Options, imageLoader: ImageLoader): Fetcher? {
+        if (data.scheme != LOCAL_ARTWORK_SCHEME) return null
+        return LocalArtworkFetcher(context, data, options)
+    }
+}
+
+private class LocalArtworkFetcher(
+    private val context: Context,
+    private val uri: Uri,
+    private val options: Options,
+) : Fetcher {
+    override suspend fun fetch(): FetchResult {
+        val targetPx = max(
+            (options.size.width as? Dimension.Pixels)?.px ?: 1024,
+            (options.size.height as? Dimension.Pixels)?.px ?: 1024,
+        ).coerceIn(128, 1024)
+        val bitmap = LocalMusicScanner.loadLocalArtworkBitmap(context, uri, targetPx)
+            ?: throw NoSuchElementException("No local artwork for $uri")
+        return DrawableResult(
+            drawable = BitmapDrawable(context.resources, bitmap),
+            isSampled = true,
+            dataSource = DataSource.DISK,
+        )
     }
 }

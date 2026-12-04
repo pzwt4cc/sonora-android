@@ -1,15 +1,21 @@
 package io.github.pzwt4cc.sonora_android.player
 
 import io.github.pzwt4cc.sonora_android.MainActivity
+import io.github.pzwt4cc.sonora_android.data.LOCAL_ARTWORK_SCHEME
+import io.github.pzwt4cc.sonora_android.data.LocalMusicScanner
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -19,7 +25,12 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.ListeningExecutorService
+import com.google.common.util.concurrent.MoreExecutors
+import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
@@ -27,6 +38,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        LocalMusicScanner.ensureImageLoader(this)
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -54,6 +66,7 @@ class PlaybackService : MediaSessionService() {
 
         mediaSession = MediaSession.Builder(this, player)
             .setSessionActivity(sessionActivity)
+            .setBitmapLoader(SonoraBitmapLoader(this))
             .build()
     }
 
@@ -86,6 +99,33 @@ class PlaybackService : MediaSessionService() {
                 streamHeaders[url] = headers.toMap()
             }
         }
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class SonoraBitmapLoader(
+    private val context: Context,
+) : BitmapLoader {
+    private val executor: ListeningExecutorService =
+        MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor())
+    private val delegate = DataSourceBitmapLoader(executor, DefaultDataSource.Factory(context))
+
+    override fun supportsMimeType(mimeType: String): Boolean =
+        delegate.supportsMimeType(mimeType)
+
+    override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> =
+        delegate.decodeBitmap(data)
+
+    override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
+        if (uri.scheme == LOCAL_ARTWORK_SCHEME) {
+            return executor.submit(
+                Callable {
+                    LocalMusicScanner.loadLocalArtworkBitmap(context, uri, maxEdgePx = 512)
+                        ?: throw IllegalStateException("No local artwork for $uri")
+                },
+            )
+        }
+        return delegate.loadBitmap(uri)
     }
 }
 

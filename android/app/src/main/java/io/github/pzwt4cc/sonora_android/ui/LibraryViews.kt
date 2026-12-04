@@ -111,7 +111,7 @@ internal data class LibraryAlbum(
     val key: String,
     val title: String,
     val artist: String,
-    val artworkUri: Uri,
+    val artworkUri: Uri?,
     val tracks: List<LocalTrack>,
 )
 
@@ -124,7 +124,7 @@ internal data class LibraryArtist(
 
 internal fun buildAlbums(tracks: List<LocalTrack>): List<LibraryAlbum> =
     tracks
-        .groupBy { it.albumArtUri.toString() }
+        .groupBy { it.albumKey }
         .map { (key, group) ->
             val first = group.first()
             val primaryArtist = group
@@ -137,7 +137,7 @@ internal fun buildAlbums(tracks: List<LocalTrack>): List<LibraryAlbum> =
                 key = key,
                 title = first.album,
                 artist = primaryArtist,
-                artworkUri = first.albumArtUri,
+                artworkUri = if (first.hasNamedAlbum) first.albumArtUri else null,
                 tracks = group,
             )
         }
@@ -150,7 +150,7 @@ internal fun buildArtists(tracks: List<LocalTrack>): List<LibraryArtist> =
             LibraryArtist(
                 key = key,
                 name = group.first().artist,
-                albumCount = group.mapTo(HashSet()) { it.albumArtUri.toString() }.size,
+                albumCount = group.mapTo(HashSet()) { it.albumKey }.size,
                 tracks = group,
             )
         }

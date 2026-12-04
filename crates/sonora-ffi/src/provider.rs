@@ -1296,13 +1296,10 @@ fn parse_yt_two_row_playlist(r: &Value) -> Option<RemotePlaylist> {
     }
     let subtitle = extract_runs_text(r.pointer("/subtitle/runs"));
     let track_count = parse_playlist_track_count(&subtitle);
-    let artwork_url = r
-        .pointer("/thumbnailRenderer/musicThumbnailRenderer/thumbnail/thumbnails")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.last())
-        .and_then(|t| t.get("url"))
-        .and_then(Value::as_str)
-        .map(str::to_string);
+    let artwork_url = youtube_last_thumbnail(
+        r,
+        "/thumbnailRenderer/musicThumbnailRenderer/thumbnail/thumbnails",
+    );
     Some(RemotePlaylist {
         id: browse_id.to_string(),
         title,
@@ -1439,13 +1436,7 @@ fn parse_yt_panel_track(r: &Value) -> Option<RemoteTrack> {
         .to_string();
     let length_label = extract_runs_text(r.pointer("/lengthText/runs"));
     let duration_ms = parse_duration_label_ms(&length_label).unwrap_or(0);
-    let artwork_url = r
-        .pointer("/thumbnail/thumbnails")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.last())
-        .and_then(|t| t.get("url"))
-        .and_then(Value::as_str)
-        .map(str::to_string);
+    let artwork_url = youtube_last_thumbnail(r, "/thumbnail/thumbnails");
     Some(RemoteTrack {
         id: video_id,
         title,
@@ -1552,13 +1543,56 @@ fn youtube_search_all(
     merge_parallel_search(tracks_res, albums_res, artists_res, playlists_res)
 }
 
+const YT_COVER_LARGE_EDGE: u32 = 1200;
+
+fn youtube_resized_cover(url: &str, edge: u32) -> String {
+    let Some((base, options)) = url.rsplit_once('=') else {
+        return url.to_owned();
+    };
+    if !base.contains(".googleusercontent.com/") {
+        return url.to_owned();
+    }
+    let size = |prefix: char| {
+        options
+            .split('-')
+            .find_map(|option| option.strip_prefix(prefix)?.parse::<u32>().ok())
+    };
+    let (Some(width), Some(height)) = (size('w'), size('h')) else {
+        return url.to_owned();
+    };
+    let longer = width.max(height);
+    if longer == 0 || longer >= edge {
+        return url.to_owned();
+    }
+    let scale = |side: u32| u64::from(side) * u64::from(edge) / u64::from(longer);
+    let numeric = |option: &str, prefix: char| {
+        option
+            .strip_prefix(prefix)
+            .is_some_and(|value| value.parse::<u32>().is_ok())
+    };
+    let options = options
+        .split('-')
+        .map(|option| {
+            if numeric(option, 'w') {
+                format!("w{}", scale(width))
+            } else if numeric(option, 'h') {
+                format!("h{}", scale(height))
+            } else {
+                option.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("-");
+    format!("{base}={options}")
+}
+
 fn youtube_last_thumbnail(node: &Value, pointer: &str) -> Option<String> {
     node.pointer(pointer)
         .and_then(Value::as_array)
         .and_then(|arr| arr.last())
         .and_then(|t| t.get("url"))
         .and_then(Value::as_str)
-        .map(str::to_string)
+        .map(|url| youtube_resized_cover(url, YT_COVER_LARGE_EDGE))
 }
 
 fn parse_yt_album_meta(runs: Option<&Value>, default_artist: Option<&str>) -> (String, Option<u32>) {
@@ -1962,13 +1996,10 @@ fn parse_yt_two_row_track(r: &Value) -> Option<RemoteTrack> {
     }
     let artist = parts.first().copied().unwrap_or("YouTube Music").to_string();
     let album = parts.get(1).copied().unwrap_or("").to_string();
-    let artwork_url = r
-        .pointer("/thumbnailRenderer/musicThumbnailRenderer/thumbnail/thumbnails")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.last())
-        .and_then(|t| t.get("url"))
-        .and_then(Value::as_str)
-        .map(str::to_string);
+    let artwork_url = youtube_last_thumbnail(
+        r,
+        "/thumbnailRenderer/musicThumbnailRenderer/thumbnail/thumbnails",
+    );
     Some(RemoteTrack {
         id: video_id,
         title,
@@ -2076,13 +2107,10 @@ fn parse_yt_renderer(r: &Value) -> Option<RemoteTrack> {
         }
     }
 
-    let artwork_url = r
-        .pointer("/thumbnail/musicThumbnailRenderer/thumbnail/thumbnails")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.last())
-        .and_then(|t| t.get("url"))
-        .and_then(Value::as_str)
-        .map(str::to_string);
+    let artwork_url = youtube_last_thumbnail(
+        r,
+        "/thumbnail/musicThumbnailRenderer/thumbnail/thumbnails",
+    );
 
     Some(RemoteTrack {
         id: video_id,
@@ -5021,6 +5049,13 @@ mod tests {
         assert_eq!(
             tracks[0].artwork_url.as_deref(),
             Some("https://lh3.googleusercontent.com/art")
+        );
+        assert_eq!(
+            youtube_resized_cover(
+                "https://lh3.googleusercontent.com/abc=w120-h120-l90-rj",
+                1200,
+            ),
+            "https://lh3.googleusercontent.com/abc=w1200-h1200-l90-rj",
         );
     }
 
