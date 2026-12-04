@@ -107,7 +107,7 @@ jobs:
           SONORA_KEY_PASSWORD: ${{ secrets.SONORA_KEY_PASSWORD }}
         run: |
           chmod +x ./android/gradlew
-          ./android/gradlew -p android assembleRelease \
+          ./android/gradlew -p android assembleRelease --stacktrace \
             -PsonoraVersionName="${{ steps.meta.outputs.version_name }}" \
             -PsonoraVersionCode="${{ steps.meta.outputs.version_code }}"
 
