@@ -24,7 +24,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -92,8 +91,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
@@ -1512,46 +1512,54 @@ internal fun MiniPlayer(
     val currentOnDismiss by rememberUpdatedState(onDismiss)
     val currentOffsetY = if (isDragging) dragOffsetY else snapBackAnim.value
 
-    Surface(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .offset { IntOffset(0, currentOffsetY.roundToInt()) }
-            .graphicsLayer {
-                alpha = (1f - (currentOffsetY / (dismissDistancePx * 2f))).coerceIn(0.25f, 1f)
-            }
             .pointerInput(state.mediaId) {
                 awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = true)
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     val touchSlop = viewConfiguration.touchSlop
                     val velocityTracker = VelocityTracker()
-                    var pendingDrag = 0f
+                    var accumX = 0f
+                    var accumY = 0f
                     var dragging = false
                     var totalDrag = 0f
-                    val completed = verticalDrag(down.id) { change ->
-                        val delta = change.positionChange().y
+                    var finishedNormally = false
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (change.changedToUpIgnoreConsumed()) {
+                            if (dragging) {
+                                change.consume()
+                            }
+                            finishedNormally = true
+                            break
+                        }
+                        val delta = change.position - change.previousPosition
                         if (!dragging) {
-                            pendingDrag += delta
-                            if (pendingDrag > touchSlop) {
+                            accumX += delta.x
+                            accumY += delta.y
+                            if (accumY > touchSlop && abs(accumY) > abs(accumX)) {
                                 val baseDrag = snapBackAnim.value
                                 scope.launch { snapBackAnim.stop() }
                                 dragging = true
                                 isDragging = true
-                                totalDrag = (baseDrag + pendingDrag - touchSlop).coerceAtLeast(0f)
+                                totalDrag = (baseDrag + accumY - touchSlop).coerceAtLeast(0f)
                                 dragOffsetY = totalDrag
                                 velocityTracker.addPosition(change.uptimeMillis, Offset(0f, totalDrag))
                                 change.consume()
-                            } else if (pendingDrag < -touchSlop) {
-                                return@verticalDrag
+                            } else if (abs(accumX) > touchSlop || accumY < -touchSlop) {
+                                break
                             }
                         } else {
-                            totalDrag = (totalDrag + delta).coerceAtLeast(0f)
+                            totalDrag = (totalDrag + delta.y).coerceAtLeast(0f)
                             dragOffsetY = totalDrag
                             velocityTracker.addPosition(change.uptimeMillis, Offset(0f, totalDrag))
                             change.consume()
                         }
                     }
                     val velocityY = velocityTracker.calculateVelocity().y
-                    if (completed && dragging && (totalDrag > dismissDistancePx || (totalDrag > dismissDistancePx * 0.35f && velocityY > 600f))) {
+                    if (finishedNormally && dragging && (totalDrag > dismissDistancePx || (totalDrag > dismissDistancePx * 0.25f && velocityY > 500f))) {
                         isDragging = false
                         dragOffsetY = 0f
                         currentOnDismiss()
@@ -1574,6 +1582,14 @@ internal fun MiniPlayer(
                         dragOffsetY = 0f
                     }
                 }
+            },
+    ) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .offset { IntOffset(0, currentOffsetY.roundToInt()) }
+            .graphicsLayer {
+                alpha = (1f - (currentOffsetY / (dismissDistancePx * 2f))).coerceIn(0.25f, 1f)
             },
         shape = RoundedCornerShape(12.dp),
         color = SonoraPopover,
@@ -1682,6 +1698,7 @@ internal fun MiniPlayer(
                 }
             }
         }
+    }
     }
 }
 

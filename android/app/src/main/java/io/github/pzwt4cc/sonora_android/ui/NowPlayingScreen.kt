@@ -72,6 +72,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.CornerRadius
@@ -638,15 +639,6 @@ internal fun NowPlayingScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .offset {
-                val y = when {
-                    !isOpen -> dismissStartDragY * expandProgressProvider().coerceIn(0f, 1f)
-                    isDraggingSheet -> dragOffsetY
-                    else -> snapBackAnim.value
-                }
-                dragYHolder.value = y
-                IntOffset(0, y.roundToInt())
-            }
             .then(
                 if (isOpen) {
                     Modifier.pointerInput(onDismiss) {
@@ -715,9 +707,16 @@ internal fun NowPlayingScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .clipToBounds()
                 .graphicsLayer {
                     val p = expandProgressProvider().coerceIn(0f, 1f)
-                    alpha = ((p - 0.08f) / 0.92f).coerceIn(0f, 1f)
+                    val currentY = when {
+                        !isOpen -> dismissStartDragY
+                        isDraggingSheet -> dragOffsetY
+                        else -> snapBackAnim.value
+                    }
+                    val dragDim = (1f - (currentY / 900f)).coerceIn(0.6f, 1f)
+                    alpha = ((p - 0.08f) / 0.92f).coerceIn(0f, 1f) * dragDim
                 }
                 .background(SonoraBg),
         ) {
@@ -765,6 +764,15 @@ internal fun NowPlayingScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .offset {
+                    val y = when {
+                        !isOpen -> dismissStartDragY
+                        isDraggingSheet -> dragOffsetY
+                        else -> snapBackAnim.value
+                    }
+                    dragYHolder.value = y
+                    IntOffset(0, y.roundToInt())
+                }
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 12.dp),
@@ -914,8 +922,13 @@ internal fun NowPlayingScreen(
                                                 clip = true
                                                 if (canFly && p < 0.999f) {
                                                     val inv = 1f - p
+                                                    val currentY = when {
+                                                        !isOpen -> dismissStartDragY
+                                                        isDraggingSheet -> dragOffsetY
+                                                        else -> snapBackAnim.value
+                                                    }
                                                     translationX = (mini!!.center.x - slot!!.center.x) * inv
-                                                    translationY = (mini.center.y - slot.center.y) * inv
+                                                    translationY = (mini.center.y - slot.center.y - currentY) * inv
                                                 } else if (!canFly && p < 0.999f) {
                                                     translationY = (1f - p) * size.height * 0.35f
                                                     alpha = p
