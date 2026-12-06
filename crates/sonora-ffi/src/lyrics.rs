@@ -986,7 +986,7 @@ fn parse_subsonic_cues(cues: Option<&Value>, shift_ms: &dyn Fn(f64) -> u64) -> V
         .filter_map(|cue| {
             let start = cue.get("start").and_then(Value::as_f64)?;
             let end = cue.get("end").and_then(Value::as_f64)?;
-            let text = cue.get("value").and_then(Value::as_str)?.trim().to_owned();
+            let text = cue.get("value").and_then(Value::as_str)?.to_owned();
             Some(LyricsWord {
                 start_ms: shift_ms(start),
                 end_ms: shift_ms(end),
@@ -2650,19 +2650,30 @@ fn artists_alike(left: &str, right: &str) -> bool {
 fn undecorated(text: &str) -> String {
     let text = text.split(" - ").next().unwrap_or(text);
     let mut depth = 0usize;
-    let bare: Vec<char> = text
+    let nested: Vec<(usize, char)> = text
         .chars()
-        .filter(|ch| match ch {
+        .filter_map(|letter| match letter {
             '(' | '[' => {
                 depth += 1;
-                false
+                None
             }
             ')' | ']' => {
                 depth = depth.saturating_sub(1);
-                false
+                None
             }
-            _ => depth == 0,
+            _ => Some((depth, letter)),
         })
+        .collect();
+    let shallowest = nested
+        .iter()
+        .filter(|(_, letter)| !letter.is_whitespace() && !VARIATION_SELECTORS.contains(letter))
+        .map(|&(depth, _)| depth)
+        .min()
+        .unwrap_or(0);
+    let bare: Vec<char> = nested
+        .into_iter()
+        .filter(|&(depth, _)| depth == shallowest)
+        .map(|(_, letter)| letter)
         .collect();
     let letters: String = bare
         .iter()
@@ -3156,20 +3167,16 @@ fn separate_background(line: &mut LyricsLine) {
         let words: Vec<LyricsWord> = placements
             .as_ref()
             .map(|placed| {
-                line.words
-                    .iter()
-                    .zip(placed)
-                    .filter_map(|(w, p)| {
-                        let start = p.start.max(span.inner.start);
-                        let end = p.end.min(span.inner.end);
-                        let part = (start < end).then(|| original[start..end].to_owned())?;
-                        (!part.trim().is_empty()).then_some(LyricsWord {
-                            start_ms: w.start_ms,
-                            end_ms: w.end_ms,
-                            text: part,
-                        })
+                folded(line.words.iter().zip(placed).filter_map(|(w, p)| {
+                    let start = p.start.max(span.inner.start);
+                    let end = p.end.min(span.inner.end);
+                    let part = (start < end).then(|| original[start..end].to_owned())?;
+                    Some(LyricsWord {
+                        start_ms: w.start_ms,
+                        end_ms: w.end_ms,
+                        text: part,
                     })
-                    .collect()
+                }))
             })
             .unwrap_or_default();
         let time_ms = words.first().map(|w| w.start_ms).unwrap_or(line.time_ms);
@@ -3187,18 +3194,25 @@ fn separate_background(line: &mut LyricsLine) {
         return;
     }
     if let Some(placed) = placements {
-        line.words = line
-            .words
-            .drain(..)
-            .zip(placed)
-            .filter_map(|(mut w, p)| {
-                w.text = word_without_spans(&original, &p, &spans);
-                (!w.text.trim().is_empty()).then_some(w)
-            })
-            .collect();
+        line.words = folded(line.words.drain(..).zip(placed).map(|(mut w, p)| {
+            w.text = word_without_spans(&original, &p, &spans);
+            w
+        }));
     }
     line.text = without_spans(&original, &spans);
     line.secondary_lines.extend(lanes);
+}
+
+fn folded(words: impl Iterator<Item = LyricsWord>) -> Vec<LyricsWord> {
+    let mut kept: Vec<LyricsWord> = Vec::new();
+    for word in words {
+        match (word.text.trim().is_empty(), kept.last_mut()) {
+            (false, _) => kept.push(word),
+            (true, Some(previous)) => previous.text.push_str(&word.text),
+            (true, None) => {}
+        }
+    }
+    kept
 }
 
 fn parenthetical_spans(text: &str) -> Vec<Parenthetical> {
@@ -3283,11 +3297,11 @@ fn bracket(lines: &mut [LyricsLine]) {
             continue;
         }
         if !lane.words.iter().any(|w| !w.text.trim().is_empty()) {
-            lane.text = format!("({})", lane.text);
+            lane.text = format!("({})", lane.text.trim());
             continue;
         }
         if let Some(first) = lane.words.iter_mut().find(|w| !w.text.trim().is_empty()) {
-            first.text.insert(0, '(');
+            first.text = format!("({}", first.text.trim_start());
         }
         if let Some(last) = lane
             .words
@@ -3297,7 +3311,7 @@ fn bracket(lines: &mut [LyricsLine]) {
         {
             last.text = format!("{})", last.text.trim_end());
         }
-        lane.text = lane.words.iter().map(|w| w.text.as_str()).collect();
+        lane.text = format!("({})", lane.text.trim());
     }
 }
 
@@ -4019,5 +4033,98 @@ mod tests {
         };
         let data = hit.into_data();
         assert_eq!(data.lines[0].romanized.as_deref(), Some("konnichiwa sekai"));
+    }
+
+    #[test]
+    fn title_wholly_in_brackets_matches_itself() {
+        for (title, found, matches) in [
+            ("(Interlude)", "[Interlude]", true),
+            ("(Interlude)", "(Outro)", false),
+            ("((Interlude)\u{fe0f})", "Interlude", true),
+            ("(Interlude (Acoustic))", "Interlude (Acoustic)", true),
+            ("(Interlude - Acoustic)", "Interlude - Acoustic", true),
+            (
+                "(Interlude (Acoustic))",
+                "(Interlude (Acoustic)) - Single",
+                true,
+            ),
+        ] {
+            assert_eq!(alike(title, found), matches, "{title} against {found}");
+        }
+    }
+
+    #[test]
+    fn subsonic_cues_and_background_vocals_keep_word_spaces() {
+        let cues = serde_json::json!([
+            {"start": 100.0, "end": 300.0, "value": "oh "},
+            {"start": 300.0, "end": 600.0, "value": "yeah"},
+        ]);
+        let parsed = parse_subsonic_cues(Some(&cues), &|ms| ms as u64);
+        assert_eq!(parsed[0].text, "oh ");
+        assert_eq!(parsed[1].text, "yeah");
+
+        let mut lines = vec![LyricsLine {
+            time_ms: 0,
+            end_ms: Some(1500),
+            text: "Hello (oh yeah) world".to_owned(),
+            romanized: None,
+            writing_system: None,
+            words: vec![
+                LyricsWord {
+                    start_ms: 0,
+                    end_ms: 300,
+                    text: "Hello".to_owned(),
+                },
+                LyricsWord {
+                    start_ms: 300,
+                    end_ms: 350,
+                    text: " ".to_owned(),
+                },
+                LyricsWord {
+                    start_ms: 350,
+                    end_ms: 900,
+                    text: "(oh yeah)".to_owned(),
+                },
+                LyricsWord {
+                    start_ms: 900,
+                    end_ms: 950,
+                    text: " ".to_owned(),
+                },
+                LyricsWord {
+                    start_ms: 950,
+                    end_ms: 1500,
+                    text: "world".to_owned(),
+                },
+            ],
+            voice_counter: false,
+            secondary_lines: vec![LyricsLane {
+                time_ms: 350,
+                end_ms: Some(900),
+                text: "oh yeah".to_owned(),
+                romanized: None,
+                writing_system: None,
+                words: vec![
+                    LyricsWord {
+                        start_ms: 350,
+                        end_ms: 600,
+                        text: "oh".to_owned(),
+                    },
+                    LyricsWord {
+                        start_ms: 600,
+                        end_ms: 900,
+                        text: "yeah".to_owned(),
+                    },
+                ],
+            }],
+        }];
+        normalize(&mut lines);
+        assert_eq!(lines[0].text, "Hello world");
+        assert_eq!(lines[0].words.len(), 2);
+        assert_eq!(lines[0].words[0].text, "Hello ");
+        assert_eq!(lines[0].words[1].text, "world");
+        assert_eq!(lines[0].secondary_lines[0].text, "(Oh yeah)");
+        assert_eq!(lines[0].secondary_lines[0].words[0].text, "(Oh");
+        assert_eq!(lines[0].secondary_lines[0].words[1].text, "yeah)");
+        assert_eq!(lines[0].secondary_lines[1].text, "(Oh yeah)");
     }
 }

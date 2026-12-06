@@ -422,9 +422,13 @@ internal fun NowPlayingScreen(
     onOpenQueue: () -> Unit = {},
     eqEnabled: Boolean = false,
     onOpenEqualizer: () -> Unit = {},
+    sleepTimerActive: Boolean = false,
+    onOpenSleepTimer: () -> Unit = {},
     dataDir: String = "",
     visualizerStyle: String = VisualizerStyleOption.None.id,
     skipRanges: List<Pair<Float, Float>> = emptyList(),
+    isFavorite: Boolean = false,
+    onToggleFavorite: (() -> Unit)? = null,
     onArtistClick: (() -> Unit)? = null,
     onAlbumClick: (() -> Unit)? = null,
 ) {
@@ -910,6 +914,37 @@ internal fun NowPlayingScreen(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
+                        .background(if (sleepTimerActive) accentColor.copy(alpha = 0.14f) else Color.Transparent)
+                        .then(
+                            if (sleepTimerActive) {
+                                Modifier.border(
+                                    1.dp,
+                                    accentColor.copy(alpha = 0.35f),
+                                    CircleShape,
+                                )
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onOpenSleepTimer,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_sonora_sleep),
+                        contentDescription = appStrings.sleepTimerTitle,
+                        tint = if (sleepTimerActive) accentColor else SonoraTextSecondary,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -1088,14 +1123,39 @@ internal fun NowPlayingScreen(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            Text(
-                                text = state.title,
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = SonoraTextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = state.title,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = SonoraTextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (onToggleFavorite != null) {
+                                    IconButton(
+                                        onClick = onToggleFavorite,
+                                        modifier = Modifier.size(36.dp),
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(
+                                                if (isFavorite) R.drawable.ic_sonora_heart_filled else R.drawable.ic_sonora_heart,
+                                            ),
+                                            contentDescription = if (isFavorite) {
+                                                appStrings.removeFromFavoritesAction
+                                            } else {
+                                                appStrings.addToFavoritesAction
+                                            },
+                                            tint = if (isFavorite) SonoraDanger else SonoraTextSecondary,
+                                            modifier = Modifier.size(21.dp),
+                                        )
+                                    }
+                                }
+                            }
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(4.dp))

@@ -1078,6 +1078,8 @@ internal fun RemotePlaylistDetailView(
     isPinned: Boolean = false,
     downloadedKeys: Set<String> = emptySet(),
     downloadingKeys: Set<String> = emptySet(),
+    favoriteKeys: Set<String> = emptySet(),
+    onToggleFavoriteTrack: ((RemoteTrack) -> Unit)? = null,
     nowPlayingId: String?,
     isPlaying: Boolean,
     resolvingTrackId: String?,
@@ -1308,7 +1310,13 @@ internal fun RemotePlaylistDetailView(
                             isResolving = resolvingTrackId == track.id,
                             isDownloaded = trackKey in downloadedKeys,
                             isDownloading = trackKey in downloadingKeys,
+                            isFavorite = trackKey in favoriteKeys,
                             onClick = { onPlayTrack(tracks, index) },
+                            onToggleFavorite = if (onToggleFavoriteTrack != null && track.provider in FAVORITE_PROVIDERS) {
+                                { onToggleFavoriteTrack(track) }
+                            } else {
+                                null
+                            },
                             onMenuClick = onTrackMenuClick?.let { handler -> { handler(track) } },
                         )
                         if (index < tracks.lastIndex) {
@@ -1332,6 +1340,8 @@ internal fun RemoteAlbumDetailView(
     isPinned: Boolean = false,
     downloadedKeys: Set<String> = emptySet(),
     downloadingKeys: Set<String> = emptySet(),
+    favoriteKeys: Set<String> = emptySet(),
+    onToggleFavoriteTrack: ((RemoteTrack) -> Unit)? = null,
     nowPlayingId: String?,
     isPlaying: Boolean,
     resolvingTrackId: String?,
@@ -1604,7 +1614,13 @@ internal fun RemoteAlbumDetailView(
                             isResolving = resolvingTrackId == track.id,
                             isDownloaded = trackKey in downloadedKeys,
                             isDownloading = trackKey in downloadingKeys,
+                            isFavorite = trackKey in favoriteKeys,
                             onClick = { onPlayTrack(tracks, index) },
+                            onToggleFavorite = if (onToggleFavoriteTrack != null && track.provider in FAVORITE_PROVIDERS) {
+                                { onToggleFavoriteTrack(track) }
+                            } else {
+                                null
+                            },
                             onMenuClick = onTrackMenuClick?.let { handler -> { handler(track) } },
                         )
                         if (index < tracks.lastIndex) {
@@ -1627,6 +1643,8 @@ internal fun RemoteArtistDetailView(
     artist: RemoteArtist,
     downloadedKeys: Set<String> = emptySet(),
     downloadingKeys: Set<String> = emptySet(),
+    favoriteKeys: Set<String> = emptySet(),
+    onToggleFavoriteTrack: ((RemoteTrack) -> Unit)? = null,
     nowPlayingId: String?,
     isPlaying: Boolean,
     resolvingTrackId: String?,
@@ -1662,6 +1680,7 @@ internal fun RemoteArtistDetailView(
     val resolvedArtist = detail?.artist ?: artist
     val topTracks = detail?.topTracks.orEmpty()
     val albums = detail?.albums.orEmpty()
+    val appearsOn = detail?.appearsOn.orEmpty()
     val artworkUri = remember(resolvedArtist.artworkUrl, artist.artworkUrl) {
         (resolvedArtist.artworkUrl ?: artist.artworkUrl)?.takeIf { it.isNotBlank() }?.let(Uri::parse)
     }
@@ -1767,7 +1786,7 @@ internal fun RemoteArtistDetailView(
                     }
                 }
 
-                topTracks.isEmpty() && albums.isEmpty() -> {
+                topTracks.isEmpty() && albums.isEmpty() && appearsOn.isEmpty() -> {
                     item(key = "remote_artist_empty") {
                         Box(
                             modifier = Modifier
@@ -1809,7 +1828,13 @@ internal fun RemoteArtistDetailView(
                                 isResolving = resolvingTrackId == track.id,
                                 isDownloaded = trackKey in downloadedKeys,
                                 isDownloading = trackKey in downloadingKeys,
+                                isFavorite = trackKey in favoriteKeys,
                                 onClick = { onPlayTrack(topTracks, index) },
+                                onToggleFavorite = if (onToggleFavoriteTrack != null && track.provider in FAVORITE_PROVIDERS) {
+                                    { onToggleFavoriteTrack(track) }
+                                } else {
+                                    null
+                                },
                                 onMenuClick = onTrackMenuClick?.let { handler -> { handler(track) } },
                             )
                             if (index < topTracks.lastIndex) {
@@ -1839,6 +1864,44 @@ internal fun RemoteArtistDetailView(
                         }
                         val rows = albums.chunked(2)
                         itemsIndexed(rows, key = { idx, _ -> "ar_alb_row_$idx" }) { _, rowAlbums ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp)
+                                    .padding(bottom = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                rowAlbums.forEach { album ->
+                                    RemoteAlbumGridCard(
+                                        album = album,
+                                        onClick = { onAlbumClick(album) },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                if (rowAlbums.size == 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+
+                    if (appearsOn.isNotEmpty()) {
+                        item(key = "artist_appears_header") {
+                            Text(
+                                text = strings.artistAppearsOnTitle,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SonoraTextPrimary,
+                                modifier = Modifier.padding(
+                                    start = 14.dp,
+                                    end = 14.dp,
+                                    top = 18.dp,
+                                    bottom = 10.dp,
+                                ),
+                            )
+                        }
+                        val appearsRows = appearsOn.chunked(2)
+                        itemsIndexed(appearsRows, key = { idx, _ -> "ar_app_row_$idx" }) { _, rowAlbums ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()

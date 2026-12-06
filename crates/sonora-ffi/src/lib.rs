@@ -498,7 +498,6 @@ pub fn eq_add_filter(
 }
 
 #[uniffi::export]
-#[allow(clippy::too_many_arguments)]
 pub fn eq_update_filter(
     data_dir: String,
     index: u32,
@@ -677,4 +676,22 @@ pub fn eq_audio_process_pcm_ptr(ptr: u64, byte_len: u32, encoding: u32, channels
 #[uniffi::export]
 pub fn report_youtube_play(data_dir: String, video_id: String) {
     provider::report_youtube_play_impl(&data_dir, &video_id);
+}
+
+#[uniffi::export]
+pub fn fetch_provider_favorite_ids(
+    data_dir: String,
+    provider: String,
+) -> Result<Vec<String>, SonoraError> {
+    provider::fetch_provider_favorite_ids_impl(&data_dir, &provider)
+}
+
+#[uniffi::export]
+pub fn set_provider_track_favorite(
+    data_dir: String,
+    provider: String,
+    track_id: String,
+    liked: bool,
+) -> Result<(), SonoraError> {
+    provider::set_provider_track_favorite_impl(&data_dir, &provider, &track_id, liked)
 }

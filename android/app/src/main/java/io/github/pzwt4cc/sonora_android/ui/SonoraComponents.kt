@@ -140,6 +140,11 @@ internal val SonoraOnPrimary: Color get() = SonoraThemeState.palette.onPrimary
 internal val SonoraProgressBar: Color get() = SonoraThemeState.palette.progressBar
 internal val SonoraDanger: Color get() = SonoraThemeState.palette.danger
 
+internal val FAVORITE_PROVIDERS = setOf("youtube", "deezer", "tidal", "subsonic", "jellyfin", "plex")
+internal val LIBRARY_IS_FAVORITES_PROVIDERS = setOf("youtube", "deezer", "tidal")
+
+internal fun favoriteTrackKey(provider: String, id: String): String = "$provider:$id"
+
 internal data class RecentlyPlayedCardItem(
     val key: String,
     val id: String,
@@ -615,6 +620,8 @@ internal fun RemoteLibraryContent(
     pinnedAlbumKeys: Set<String> = emptySet(),
     downloadedKeys: Set<String> = emptySet(),
     downloadingKeys: Set<String> = emptySet(),
+    favoriteKeys: Set<String> = emptySet(),
+    onToggleFavoriteTrack: ((RemoteTrack) -> Unit)? = null,
     selectedSearchTab: RemoteSearchTab = RemoteSearchTab.Tracks,
     onSelectSearchTab: (RemoteSearchTab) -> Unit = {},
     recentItems: List<RecentlyPlayedCardItem>,
@@ -801,7 +808,13 @@ internal fun RemoteLibraryContent(
                                             isResolving = resolvingTrackId == track.id,
                                             isDownloaded = trackKey in downloadedKeys,
                                             isDownloading = trackKey in downloadingKeys,
+                                            isFavorite = trackKey in favoriteKeys,
                                             onClick = { onTrackClick(index) },
+                                            onToggleFavorite = if (onToggleFavoriteTrack != null && track.provider in FAVORITE_PROVIDERS) {
+                                                { onToggleFavoriteTrack(track) }
+                                            } else {
+                                                null
+                                            },
                                             onMenuClick = onTrackMenuClick?.let { handler -> { handler(track) } },
                                         )
                                         if (index < tracks.lastIndex) {
@@ -990,7 +1003,13 @@ internal fun RemoteLibraryContent(
                             isResolving = resolvingTrackId == track.id,
                             isDownloaded = trackKey in downloadedKeys,
                             isDownloading = trackKey in downloadingKeys,
+                            isFavorite = trackKey in favoriteKeys,
                             onClick = { onTrackClick(index) },
+                            onToggleFavorite = if (onToggleFavoriteTrack != null && track.provider in FAVORITE_PROVIDERS) {
+                                { onToggleFavoriteTrack(track) }
+                            } else {
+                                null
+                            },
                             onMenuClick = onTrackMenuClick?.let { handler -> { handler(track) } },
                         )
                         if (index < tracks.lastIndex) {
@@ -1258,7 +1277,9 @@ internal fun RemoteTrackRow(
     isResolving: Boolean,
     isDownloaded: Boolean = false,
     isDownloading: Boolean = false,
+    isFavorite: Boolean = false,
     onClick: () -> Unit,
+    onToggleFavorite: (() -> Unit)? = null,
     onMenuClick: (() -> Unit)? = null,
 ) {
     val verticalPad = if (compact) 6.dp else 9.dp
@@ -1383,6 +1404,27 @@ internal fun RemoteTrackRow(
                 ),
                 color = if (isCurrent) SonoraTextPrimary else SonoraTextMuted,
             )
+        }
+
+        if (onToggleFavorite != null) {
+            Spacer(modifier = Modifier.width(4.dp))
+            IconButton(
+                onClick = onToggleFavorite,
+                modifier = Modifier.size(30.dp),
+            ) {
+                Icon(
+                    painter = painterResource(
+                        if (isFavorite) R.drawable.ic_sonora_heart_filled else R.drawable.ic_sonora_heart,
+                    ),
+                    contentDescription = if (isFavorite) {
+                        LocalAppStrings.current.removeFromFavoritesAction
+                    } else {
+                        LocalAppStrings.current.addToFavoritesAction
+                    },
+                    tint = if (isFavorite) SonoraDanger else SonoraTextMuted,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
 
         if (onMenuClick != null) {
@@ -1815,6 +1857,53 @@ internal fun PermissionCard(
                 border = BorderStroke(1.dp, SonoraBorder),
             ) {
                 Text(strings.grantAction, color = SonoraTextPrimary)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun FavoriteUndoToast(
+    trackTitle: String,
+    onUndo: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val strings = LocalAppStrings.current
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = SonoraPopover,
+        border = BorderStroke(1.dp, SonoraBorder),
+        shadowElevation = 6.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = strings.favoriteRemovedToast(trackTitle),
+                fontSize = 13.sp,
+                color = SonoraTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Surface(
+                shape = RoundedCornerShape(7.dp),
+                color = SonoraSurface,
+                border = BorderStroke(1.dp, SonoraBorder),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(7.dp))
+                    .clickable(onClick = onUndo),
+            ) {
+                Text(
+                    text = strings.undoAction,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = SonoraTextPrimary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                )
             }
         }
     }

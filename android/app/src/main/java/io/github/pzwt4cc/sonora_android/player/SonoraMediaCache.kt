@@ -9,7 +9,11 @@ import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheEvictor
 import androidx.media3.datasource.cache.CacheSpan
+import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.SimpleCache
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import uniffi.sonora_ffi.RemoteTrack
 import java.io.File
 import java.util.TreeSet
@@ -94,6 +98,8 @@ internal object SonoraMediaCache {
 
     private val lock = Any()
     private val keepTracks = AtomicBoolean(true)
+    private val _cacheVersion = MutableStateFlow(0)
+    val cacheVersion: StateFlow<Int> = _cacheVersion.asStateFlow()
     @Volatile
     private var cacheInstance: SimpleCache? = null
     @Volatile
@@ -161,6 +167,46 @@ internal object SonoraMediaCache {
         for (key in keys) {
             runCatching { cache.removeResource(key) }
         }
+        _cacheVersion.value++
+    }
+
+    fun findCachedPlaybackKey(
+        context: Context,
+        track: RemoteTrack,
+        streamQuality: String,
+        transcodeFormat: String,
+        transcodeBitrate: Int,
+        initialCacheGb: Int = 2,
+    ): String? {
+        val cache = runCatching { getOrCreateCache(context, initialCacheGb) }.getOrNull() ?: return null
+        val preferred = cacheKeyFor(track, streamQuality, transcodeFormat, transcodeBitrate)
+        if (isKeyFullyCached(cache, preferred)) {
+            return preferred
+        }
+        val prefix = "${track.provider}:${track.id}:"
+        return cache.keys.firstOrNull { key ->
+            key.startsWith(prefix) && isKeyFullyCached(cache, key)
+        }
+    }
+
+    fun cachedTrackKeys(context: Context, initialCacheGb: Int = 2): Set<String> {
+        val cache = runCatching { getOrCreateCache(context, initialCacheGb) }.getOrNull() ?: return emptySet()
+        val result = HashSet<String>()
+        for (key in cache.keys) {
+            if (!isKeyFullyCached(cache, key)) continue
+            val first = key.indexOf(':')
+            if (first <= 0) continue
+            val second = key.indexOf(':', first + 1)
+            if (second > first + 1) {
+                result += key.substring(0, second)
+            }
+        }
+        return result
+    }
+
+    private fun isKeyFullyCached(cache: SimpleCache, key: String): Boolean {
+        val len = ContentMetadata.getContentLength(cache.getContentMetadata(key))
+        return len > 0L && runCatching { cache.isCached(key, 0L, len) }.getOrDefault(false)
     }
 
     fun cacheKeyFor(

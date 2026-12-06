@@ -4,6 +4,13 @@ import io.github.pzwt4cc.sonora_android.R
 import io.github.pzwt4cc.sonora_android.data.LocalTrack
 import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
 import io.github.pzwt4cc.sonora_android.i18n.stage2StringsFor
+import io.github.pzwt4cc.sonora_android.player.SleepTimerMode
+import android.os.SystemClock
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -462,9 +469,11 @@ internal fun QueueOverlay(
 @Composable
 internal fun RemoteTrackActionsDialog(
     track: RemoteTrack,
+    isFavorite: Boolean = false,
     isDownloaded: Boolean = false,
     isDownloading: Boolean = false,
     onDismiss: () -> Unit,
+    onToggleFavorite: (() -> Unit)? = null,
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
     onDownload: (() -> Unit)? = null,
@@ -512,6 +521,13 @@ internal fun RemoteTrackActionsDialog(
                     label = strings.addToQueueAction,
                     onClick = onAddToQueue,
                 )
+                if (onToggleFavorite != null) {
+                    DialogActionRow(
+                        iconRes = if (isFavorite) R.drawable.ic_sonora_heart_filled else R.drawable.ic_sonora_heart,
+                        label = if (isFavorite) strings.removeFromFavoritesAction else strings.addToFavoritesAction,
+                        onClick = onToggleFavorite,
+                    )
+                }
                 if (isDownloading) {
                     DialogActionRow(
                         iconRes = R.drawable.ic_sonora_download,
@@ -596,4 +612,99 @@ internal fun DialogActionRow(
             )
         }
     }
+}
+
+@Composable
+internal fun SleepTimerDialog(
+    mode: SleepTimerMode,
+    onDismiss: () -> Unit,
+    onSelectMinutes: (Int) -> Unit,
+    onSelectEndOfTrack: () -> Unit,
+    onCancelTimer: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    var nowElapsed by remember(mode) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(mode) {
+        if (mode is SleepTimerMode.Countdown) {
+            while (true) {
+                nowElapsed = SystemClock.elapsedRealtime()
+                if (nowElapsed >= mode.endElapsedMs) break
+                delay(500L)
+            }
+        }
+    }
+    val statusText = when (mode) {
+        SleepTimerMode.Off -> null
+        SleepTimerMode.EndOfTrack -> strings.sleepTimerEndOfTrack
+        is SleepTimerMode.Countdown -> {
+            val remSecs = ((mode.endElapsedMs - nowElapsed).coerceAtLeast(0L) + 999L) / 1000L
+            val mins = remSecs / 60L
+            val secs = remSecs % 60L
+            "%d:%02d".format(mins, secs)
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SonoraPopover,
+        titleContentColor = SonoraTextPrimary,
+        textContentColor = SonoraTextSecondary,
+        shape = RoundedCornerShape(12.dp),
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = strings.sleepTimerTitle,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (statusText != null) {
+                    Text(
+                        text = statusText,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = SonoraProgressBar,
+                    )
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(15, 30, 45, 60).forEach { mins ->
+                    DialogActionRow(
+                        iconRes = R.drawable.ic_sonora_sleep,
+                        label = strings.sleepTimerMinutes(mins),
+                        onClick = {
+                            onSelectMinutes(mins)
+                            onDismiss()
+                        },
+                    )
+                }
+                DialogActionRow(
+                    iconRes = R.drawable.ic_sonora_music_note,
+                    label = strings.sleepTimerEndOfTrack,
+                    onClick = {
+                        onSelectEndOfTrack()
+                        onDismiss()
+                    },
+                )
+                if (mode != SleepTimerMode.Off) {
+                    DialogActionRow(
+                        iconRes = R.drawable.ic_sonora_close,
+                        label = strings.sleepTimerCancel,
+                        onClick = {
+                            onCancelTimer()
+                            onDismiss()
+                        },
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.closeAction, color = SonoraTextSecondary)
+            }
+        },
+    )
 }

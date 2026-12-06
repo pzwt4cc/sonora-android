@@ -10,9 +10,14 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
@@ -35,8 +40,18 @@ import com.google.common.util.concurrent.ListeningExecutorService
 import com.google.common.util.concurrent.MoreExecutors
 import uniffi.sonora_ffi.deezerDecryptStripes
 import java.util.concurrent.Callable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+internal sealed interface SleepTimerMode {
+    data object Off : SleepTimerMode
+    data class Countdown(val endElapsedMs: Long) : SleepTimerMode
+    data object EndOfTrack : SleepTimerMode
+}
 
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
@@ -100,10 +115,47 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
+        player.addListener(
+            object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_ENDED &&
+                        _sleepTimerMode.value == SleepTimerMode.EndOfTrack
+                    ) {
+                        sleepStoppedByEndOfTrack.set(true)
+                        cancelSleepTimer()
+                        player.pause()
+                    }
+                }
+
+                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                        _sleepTimerMode.value == SleepTimerMode.EndOfTrack
+                    ) {
+                        cancelSleepTimer()
+                        player.pause()
+                    }
+                }
+
+                override fun onPositionDiscontinuity(
+                    oldPosition: Player.PositionInfo,
+                    newPosition: Player.PositionInfo,
+                    reason: Int,
+                ) {
+                    if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION &&
+                        _sleepTimerMode.value == SleepTimerMode.EndOfTrack
+                    ) {
+                        cancelSleepTimer()
+                        player.pause()
+                    }
+                }
+            },
+        )
+
         mediaSession = MediaSession.Builder(this, player)
             .setSessionActivity(sessionActivity)
             .setBitmapLoader(SonoraBitmapLoader(this))
             .build()
+        activeInstance = this
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
@@ -117,6 +169,10 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) {
+            activeInstance = null
+        }
+        cancelSleepTimer()
         AudioRouteMonitor.stop()
         mediaSession?.run {
             player.release()
@@ -128,6 +184,13 @@ class PlaybackService : MediaSessionService() {
 
     companion object {
         private val streamHeaders = ConcurrentHashMap<String, Map<String, String>>()
+        private val mainHandler = Handler(Looper.getMainLooper())
+        private val _sleepTimerMode = MutableStateFlow<SleepTimerMode>(SleepTimerMode.Off)
+        internal val sleepTimerMode: StateFlow<SleepTimerMode> = _sleepTimerMode.asStateFlow()
+        private val sleepStoppedByEndOfTrack = AtomicBoolean(false)
+        @Volatile
+        private var activeInstance: PlaybackService? = null
+        private var sleepRunnable: Runnable? = null
 
         fun registerStreamHeaders(url: String, headers: Map<String, String>) {
             if (headers.isEmpty()) {
@@ -135,6 +198,41 @@ class PlaybackService : MediaSessionService() {
             } else {
                 streamHeaders[url] = headers.toMap()
             }
+        }
+
+        fun startSleepCountdown(minutes: Int) {
+            val mins = minutes.coerceAtLeast(1)
+            clearSleepCallback()
+            sleepStoppedByEndOfTrack.set(false)
+            val delayMs = mins.toLong() * 60_000L
+            val endElapsed = SystemClock.elapsedRealtime() + delayMs
+            val runnable = Runnable {
+                sleepRunnable = null
+                _sleepTimerMode.value = SleepTimerMode.Off
+                activeInstance?.mediaSession?.player?.pause()
+            }
+            sleepRunnable = runnable
+            _sleepTimerMode.value = SleepTimerMode.Countdown(endElapsed)
+            mainHandler.postDelayed(runnable, delayMs)
+        }
+
+        fun startSleepEndOfTrack() {
+            clearSleepCallback()
+            sleepStoppedByEndOfTrack.set(false)
+            _sleepTimerMode.value = SleepTimerMode.EndOfTrack
+        }
+
+        fun cancelSleepTimer() {
+            clearSleepCallback()
+            sleepStoppedByEndOfTrack.set(false)
+            _sleepTimerMode.value = SleepTimerMode.Off
+        }
+
+        fun consumeSleepEndOfTrackStop(): Boolean = sleepStoppedByEndOfTrack.getAndSet(false)
+
+        private fun clearSleepCallback() {
+            sleepRunnable?.let { mainHandler.removeCallbacks(it) }
+            sleepRunnable = null
         }
     }
 }

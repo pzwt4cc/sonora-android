@@ -3,6 +3,7 @@ package io.github.pzwt4cc.sonora_android.ui
 import io.github.pzwt4cc.sonora_android.R
 import io.github.pzwt4cc.sonora_android.data.LocalTrack
 import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
+import io.github.pzwt4cc.sonora_android.i18n.stage2StringsFor
 
 import android.net.Uri
 import androidx.compose.animation.animateColorAsState
@@ -175,6 +176,7 @@ internal fun HomeScreenContent(
     trackById: Map<String, LocalTrack>,
     // Online library data
     recentRemoteTracks: List<RemoteTrack>,
+    downloadedRemoteTracks: List<RemoteTrack> = emptyList(),
     remoteLibraryTracks: List<RemoteTrack>,
     remotePlaylists: List<RemotePlaylist>,
     pinnedRemotePlaylists: List<RemotePlaylist> = emptyList(),
@@ -207,6 +209,7 @@ internal fun HomeScreenContent(
     topPadding: Dp = 0.dp,
 ) {
     val strings = LocalAppStrings.current
+    val s2 = remember(strings.localeTag) { stage2StringsFor(strings.localeTag) }
     var pickSeed by remember { mutableIntStateOf(0) }
 
     if (showingOnlineLibrary) {
@@ -465,6 +468,28 @@ internal fun HomeScreenContent(
             }
         }
 
+        if (downloadedRemoteTracks.isNotEmpty()) {
+            item(key = "home_local_downloaded_remote") {
+                QuickPicksSection(
+                    title = s2.groupDownloads,
+                    items = downloadedRemoteTracks.map { tr ->
+                        HomePickItem(
+                            id = tr.id,
+                            title = tr.title,
+                            subtitle = if (tr.album.isNotBlank()) "${tr.artist} · ${tr.album}" else tr.artist,
+                            artworkUri = tr.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse),
+                        )
+                    },
+                    nowPlayingId = nowPlayingId,
+                    isPlaying = isPlaying,
+                    resolvingTrackId = resolvingTrackId,
+                    onShuffleClick = null,
+                    onSeeAllClick = null,
+                    onItemClick = { idx -> onPlayRemoteQueue(downloadedRemoteTracks, idx) },
+                )
+            }
+        }
+
         if (pinnedLocalPlaylists.isNotEmpty() || pinnedLocalAlbums.isNotEmpty()) {
             item(key = "home_local_pinned") {
                 PinnedLocalShelf(
@@ -522,7 +547,7 @@ internal fun HomeScreenContent(
             }
         }
 
-        if (hasAudioPermission && recentCards.isEmpty() && localPlaylists.isEmpty() && quickPicks.isEmpty()) {
+        if (hasAudioPermission && recentCards.isEmpty() && localPlaylists.isEmpty() && quickPicks.isEmpty() && downloadedRemoteTracks.isEmpty()) {
             item(key = "home_empty") {
                 Box(
                     modifier = Modifier
@@ -915,9 +940,10 @@ private fun QuickPicksSection(
     nowPlayingId: String?,
     isPlaying: Boolean,
     resolvingTrackId: String?,
-    onShuffleClick: () -> Unit,
-    onSeeAllClick: () -> Unit,
+    onShuffleClick: (() -> Unit)?,
+    onSeeAllClick: (() -> Unit)?,
     onItemClick: (Int) -> Unit,
+    title: String? = null,
 ) {
     val strings = LocalAppStrings.current
     val columns = remember(items) { items.chunked(4) }
@@ -927,21 +953,25 @@ private fun QuickPicksSection(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         HomeSectionHeader(
-            title = strings.quickPicksTitle,
-            actionLabel = strings.seeAllAction,
+            title = title ?: strings.quickPicksTitle,
+            actionLabel = if (onSeeAllClick != null) strings.seeAllAction else null,
             onActionClick = onSeeAllClick,
-            trailingControl = {
-                IconButton(
-                    onClick = onShuffleClick,
-                    modifier = Modifier.size(28.dp),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_sonora_refresh),
-                        contentDescription = strings.shuffleMixDesc,
-                        tint = SonoraTextSecondary,
-                        modifier = Modifier.size(15.dp),
-                    )
+            trailingControl = if (onShuffleClick != null) {
+                {
+                    IconButton(
+                        onClick = onShuffleClick,
+                        modifier = Modifier.size(28.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_sonora_refresh),
+                            contentDescription = strings.shuffleMixDesc,
+                            tint = SonoraTextSecondary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
                 }
+            } else {
+                null
             },
         )
 
