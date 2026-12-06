@@ -135,6 +135,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import uniffi.sonora_ffi.AudioTags
 import uniffi.sonora_ffi.SonoraException
 import uniffi.sonora_ffi.PlaylistRecord
@@ -390,6 +391,8 @@ private fun SonoraLibraryScreen(
     var isLocalRefreshing by remember { mutableStateOf(false) }
     var resolvingRemoteTrackId by remember { mutableStateOf<String?>(null) }
     var remotePlayJob by remember { mutableStateOf<Job?>(null) }
+    var localQueueFillJob by remember { mutableStateOf<Job?>(null) }
+    var historyPersistJob by remember { mutableStateOf<Job?>(null) }
     var activeRemoteQueue by remember { mutableStateOf<List<RemoteTrack>>(emptyList()) }
     var remoteBaseQueue by remember { mutableStateOf<List<RemoteTrack>>(emptyList()) }
     var activeRemoteIndex by remember { mutableIntStateOf(-1) }
@@ -408,7 +411,7 @@ private fun SonoraLibraryScreen(
     var defaultLikePlaylist by remember(settings.musicProvider) {
         mutableStateOf(SonoraPrefs.getDefaultLikePlaylist(context, settings.musicProvider))
     }
-    var localQueueVersion by remember { mutableIntStateOf(0) }
+    val localQueueVersionState = remember { mutableIntStateOf(0) }
 
     var hasAudioPermission by remember {
         mutableStateOf(
@@ -418,6 +421,7 @@ private fun SonoraLibraryScreen(
     }
     var tracks by remember { mutableStateOf<List<LocalTrack>>(emptyList()) }
     var playHistory by remember { mutableStateOf<List<PlayHistoryEntry>>(emptyList()) }
+    var playHistoryLoaded by remember { mutableStateOf(false) }
     var syncedPlayHistoryRef by remember { mutableStateOf(playHistory) }
     var pinnedRemotePlaylists by remember { mutableStateOf<List<uniffi.sonora_ffi.RemotePlaylist>>(emptyList()) }
     var pinnedRemoteAlbums by remember { mutableStateOf<List<uniffi.sonora_ffi.RemoteAlbum>>(emptyList()) }
@@ -446,11 +450,21 @@ private fun SonoraLibraryScreen(
             coverTint = activeCoverTint,
         )
     }
+    val themeModeKey = Triple(settings.themeId, settings.adaptiveTheme, systemDark)
+    var lastThemeModeKey by remember { mutableStateOf(themeModeKey) }
+    var lastSystemBarDark by remember { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(resolvedPalette) {
-        onSystemBarStyleChange(resolvedPalette.isDark)
+        if (lastSystemBarDark != resolvedPalette.isDark) {
+            lastSystemBarDark = resolvedPalette.isDark
+            onSystemBarStyleChange(resolvedPalette.isDark)
+        }
+        val modeChanged = lastThemeModeKey != themeModeKey
+        lastThemeModeKey = themeModeKey
         val from = SonoraThemeState.palette
         if (from == resolvedPalette) return@LaunchedEffect
-        if (from.isDark != resolvedPalette.isDark) {
+        // Adaptive cover tint changes update in one pass to avoid root MaterialTheme
+        // recompositions across 320ms while the user is scrolling.
+        if (!modeChanged || from.isDark != resolvedPalette.isDark) {
             SonoraThemeState.update(resolvedPalette)
             return@LaunchedEffect
         }
@@ -508,8 +522,11 @@ private fun SonoraLibraryScreen(
         smartPlaylists = loaded[0] as List<SmartPlaylist>
         @Suppress("UNCHECKED_CAST")
         val loadedHistory = loaded[1] as List<PlayHistoryEntry>
-        syncedPlayHistoryRef = loadedHistory
-        playHistory = loadedHistory
+        if (!playHistoryLoaded) {
+            syncedPlayHistoryRef = loadedHistory
+            playHistory = loadedHistory
+            playHistoryLoaded = true
+        }
         @Suppress("UNCHECKED_CAST")
         pinnedRemotePlaylists = loaded[2] as List<uniffi.sonora_ffi.RemotePlaylist>
         @Suppress("UNCHECKED_CAST")
@@ -604,6 +621,58 @@ private fun SonoraLibraryScreen(
     }
     val trackById = remember(visibleTracks) {
         visibleTracks.associateBy { it.id.toString() }
+    }
+    val currentTrackByUri by rememberUpdatedState(trackByUri)
+    val currentTrackById by rememberUpdatedState(trackById)
+
+    fun recordPlayHistory(
+        id: String,
+        uri: String,
+        title: String,
+        artist: String,
+        album: String,
+        artworkUri: String,
+        durationMs: Long,
+        provider: String,
+    ) {
+        if (id.isBlank() && uri.isBlank()) return
+        if (!playHistoryLoaded) {
+            historyPersistJob?.cancel()
+            historyPersistJob = scope.launch(Dispatchers.IO) {
+                val recorded = PlayHistoryStore.record(
+                    context = context,
+                    id = id,
+                    uri = uri,
+                    title = title,
+                    artist = artist,
+                    album = album,
+                    artworkUri = artworkUri,
+                    durationMs = durationMs,
+                    provider = provider,
+                )
+                withContext(Dispatchers.Main) {
+                    playHistory = recorded
+                    playHistoryLoaded = true
+                }
+            }
+            return
+        }
+        val updated = PlayHistoryStore.recordInMemory(
+            current = playHistory,
+            id = id,
+            uri = uri,
+            title = title,
+            artist = artist,
+            album = album,
+            artworkUri = artworkUri,
+            durationMs = durationMs,
+            provider = provider,
+        )
+        playHistory = updated
+        historyPersistJob?.cancel()
+        historyPersistJob = scope.launch(Dispatchers.IO) {
+            PlayHistoryStore.persist(context, updated)
+        }
     }
     val playCounts = remember(playHistory) {
         buildMap {
@@ -1405,7 +1474,7 @@ private fun SonoraLibraryScreen(
             durationMs = mc.duration.takeIf { it > 0L } ?: 0L
             shuffleEnabled = mc.shuffleModeEnabled
             repeatMode = mc.repeatMode
-            localQueueVersion++
+            localQueueVersionState.intValue++
         }
 
         val listener = object : Player.Listener {
@@ -1428,22 +1497,23 @@ private fun SonoraLibraryScreen(
             }
 
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
-                localQueueVersion++
+                localQueueVersionState.intValue++
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 nowPlaying = mediaItem?.toNowPlaying()
                 scrobbleTransitionNonce++
-                localQueueVersion++
+                localQueueVersionState.intValue++
                 if (mediaItem != null) {
                     val rawUri = mediaItem.localConfiguration?.uri?.toString().orEmpty()
                     if (rawUri.startsWith("content://") || rawUri.startsWith("file://")) {
                         syncLocalTrackLoudness(mediaItem.localConfiguration?.uri)
-                        val matchedLocal = tracks.firstOrNull {
-                            it.contentUri.toString() == rawUri || it.id.toString() == mediaItem.mediaId
-                        }
-                        playHistory = PlayHistoryStore.record(
-                            context = context,
+                        val matchedLocal = currentTrackByUri[rawUri]
+                            ?: currentTrackById[mediaItem.mediaId]
+                            ?: tracks.firstOrNull {
+                                it.contentUri.toString() == rawUri || it.id.toString() == mediaItem.mediaId
+                            }
+                        recordPlayHistory(
                             id = mediaItem.mediaId,
                             uri = rawUri,
                             title = matchedLocal?.title ?: mediaItem.mediaMetadata.title?.toString().orEmpty(),
@@ -1748,17 +1818,52 @@ private fun SonoraLibraryScreen(
             return
         }
         remotePlayJob?.cancel()
+        localQueueFillJob?.cancel()
         resolvingRemoteTrackId = null
         activeRemoteQueue = emptyList()
         remoteBaseQueue = emptyList()
         activeRemoteIndex = -1
         upNextSeedId = null
         upNextTracks = emptyList()
-        val items = queue.map { it.toMediaItem() }
-        mediaController.setMediaItems(items, startIndex, 0L)
-        mediaController.prepare()
-        mediaController.play()
-        localQueueVersion++
+        if (queue.size <= 16) {
+            val items = queue.map { it.toMediaItem() }
+            mediaController.setMediaItems(items, startIndex, 0L)
+            mediaController.prepare()
+            mediaController.play()
+            localQueueVersionState.intValue++
+        } else {
+            mediaController.setMediaItem(queue[startIndex].toMediaItem())
+            mediaController.prepare()
+            mediaController.play()
+            localQueueVersionState.intValue++
+            localQueueFillJob = scope.launch {
+                val before = if (startIndex > 0) {
+                    withContext(Dispatchers.Default) {
+                        queue.subList(0, startIndex).map { it.toMediaItem() }
+                    }
+                } else {
+                    emptyList()
+                }
+                val after = if (startIndex + 1 < queue.size) {
+                    withContext(Dispatchers.Default) {
+                        queue.subList(startIndex + 1, queue.size).map { it.toMediaItem() }
+                    }
+                } else {
+                    emptyList()
+                }
+                after.chunked(120).forEach { chunk ->
+                    mediaController.addMediaItems(chunk)
+                    yield()
+                }
+                var insertOffset = 0
+                before.chunked(120).forEach { chunk ->
+                    mediaController.addMediaItems(insertOffset, chunk)
+                    insertOffset += chunk.size
+                    yield()
+                }
+                localQueueVersionState.intValue++
+            }
+        }
     }
 
     fun playQueueShuffled(queue: List<LocalTrack>) {
@@ -1800,6 +1905,7 @@ private fun SonoraLibraryScreen(
             }
         }
         remotePlayJob?.cancel()
+        localQueueFillJob?.cancel()
         if (!preserveBase) {
             remoteBaseQueue = queue
             if (remoteShuffleEnabled && queue.size > 2) {
@@ -1925,8 +2031,7 @@ private fun SonoraLibraryScreen(
                 mediaController.play()
                 val cacheKey = "remote:${track.provider}:${track.id}"
                 playedRemoteCache = playedRemoteCache + (cacheKey to track)
-                playHistory = PlayHistoryStore.record(
-                    context = context,
+                recordPlayHistory(
                     id = track.id,
                     uri = cacheKey,
                     title = track.title,
@@ -2044,6 +2149,8 @@ private fun SonoraLibraryScreen(
     fun dismissActiveTrack() {
         remotePlayJob?.cancel()
         remotePlayJob = null
+        localQueueFillJob?.cancel()
+        localQueueFillJob = null
         resolvingRemoteTrackId = null
         activeRemoteQueue = emptyList()
         remoteBaseQueue = emptyList()
@@ -2061,7 +2168,7 @@ private fun SonoraLibraryScreen(
         controller?.let { mc ->
             mc.stop()
             mc.clearMediaItems()
-            localQueueVersion++
+            localQueueVersionState.intValue++
         }
     }
 
@@ -2073,7 +2180,7 @@ private fun SonoraLibraryScreen(
         }
         val insertIdx = (mc.currentMediaItemIndex + 1).coerceIn(0, mc.mediaItemCount)
         mc.addMediaItem(insertIdx, track.toMediaItem())
-        localQueueVersion++
+        localQueueVersionState.intValue++
         Toast.makeText(context, strings.addedPlayNextToast(track.title), Toast.LENGTH_SHORT).show()
     }
 
@@ -2084,7 +2191,7 @@ private fun SonoraLibraryScreen(
             return
         }
         mc.addMediaItem(track.toMediaItem())
-        localQueueVersion++
+        localQueueVersionState.intValue++
         Toast.makeText(context, strings.addedToQueueToast(track.title), Toast.LENGTH_SHORT).show()
     }
 
@@ -3570,54 +3677,6 @@ private fun SonoraLibraryScreen(
         }
 
         val effectiveShuffle = if (activeRemoteQueue.isNotEmpty()) remoteShuffleEnabled else shuffleEnabled
-        val upcomingQueueItems = remember(
-            activeRemoteQueue,
-            activeRemoteIndex,
-            controller,
-            localQueueVersion,
-            shuffleEnabled,
-        ) {
-            if (activeRemoteQueue.isNotEmpty() && activeRemoteIndex in activeRemoteQueue.indices) {
-                ((activeRemoteIndex + 1) until activeRemoteQueue.size).map { idx ->
-                    val tr = activeRemoteQueue[idx]
-                    QueueTrackItem(
-                        queueIndex = idx,
-                        id = tr.id,
-                        title = tr.title,
-                        artist = tr.artist,
-                        artworkUri = tr.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse),
-                    )
-                }
-            } else {
-                val mc = controller
-                if (mc == null || mc.mediaItemCount == 0 || mc.currentMediaItemIndex == C.INDEX_UNSET) {
-                    emptyList()
-                } else {
-                    val timeline = mc.currentTimeline
-                    val out = ArrayList<QueueTrackItem>()
-                    var w = timeline.getNextWindowIndex(
-                        mc.currentMediaItemIndex,
-                        Player.REPEAT_MODE_OFF,
-                        mc.shuffleModeEnabled,
-                    )
-                    val guard = HashSet<Int>()
-                    while (w != C.INDEX_UNSET && guard.add(w) && out.size < 200) {
-                        val item = mc.getMediaItemAt(w)
-                        out.add(
-                            QueueTrackItem(
-                                queueIndex = w,
-                                id = item.mediaId,
-                                title = item.mediaMetadata.title?.toString().orEmpty().ifBlank { "Unknown Title" },
-                                artist = item.mediaMetadata.artist?.toString().orEmpty().ifBlank { "Unknown Artist" },
-                                artworkUri = item.mediaMetadata.artworkUri,
-                            ),
-                        )
-                        w = timeline.getNextWindowIndex(w, Player.REPEAT_MODE_OFF, mc.shuffleModeEnabled)
-                    }
-                    out
-                }
-            }
-        }
 
         if (isNowPlayingMounted) {
             nowPlaying?.let { current ->
@@ -3735,6 +3794,55 @@ private fun SonoraLibraryScreen(
             enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
             exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
         ) {
+            val queueVersion = localQueueVersionState.intValue
+            val upcomingQueueItems = remember(
+                activeRemoteQueue,
+                activeRemoteIndex,
+                controller,
+                queueVersion,
+                shuffleEnabled,
+            ) {
+                if (activeRemoteQueue.isNotEmpty() && activeRemoteIndex in activeRemoteQueue.indices) {
+                    ((activeRemoteIndex + 1) until activeRemoteQueue.size).map { idx ->
+                        val tr = activeRemoteQueue[idx]
+                        QueueTrackItem(
+                            queueIndex = idx,
+                            id = tr.id,
+                            title = tr.title,
+                            artist = tr.artist,
+                            artworkUri = tr.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse),
+                        )
+                    }
+                } else {
+                    val mc = controller
+                    if (mc == null || mc.mediaItemCount == 0 || mc.currentMediaItemIndex == C.INDEX_UNSET) {
+                        emptyList()
+                    } else {
+                        val timeline = mc.currentTimeline
+                        val out = ArrayList<QueueTrackItem>()
+                        var w = timeline.getNextWindowIndex(
+                            mc.currentMediaItemIndex,
+                            Player.REPEAT_MODE_OFF,
+                            mc.shuffleModeEnabled,
+                        )
+                        val guard = HashSet<Int>()
+                        while (w != C.INDEX_UNSET && guard.add(w) && out.size < 200) {
+                            val item = mc.getMediaItemAt(w)
+                            out.add(
+                                QueueTrackItem(
+                                    queueIndex = w,
+                                    id = item.mediaId,
+                                    title = item.mediaMetadata.title?.toString().orEmpty().ifBlank { "Unknown Title" },
+                                    artist = item.mediaMetadata.artist?.toString().orEmpty().ifBlank { "Unknown Artist" },
+                                    artworkUri = item.mediaMetadata.artworkUri,
+                                ),
+                            )
+                            w = timeline.getNextWindowIndex(w, Player.REPEAT_MODE_OFF, mc.shuffleModeEnabled)
+                        }
+                        out
+                    }
+                }
+            }
             val filteredSimilar = remember(upNextTracks, activeRemoteQueue) {
                 val existingIds = activeRemoteQueue.mapTo(HashSet()) { it.id }
                 upNextTracks.filter { it.id !in existingIds }
@@ -3765,7 +3873,7 @@ private fun SonoraLibraryScreen(
                             if (cur > 0) {
                                 mc.removeMediaItems(0, cur)
                             }
-                            localQueueVersion++
+                            localQueueVersionState.intValue++
                         }
                     }
                 },
@@ -3791,7 +3899,7 @@ private fun SonoraLibraryScreen(
                         }
                     } else {
                         controller?.moveMediaItem(fromIdx, toIdx)
-                        localQueueVersion++
+                        localQueueVersionState.intValue++
                     }
                 },
                 onRemoveQueueItem = { idx ->
@@ -3808,7 +3916,7 @@ private fun SonoraLibraryScreen(
                         val mc = controller
                         if (mc != null && idx != mc.currentMediaItemIndex && idx in 0 until mc.mediaItemCount) {
                             mc.removeMediaItem(idx)
-                            localQueueVersion++
+                            localQueueVersionState.intValue++
                         }
                     }
                 },

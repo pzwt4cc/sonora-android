@@ -58,8 +58,8 @@ internal object PlayHistoryStore {
         }.getOrDefault(emptyList())
     }
 
-    fun record(
-        context: Context,
+    fun recordInMemory(
+        current: List<PlayHistoryEntry>,
         id: String,
         uri: String,
         playedAt: Long = System.currentTimeMillis(),
@@ -70,8 +70,7 @@ internal object PlayHistoryStore {
         durationMs: Long = 0L,
         provider: String = "local",
     ): List<PlayHistoryEntry> {
-        if (id.isBlank() && uri.isBlank()) return load(context)
-        val current = load(context)
+        if (id.isBlank() && uri.isBlank()) return current
         val existing = current.firstOrNull { entry ->
             if (uri.isNotBlank()) entry.uri == uri else entry.id == id
         }
@@ -87,7 +86,7 @@ internal object PlayHistoryStore {
             durationMs = if (durationMs > 0L) durationMs else (existing?.durationMs ?: 0L),
             provider = provider.ifBlank { existing?.provider.orEmpty().ifBlank { "local" } },
         )
-        val updated = buildList(MAX_ENTRIES) {
+        return buildList(MAX_ENTRIES) {
             add(updatedEntry)
             for (entry in current) {
                 val isSame = if (uri.isNotBlank()) entry.uri == uri else entry.id == id
@@ -95,6 +94,34 @@ internal object PlayHistoryStore {
                 if (size >= MAX_ENTRIES) break
             }
         }
+    }
+
+    fun record(
+        context: Context,
+        id: String,
+        uri: String,
+        playedAt: Long = System.currentTimeMillis(),
+        title: String = "",
+        artist: String = "",
+        album: String = "",
+        artworkUri: String = "",
+        durationMs: Long = 0L,
+        provider: String = "local",
+    ): List<PlayHistoryEntry> {
+        val current = load(context)
+        if (id.isBlank() && uri.isBlank()) return current
+        val updated = recordInMemory(
+            current = current,
+            id = id,
+            uri = uri,
+            playedAt = playedAt,
+            title = title,
+            artist = artist,
+            album = album,
+            artworkUri = artworkUri,
+            durationMs = durationMs,
+            provider = provider,
+        )
         persist(context, updated)
         return updated
     }
@@ -107,7 +134,7 @@ internal object PlayHistoryStore {
         return emptyList()
     }
 
-    private fun persist(context: Context, entries: List<PlayHistoryEntry>) {
+    fun persist(context: Context, entries: List<PlayHistoryEntry>) {
         val json = JSONArray().apply {
             entries.forEach { entry ->
                 put(
