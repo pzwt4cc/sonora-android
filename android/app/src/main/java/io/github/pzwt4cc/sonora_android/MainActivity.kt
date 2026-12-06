@@ -146,6 +146,8 @@ import uniffi.sonora_ffi.ScrobbleTrackInput
 import uniffi.sonora_ffi.SponsorBlockSegment
 import uniffi.sonora_ffi.StreamInfo
 import uniffi.sonora_ffi.addTrackToPlaylist
+import uniffi.sonora_ffi.addTrackToRemotePlaylist
+import uniffi.sonora_ffi.fetchProviderPlaylistTracks
 import uniffi.sonora_ffi.checkStorage
 import uniffi.sonora_ffi.coreVersion
 import uniffi.sonora_ffi.createPlaylist
@@ -311,6 +313,14 @@ private data class PendingFavoriteRemoval(
     val libraryIndex: Int,
 )
 
+private data class LikeToastState(
+    val id: Long,
+    val track: RemoteTrack,
+    val destinationName: String,
+    val addedToStandardLikes: Boolean,
+    val alreadyPresent: Boolean = false,
+)
+
 @Composable
 private fun SonoraLibraryScreen(
     onSystemBarStyleChange: (Boolean) -> Unit = {},
@@ -333,6 +343,8 @@ private fun SonoraLibraryScreen(
     var showEqualizer by remember { mutableStateOf(false) }
     val sleepTimerMode by PlaybackService.sleepTimerMode.collectAsState()
     var showSleepTimerDialog by remember { mutableStateOf(false) }
+    var showOutputPicker by remember { mutableStateOf(false) }
+    var showDownloadsManager by remember { mutableStateOf(false) }
     var eqEnabled by remember { mutableStateOf(false) }
     var showNowPlaying by remember { mutableStateOf(false) }
     var showNowPlayingLyrics by remember { mutableStateOf(false) }
@@ -392,6 +404,12 @@ private fun SonoraLibraryScreen(
     var favoriteTrackKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
     var pendingFavoriteRemoval by remember { mutableStateOf<PendingFavoriteRemoval?>(null) }
     var pendingRemovalSeq by remember { mutableLongStateOf(0L) }
+    var likeToast by remember { mutableStateOf<LikeToastState?>(null) }
+    var likeToastSeq by remember { mutableLongStateOf(0L) }
+    var likeDestDialogTrack by remember { mutableStateOf<Pair<RemoteTrack, Boolean>?>(null) }
+    var defaultLikePlaylist by remember(settings.musicProvider) {
+        mutableStateOf(SonoraPrefs.getDefaultLikePlaylist(context, settings.musicProvider))
+    }
     var localQueueVersion by remember { mutableIntStateOf(0) }
 
     var hasAudioPermission by remember {
@@ -455,6 +473,7 @@ private fun SonoraLibraryScreen(
 
     val downloadedEntries by OfflineDownloadsStore.entries.collectAsState()
     val downloadingKeys by OfflineDownloadsStore.downloadingKeys.collectAsState()
+    val activeDownloads by OfflineDownloadsStore.activeDownloads.collectAsState()
     LaunchedEffect(context) {
         withContext(Dispatchers.IO) {
             OfflineDownloadsStore.ensureLoaded(context)
@@ -746,6 +765,9 @@ private fun SonoraLibraryScreen(
     }
 
     val routeAppliedSnapshot by AudioRouteMonitor.appliedSnapshot.collectAsState()
+    val audioCurrentDevice by AudioRouteMonitor.currentDevice.collectAsState()
+    val audioConnectedDevices by AudioRouteMonitor.connectedDevices.collectAsState()
+    val audioPreferredDeviceId by AudioRouteMonitor.preferredDeviceId.collectAsState()
     var loudnessJob by remember { mutableStateOf<Job?>(null) }
 
     fun syncLocalTrackLoudness(uri: Uri?) {
@@ -863,7 +885,7 @@ private fun SonoraLibraryScreen(
             if (restoreOnFailure) {
                 favoriteTrackKeys = favoriteTrackKeys + favoriteTrackKey(pending.track.provider, pending.track.id)
                 if (pending.libraryIndex >= 0 &&
-                    pending.track.provider in LIBRARY_IS_FAVORITES_PROVIDERS &&
+                    (pending.track.provider in LIBRARY_IS_FAVORITES_PROVIDERS || pending.track.provider == "youtube") &&
                     activeProvider.slug == pending.track.provider &&
                     remoteLibraryTracks.none { it.id == pending.track.id && it.provider == pending.track.provider }
                 ) {
@@ -885,13 +907,38 @@ private fun SonoraLibraryScreen(
         }
     }
 
+    LaunchedEffect(likeToast?.id, likeDestDialogTrack) {
+        val current = likeToast ?: return@LaunchedEffect
+        if (likeDestDialogTrack != null) return@LaunchedEffect
+        delay(4_500L)
+        if (likeToast?.id == current.id) {
+            likeToast = null
+        }
+    }
+
+    fun showLikeBanner(
+        track: RemoteTrack,
+        destinationName: String,
+        addedToStandardLikes: Boolean,
+        alreadyPresent: Boolean = false,
+    ) {
+        likeToastSeq += 1L
+        likeToast = LikeToastState(
+            id = likeToastSeq,
+            track = track,
+            destinationName = destinationName,
+            addedToStandardLikes = addedToStandardLikes,
+            alreadyPresent = alreadyPresent,
+        )
+    }
+
     fun undoPendingFavoriteRemoval() {
         val current = pendingFavoriteRemoval ?: return
         pendingFavoriteRemoval = null
         val key = favoriteTrackKey(current.track.provider, current.track.id)
         favoriteTrackKeys = favoriteTrackKeys + key
         if (current.libraryIndex >= 0 &&
-            current.track.provider in LIBRARY_IS_FAVORITES_PROVIDERS &&
+            (current.track.provider in LIBRARY_IS_FAVORITES_PROVIDERS || current.track.provider == "youtube") &&
             activeProvider.slug == current.track.provider &&
             remoteLibraryTracks.none { it.id == current.track.id && it.provider == current.track.provider }
         ) {
@@ -901,30 +948,147 @@ private fun SonoraLibraryScreen(
         }
     }
 
+    fun applyDefaultLikeDestination(
+        track: RemoteTrack,
+        wasAddedToStandardLikes: Boolean,
+        chosen: RemotePlaylist?,
+    ) {
+        val slug = activeProvider.slug
+        val nextDest = chosen?.let { it.id to it.title }
+        defaultLikePlaylist = nextDest
+        SonoraPrefs.setDefaultLikePlaylist(context, slug, chosen?.id, chosen?.title)
+        likeDestDialogTrack = null
+        val key = favoriteTrackKey(track.provider, track.id)
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (chosen != null) {
+                        addTrackToRemotePlaylist(dataDir, track.provider, chosen.id, track.id)
+                        if (wasAddedToStandardLikes) {
+                            runCatching { setProviderTrackFavorite(dataDir, track.provider, track.id, false) }
+                        }
+                        runCatching { fetchProviderPlaylistTracks(dataDir, track.provider, chosen.id).map { it.id } }
+                            .getOrNull()
+                    } else {
+                        if (!wasAddedToStandardLikes) {
+                            setProviderTrackFavorite(dataDir, track.provider, track.id, true)
+                        }
+                        runCatching { fetchProviderFavoriteIds(dataDir, track.provider) }.getOrNull()
+                    }
+                }
+            }
+            res.onSuccess { updatedIds ->
+                if (chosen != null && wasAddedToStandardLikes &&
+                    (track.provider in LIBRARY_IS_FAVORITES_PROVIDERS || track.provider == "youtube") &&
+                    activeProvider.slug == track.provider
+                ) {
+                    remoteLibraryTracks = remoteLibraryTracks.filterNot {
+                        it.id == track.id && it.provider == track.provider
+                    }
+                } else if (chosen == null && !wasAddedToStandardLikes &&
+                    (track.provider in LIBRARY_IS_FAVORITES_PROVIDERS || track.provider == "youtube") &&
+                    activeProvider.slug == track.provider &&
+                    remoteLibraryTracks.none { it.id == track.id && it.provider == track.provider }
+                ) {
+                    remoteLibraryTracks = listOf(track) + remoteLibraryTracks
+                }
+                if (updatedIds != null) {
+                    favoriteTrackKeys = updatedIds.mapTo(HashSet()) { favoriteTrackKey(track.provider, it) } + key
+                } else {
+                    favoriteTrackKeys = favoriteTrackKeys + key
+                }
+                showLikeBanner(
+                    track = track,
+                    destinationName = chosen?.title ?: s2.likedSongsDefault,
+                    addedToStandardLikes = chosen == null,
+                )
+            }.onFailure { err ->
+                Toast.makeText(context, formatSonoraError(err, strings), Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     fun toggleRemoteFavorite(track: RemoteTrack) {
         if (track.provider !in FAVORITE_PROVIDERS) return
         val key = favoriteTrackKey(track.provider, track.id)
         val wasLiked = key in favoriteTrackKeys
+        val activeDest = defaultLikePlaylist?.takeIf { activeProvider.slug == track.provider }
         if (!wasLiked) {
-            if (pendingFavoriteRemoval?.track?.let { it.provider == track.provider && it.id == track.id } == true) {
+            if (activeDest == null &&
+                pendingFavoriteRemoval?.track?.let { it.provider == track.provider && it.id == track.id } == true
+            ) {
                 undoPendingFavoriteRemoval()
+                showLikeBanner(
+                    track = track,
+                    destinationName = s2.likedSongsDefault,
+                    addedToStandardLikes = true,
+                )
                 return
             }
             favoriteTrackKeys = favoriteTrackKeys + key
-            scope.launch {
-                val res = withContext(Dispatchers.IO) {
-                    runCatching {
-                        setProviderTrackFavorite(dataDir, track.provider, track.id, true)
+            if (activeDest == null) {
+                val addedToLibrary = (track.provider in LIBRARY_IS_FAVORITES_PROVIDERS || track.provider == "youtube") &&
+                    activeProvider.slug == track.provider &&
+                    remoteLibraryTracks.none { it.id == track.id && it.provider == track.provider }
+                if (addedToLibrary) {
+                    remoteLibraryTracks = listOf(track) + remoteLibraryTracks
+                }
+                showLikeBanner(
+                    track = track,
+                    destinationName = s2.likedSongsDefault,
+                    addedToStandardLikes = true,
+                )
+                scope.launch {
+                    val res = withContext(Dispatchers.IO) {
+                        runCatching {
+                            setProviderTrackFavorite(dataDir, track.provider, track.id, true)
+                        }
+                    }
+                    res.onFailure { err ->
+                        favoriteTrackKeys = favoriteTrackKeys - key
+                        if (likeToast?.track?.id == track.id && likeToast?.track?.provider == track.provider) {
+                            likeToast = null
+                        }
+                        if (addedToLibrary) {
+                            remoteLibraryTracks = remoteLibraryTracks.filterNot {
+                                it.id == track.id && it.provider == track.provider
+                            }
+                        }
+                        Toast.makeText(context, formatSonoraError(err, strings), Toast.LENGTH_SHORT).show()
                     }
                 }
-                res.onFailure { err ->
-                    favoriteTrackKeys = favoriteTrackKeys - key
-                    Toast.makeText(context, formatSonoraError(err, strings), Toast.LENGTH_SHORT).show()
+            } else {
+                showLikeBanner(
+                    track = track,
+                    destinationName = activeDest.second,
+                    addedToStandardLikes = false,
+                )
+                scope.launch {
+                    val res = withContext(Dispatchers.IO) {
+                        runCatching {
+                            addTrackToRemotePlaylist(dataDir, track.provider, activeDest.first, track.id)
+                        }
+                    }
+                    res.onFailure { err ->
+                        favoriteTrackKeys = favoriteTrackKeys - key
+                        if (likeToast?.track?.id == track.id && likeToast?.track?.provider == track.provider) {
+                            likeToast = null
+                        }
+                        Toast.makeText(context, formatSonoraError(err, strings), Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
+        } else if (activeDest != null) {
+            showLikeBanner(
+                track = track,
+                destinationName = activeDest.second,
+                addedToStandardLikes = false,
+                alreadyPresent = true,
+            )
         } else {
+            likeToast = null
             favoriteTrackKeys = favoriteTrackKeys - key
-            val idx = if (track.provider in LIBRARY_IS_FAVORITES_PROVIDERS && activeProvider.slug == track.provider) {
+            val idx = if ((track.provider in LIBRARY_IS_FAVORITES_PROVIDERS || track.provider == "youtube") && activeProvider.slug == track.provider) {
                 remoteLibraryTracks.indexOfFirst { it.id == track.id && it.provider == track.provider }
             } else {
                 -1
@@ -952,6 +1116,9 @@ private fun SonoraLibraryScreen(
             pendingFavoriteRemoval = null
             scope.launch { commitFavoriteRemoval(pending, restoreOnFailure = false) }
         }
+        likeToast = null
+        likeDestDialogTrack = null
+        defaultLikePlaylist = SonoraPrefs.getDefaultLikePlaylist(context, activeProvider.slug)
         favoriteTrackKeys = emptySet()
         remoteLibraryTracks = emptyList()
         remotePlaylists = emptyList()
@@ -1005,7 +1172,14 @@ private fun SonoraLibraryScreen(
         val playlistsDeferred = scope.async(Dispatchers.IO) {
             runCatching { fetchProviderPlaylists(dataDir, activeProvider.slug) }
         }
-        val favIdsDeferred = if (activeProvider.slug in FAVORITE_PROVIDERS && activeProvider.slug !in LIBRARY_IS_FAVORITES_PROVIDERS) {
+        val initialLikeDest = SonoraPrefs.getDefaultLikePlaylist(context, activeProvider.slug)
+        val favIdsDeferred = if (initialLikeDest != null) {
+            scope.async(Dispatchers.IO) {
+                runCatching {
+                    fetchProviderPlaylistTracks(dataDir, activeProvider.slug, initialLikeDest.first).map { it.id }
+                }
+            }
+        } else if (activeProvider.slug in FAVORITE_PROVIDERS && activeProvider.slug !in LIBRARY_IS_FAVORITES_PROVIDERS) {
             scope.async(Dispatchers.IO) {
                 runCatching { fetchProviderFavoriteIds(dataDir, activeProvider.slug) }
             }
@@ -1055,7 +1229,7 @@ private fun SonoraLibraryScreen(
         }
         val fetchedTracks = libResult.getOrDefault(emptyList())
         remoteLibraryTracks = fetchedTracks
-        if (activeProvider.slug in LIBRARY_IS_FAVORITES_PROVIDERS) {
+        if (initialLikeDest == null && activeProvider.slug in LIBRARY_IS_FAVORITES_PROVIDERS) {
             favoriteTrackKeys = fetchedTracks.mapTo(HashSet()) { favoriteTrackKey(it.provider, it.id) }
         }
         remoteLoading = false
@@ -1954,21 +2128,25 @@ private fun SonoraLibraryScreen(
                 )
             }
             result.onFailure { err ->
-                Toast.makeText(
-                    context,
-                    formatSonoraError(err, strings),
-                    Toast.LENGTH_SHORT,
-                ).show()
+                if (err !is CancellationException) {
+                    Toast.makeText(
+                        context,
+                        formatSonoraError(err, strings),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
             }
         }
     }
 
     fun downloadRemoteTracks(tracks: List<RemoteTrack>) {
         if (tracks.isEmpty()) return
+        val batchEpoch = OfflineDownloadsStore.currentBatchEpoch()
         scope.launch {
             val firstFailure = withContext(Dispatchers.IO) {
                 var failure: Throwable? = null
                 for (track in tracks) {
+                    if (OfflineDownloadsStore.currentBatchEpoch() != batchEpoch) break
                     if (OfflineDownloadsStore.findLocal(context, track.provider, track.id) == null) {
                         val res = OfflineDownloadsStore.downloadTrack(
                             context = context,
@@ -1977,8 +2155,11 @@ private fun SonoraLibraryScreen(
                             transcodeFormat = settings.subsonicFormat,
                             transcodeBitrate = settings.subsonicBitrate,
                         )
-                        if (failure == null) {
-                            failure = res.exceptionOrNull()
+                        val err = res.exceptionOrNull()
+                        if (err is CancellationException) {
+                            if (OfflineDownloadsStore.currentBatchEpoch() != batchEpoch) break
+                        } else if (failure == null) {
+                            failure = err
                         }
                     }
                 }
@@ -2282,6 +2463,52 @@ private fun SonoraLibraryScreen(
         if (!isNowPlayingMounted) {
             showNowPlayingLyrics = false
         }
+    }
+
+    val isNowPlayingCovering by remember {
+        derivedStateOf { showNowPlaying && nowPlaying != null && playerExpandAnim.value >= 0.999f }
+    }
+    val isHomeVisible = !isSearchFiltering &&
+        mainSection == MainSection.Home &&
+        activeDetail == null &&
+        !isNowPlayingCovering &&
+        !showSettings &&
+        !showPlayHistory &&
+        !showDownloadsManager &&
+        !showEqualizer &&
+        !showQueue
+    var homeRecentLocalTracks by remember { mutableStateOf(recentTracks) }
+    var homeRecentRemoteTracks by remember { mutableStateOf(effectiveRecentRemote) }
+    var syncedPlayHistoryRef by remember { mutableStateOf(playHistory) }
+    var syncedHomeProvider by remember { mutableStateOf(activeProvider.slug) }
+    var syncedHomeRemoteMode by remember { mutableStateOf(isRemoteMode) }
+    var syncedRemoteOffline by remember { mutableStateOf(showingRemoteOffline) }
+    LaunchedEffect(
+        isHomeVisible,
+        recentTracks,
+        effectiveRecentRemote,
+        playHistory,
+        activeProvider.slug,
+        isRemoteMode,
+        showingRemoteOffline,
+    ) {
+        val immediateSync = playHistory.isEmpty() ||
+            playHistory === syncedPlayHistoryRef ||
+            syncedHomeProvider != activeProvider.slug ||
+            syncedHomeRemoteMode != isRemoteMode ||
+            syncedRemoteOffline != showingRemoteOffline
+        if (!immediateSync && isHomeVisible) {
+            return@LaunchedEffect
+        }
+        if (!immediateSync) {
+            delay(350L)
+        }
+        homeRecentLocalTracks = recentTracks
+        homeRecentRemoteTracks = effectiveRecentRemote
+        syncedPlayHistoryRef = playHistory
+        syncedHomeProvider = activeProvider.slug
+        syncedHomeRemoteMode = isRemoteMode
+        syncedRemoteOffline = showingRemoteOffline
     }
 
     val layoutDirection = if (effectiveLanguage.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
@@ -2641,13 +2868,13 @@ private fun SonoraLibraryScreen(
                                     showingOnlineLibrary = isRemoteMode,
                                     hasAudioPermission = hasAudioPermission,
                                     onGrantPermission = { permissionLauncher.launch(permission) },
-                                    recentLocalTracks = recentTracks,
+                                    recentLocalTracks = homeRecentLocalTracks,
                                     visibleLocalTracks = visibleTracks,
                                     localAlbums = albums,
                                     localPlaylists = playlists,
                                     trackByUri = trackByUri,
                                     trackById = trackById,
-                                    recentRemoteTracks = effectiveRecentRemote,
+                                    recentRemoteTracks = homeRecentRemoteTracks,
                                     downloadedRemoteTracks = allDownloadedRemote,
                                     remoteLibraryTracks = effectiveRemoteTracks,
                                     remotePlaylists = effectiveRemotePlaylists,
@@ -2689,6 +2916,7 @@ private fun SonoraLibraryScreen(
                                         mainSection = MainSection.Library
                                     },
                                     onViewAllHistory = { showPlayHistory = true },
+                                    onOpenDownloadsManager = { showDownloadsManager = true },
                                     topPadding = topBarHeightDp,
                                 )
                             } else if (isRemoteMode) {
@@ -3128,6 +3356,8 @@ private fun SonoraLibraryScreen(
                             isRefreshing = isRefreshing,
                             hasUpdateAvailable = updateStatus is AppUpdateStatus.Available ||
                                 updateStatus is AppUpdateStatus.ReadyToInstall,
+                            activeDownloadCount = activeDownloads.size,
+                            onDownloadsClick = { showDownloadsManager = true },
                             onRefreshClick = {
                                 if (isRemoteMode) {
                                     if (canUseNetwork && !isRemoteBusy && !remotePlaylistsLoading) {
@@ -3278,6 +3508,7 @@ private fun SonoraLibraryScreen(
                         OfflineDownloadsStore.removeAll(context)
                     }
                 },
+                onOpenDownloadsManager = { showDownloadsManager = true },
                 discoveredFolders = discoveredFolders,
             )
         }
@@ -3416,6 +3647,9 @@ private fun SonoraLibraryScreen(
                     onOpenEqualizer = { showEqualizer = true },
                     sleepTimerActive = sleepTimerMode != SleepTimerMode.Off,
                     onOpenSleepTimer = { showSleepTimerDialog = true },
+                    outputDevice = audioCurrentDevice,
+                    outputOverrideActive = audioPreferredDeviceId != null,
+                    onOpenOutputPicker = { showOutputPicker = true },
                     dataDir = dataDir,
                     visualizerStyle = settings.visualizerStyle,
                     skipRanges = sponsorSkipRanges,
@@ -3557,6 +3791,78 @@ private fun SonoraLibraryScreen(
             )
         }
 
+        AnimatedVisibility(
+            visible = showDownloadsManager,
+            enter = slideInVertically(initialOffsetY = { it / 6 }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it / 6 }) + fadeOut(),
+        ) {
+            val cachedTracksList by produceState(
+                initialValue = emptyList<SonoraMediaCache.CachedTrackEntry>(),
+                showDownloadsManager,
+                cacheRevision,
+                settings.keepTracks,
+                settings.cacheGb,
+            ) {
+                value = if (showDownloadsManager) {
+                    withContext(Dispatchers.IO) {
+                        SonoraMediaCache.listCachedTracks(context, settings.cacheGb)
+                    }
+                } else {
+                    emptyList()
+                }
+            }
+            val cacheUsedBytes by produceState(
+                initialValue = 0L,
+                showDownloadsManager,
+                cacheRevision,
+                settings.keepTracks,
+                settings.cacheGb,
+            ) {
+                value = if (showDownloadsManager) {
+                    withContext(Dispatchers.IO) {
+                        SonoraMediaCache.usedBytes(context, settings.cacheGb)
+                    }
+                } else {
+                    0L
+                }
+            }
+            val sortedDownloadedEntries = remember(downloadedEntries) {
+                downloadedEntries.values.toList().reversed()
+            }
+            DownloadsOverlay(
+                activeDownloads = activeDownloads.values.toList(),
+                downloadedEntries = sortedDownloadedEntries,
+                cachedTracks = cachedTracksList,
+                cacheUsedBytes = cacheUsedBytes,
+                cacheLimitGb = settings.cacheGb,
+                remoteTrackByKey = remoteTrackByKey,
+                onCancelDownload = { key -> OfflineDownloadsStore.cancelDownload(key) },
+                onCancelAllDownloads = { OfflineDownloadsStore.cancelAllDownloads() },
+                onPlayDownloaded = { queue, idx -> playRemoteTrack(queue, idx, toggleIfCurrent = true) },
+                onRemoveDownloaded = { entry ->
+                    scope.launch(Dispatchers.IO) {
+                        OfflineDownloadsStore.removeDownload(context, entry.provider, entry.id)
+                    }
+                },
+                onRemoveAllDownloads = {
+                    scope.launch(Dispatchers.IO) {
+                        OfflineDownloadsStore.removeAll(context)
+                    }
+                },
+                onRemoveCached = { key ->
+                    scope.launch(Dispatchers.IO) {
+                        SonoraMediaCache.removeCachedTrack(context, key, settings.cacheGb)
+                    }
+                },
+                onClearCache = {
+                    scope.launch(Dispatchers.IO) {
+                        SonoraMediaCache.clear(context, settings.cacheGb)
+                    }
+                },
+                onDismiss = { showDownloadsManager = false },
+            )
+        }
+
         if (showSleepTimerDialog) {
             SleepTimerDialog(
                 mode = sleepTimerMode,
@@ -3564,6 +3870,16 @@ private fun SonoraLibraryScreen(
                 onSelectMinutes = { mins -> PlaybackService.startSleepCountdown(mins) },
                 onSelectEndOfTrack = { PlaybackService.startSleepEndOfTrack() },
                 onCancelTimer = { PlaybackService.cancelSleepTimer() },
+            )
+        }
+
+        if (showOutputPicker) {
+            AudioOutputDialog(
+                devices = audioConnectedDevices,
+                currentDevice = audioCurrentDevice,
+                preferredDeviceId = audioPreferredDeviceId,
+                onSelectDevice = { id -> PlaybackService.setPreferredOutputDevice(id) },
+                onDismiss = { showOutputPicker = false },
             )
         }
 
@@ -3767,6 +4083,12 @@ private fun SonoraLibraryScreen(
 
         var lastToastTitle by remember { mutableStateOf("") }
         pendingFavoriteRemoval?.track?.title?.let { lastToastTitle = it }
+        var lastLikeDestName by remember { mutableStateOf("") }
+        var lastLikeAlreadyPresent by remember { mutableStateOf(false) }
+        likeToast?.let {
+            lastLikeDestName = it.destinationName
+            lastLikeAlreadyPresent = it.alreadyPresent
+        }
         val toastNavInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val toastBottomPad = toastNavInset + when {
             showQueue || showNowPlaying -> 16.dp
@@ -3787,6 +4109,37 @@ private fun SonoraLibraryScreen(
             FavoriteUndoToast(
                 trackTitle = lastToastTitle,
                 onUndo = ::undoPendingFavoriteRemoval,
+            )
+        }
+        AnimatedVisibility(
+            visible = pendingFavoriteRemoval == null && likeToast != null,
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(start = 14.dp, end = 14.dp, bottom = toastBottomPad)
+                .widthIn(max = 520.dp),
+        ) {
+            LikeAddedToast(
+                destinationName = lastLikeDestName,
+                alreadyPresent = lastLikeAlreadyPresent,
+                onChangeDestination = {
+                    likeToast?.let { current ->
+                        likeDestDialogTrack = current.track to current.addedToStandardLikes
+                        likeToast = null
+                    }
+                },
+            )
+        }
+        val destDialogPair = likeDestDialogTrack
+        if (destDialogPair != null) {
+            LikeDestinationDialog(
+                playlists = remotePlaylists,
+                selectedPlaylistId = defaultLikePlaylist?.first,
+                onSelect = { chosen ->
+                    applyDefaultLikeDestination(destDialogPair.first, destDialogPair.second, chosen)
+                },
+                onDismiss = { likeDestDialogTrack = null },
             )
         }
     }

@@ -161,6 +161,43 @@ internal object SonoraMediaCache {
             .getOrElse { dirSize(dir) }
     }
 
+    data class CachedTrackEntry(
+        val key: String,
+        val trackKey: String,
+        val provider: String,
+        val trackId: String,
+        val sizeBytes: Long,
+    )
+
+    fun listCachedTracks(context: Context, initialCacheGb: Int = 2): List<CachedTrackEntry> {
+        val cache = runCatching { getOrCreateCache(context, initialCacheGb) }.getOrNull() ?: return emptyList()
+        val out = ArrayList<CachedTrackEntry>()
+        for (key in cache.keys) {
+            val bytes = runCatching { cache.getCachedSpans(key).sumOf { it.length } }.getOrDefault(0L)
+            if (bytes <= 0L) continue
+            val first = key.indexOf(':')
+            val second = if (first > 0) key.indexOf(':', first + 1) else -1
+            if (first > 0 && second > first + 1) {
+                val provider = key.substring(0, first)
+                val trackId = key.substring(first + 1, second)
+                out += CachedTrackEntry(
+                    key = key,
+                    trackKey = "$provider:$trackId",
+                    provider = provider,
+                    trackId = trackId,
+                    sizeBytes = bytes,
+                )
+            }
+        }
+        return out.sortedByDescending { it.sizeBytes }
+    }
+
+    fun removeCachedTrack(context: Context, key: String, initialCacheGb: Int = 2) {
+        val cache = runCatching { getOrCreateCache(context, initialCacheGb) }.getOrNull() ?: return
+        runCatching { cache.removeResource(key) }
+        _cacheVersion.value++
+    }
+
     fun clear(context: Context, initialCacheGb: Int = 2) {
         val cache = runCatching { getOrCreateCache(context, initialCacheGb) }.getOrNull() ?: return
         val keys = cache.keys.toList()

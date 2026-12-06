@@ -156,6 +156,16 @@ class PlaybackService : MediaSessionService() {
             .setBitmapLoader(SonoraBitmapLoader(this))
             .build()
         activeInstance = this
+        AudioRouteMonitor.onPreferredDeviceLost = {
+            mainHandler.post {
+                (activeInstance?.mediaSession?.player as? ExoPlayer)?.setPreferredAudioDevice(null)
+            }
+        }
+        AudioRouteMonitor.preferredDeviceId.value?.let { id ->
+            AudioRouteMonitor.audioDeviceInfoFor(id)?.let { info ->
+                player.setPreferredAudioDevice(info)
+            }
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
@@ -171,6 +181,7 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         if (activeInstance === this) {
             activeInstance = null
+            AudioRouteMonitor.onPreferredDeviceLost = null
         }
         cancelSleepTimer()
         AudioRouteMonitor.stop()
@@ -229,6 +240,15 @@ class PlaybackService : MediaSessionService() {
         }
 
         fun consumeSleepEndOfTrackStop(): Boolean = sleepStoppedByEndOfTrack.getAndSet(false)
+
+        fun setPreferredOutputDevice(deviceId: String?) {
+            val info = deviceId?.let(AudioRouteMonitor::audioDeviceInfoFor)
+            val effectiveId = if (info != null) deviceId else null
+            AudioRouteMonitor.setPreferredDeviceId(effectiveId)
+            mainHandler.post {
+                (activeInstance?.mediaSession?.player as? ExoPlayer)?.setPreferredAudioDevice(info)
+            }
+        }
 
         private fun clearSleepCallback() {
             sleepRunnable?.let { mainHandler.removeCallbacks(it) }

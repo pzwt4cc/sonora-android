@@ -695,3 +695,13 @@ pub fn set_provider_track_favorite(
 ) -> Result<(), SonoraError> {
     provider::set_provider_track_favorite_impl(&data_dir, &provider, &track_id, liked)
 }
+
+#[uniffi::export]
+pub fn add_track_to_remote_playlist(
+    data_dir: String,
+    provider: String,
+    playlist_id: String,
+    track_id: String,
+) -> Result<(), SonoraError> {
+    provider::add_track_to_remote_playlist_impl(&data_dir, &provider, &playlist_id, &track_id)
+}

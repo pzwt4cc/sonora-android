@@ -1,11 +1,18 @@
 package io.github.pzwt4cc.sonora_android.ui
 
 import io.github.pzwt4cc.sonora_android.R
+import io.github.pzwt4cc.sonora_android.data.ActiveDownloadItem
+import io.github.pzwt4cc.sonora_android.data.DownloadedTrackEntry
 import io.github.pzwt4cc.sonora_android.data.LocalTrack
 import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
 import io.github.pzwt4cc.sonora_android.i18n.stage2StringsFor
+import io.github.pzwt4cc.sonora_android.player.AudioRouteDevice
+import io.github.pzwt4cc.sonora_android.player.AudioRouteMonitor
 import io.github.pzwt4cc.sonora_android.player.SleepTimerMode
+import io.github.pzwt4cc.sonora_android.player.SonoraMediaCache
+import android.media.AudioDeviceInfo
 import android.os.SystemClock
+import androidx.annotation.DrawableRes
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -33,17 +40,21 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -707,4 +718,536 @@ internal fun SleepTimerDialog(
             }
         },
     )
+}
+
+
+@Composable
+internal fun AudioOutputDialog(
+    devices: List<AudioRouteDevice>,
+    currentDevice: AudioRouteDevice?,
+    preferredDeviceId: String?,
+    onSelectDevice: (String?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    val s2 = remember(strings.localeTag) { stage2StringsFor(strings.localeTag) }
+    LaunchedEffect(Unit) {
+        AudioRouteMonitor.refreshDevices()
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SonoraPopover,
+        titleContentColor = SonoraTextPrimary,
+        textContentColor = SonoraTextSecondary,
+        shape = RoundedCornerShape(12.dp),
+        title = {
+            Text(
+                text = s2.outputDeviceTitle,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutputDeviceChoiceRow(
+                    title = s2.outputSystemDefault,
+                    subtitle = currentDevice?.name,
+                    iconRes = audioRouteIconRes(currentDevice),
+                    selected = preferredDeviceId == null,
+                    onClick = {
+                        onSelectDevice(null)
+                        onDismiss()
+                    },
+                )
+                devices.forEach { device ->
+                    OutputDeviceChoiceRow(
+                        title = device.name,
+                        subtitle = null,
+                        iconRes = audioRouteIconRes(device),
+                        selected = preferredDeviceId == device.id,
+                        onClick = {
+                            onSelectDevice(device.id)
+                            onDismiss()
+                        },
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.closeAction, color = SonoraTextSecondary)
+            }
+        },
+    )
+}
+
+@DrawableRes
+internal fun audioRouteIconRes(device: AudioRouteDevice?): Int {
+    if (device == null) return R.drawable.ic_sonora_speaker
+    return when (device.type) {
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> R.drawable.ic_sonora_device_phone
+        AudioDeviceInfo.TYPE_WIRED_HEADSET,
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+        AudioDeviceInfo.TYPE_USB_HEADSET,
+        AudioDeviceInfo.TYPE_HEARING_AID,
+        26 -> R.drawable.ic_sonora_device_headphones
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+        30 -> {
+            val lower = device.name.lowercase()
+            if ("speaker" in lower || "soundbar" in lower || "boom" in lower || "jbl" in lower) {
+                R.drawable.ic_sonora_device_speaker
+            } else {
+                R.drawable.ic_sonora_device_bluetooth
+            }
+        }
+        AudioDeviceInfo.TYPE_HDMI,
+        AudioDeviceInfo.TYPE_HDMI_ARC,
+        29 -> R.drawable.ic_sonora_device_tv
+        27,
+        AudioDeviceInfo.TYPE_USB_DEVICE,
+        AudioDeviceInfo.TYPE_USB_ACCESSORY,
+        AudioDeviceInfo.TYPE_AUX_LINE,
+        AudioDeviceInfo.TYPE_LINE_ANALOG,
+        AudioDeviceInfo.TYPE_LINE_DIGITAL -> R.drawable.ic_sonora_device_speaker
+        else -> R.drawable.ic_sonora_speaker
+    }
+}
+
+@Composable
+private fun OutputDeviceChoiceRow(
+    title: String,
+    subtitle: String?,
+    @DrawableRes iconRes: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (selected) SonoraProgressBar.copy(alpha = 0.14f) else SonoraSurface,
+        border = BorderStroke(
+            1.dp,
+            if (selected) SonoraProgressBar.copy(alpha = 0.45f) else SonoraBorder,
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                tint = if (selected) SonoraProgressBar else SonoraTextSecondary,
+                modifier = Modifier.size(16.dp),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Text(
+                    text = title,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = SonoraTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        fontSize = 11.sp,
+                        color = SonoraTextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (selected) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_sonora_check),
+                    contentDescription = null,
+                    tint = SonoraProgressBar,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DownloadsOverlay(
+    activeDownloads: List<ActiveDownloadItem>,
+    downloadedEntries: List<DownloadedTrackEntry>,
+    cachedTracks: List<SonoraMediaCache.CachedTrackEntry>,
+    cacheUsedBytes: Long,
+    cacheLimitGb: Int,
+    remoteTrackByKey: Map<String, RemoteTrack>,
+    onCancelDownload: (String) -> Unit,
+    onCancelAllDownloads: () -> Unit,
+    onPlayDownloaded: (List<RemoteTrack>, Int) -> Unit,
+    onRemoveDownloaded: (DownloadedTrackEntry) -> Unit,
+    onRemoveAllDownloads: () -> Unit,
+    onRemoveCached: (String) -> Unit,
+    onClearCache: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    val s2 = remember(strings.localeTag) { stage2StringsFor(strings.localeTag) }
+    BackHandler(onBack = onDismiss)
+
+    fun formatCompactBytes(bytes: Long): String {
+        val safe = bytes.coerceAtLeast(0L)
+        return if (safe < 1024L * 1024L) {
+            "${(safe / 1024L).coerceAtLeast(1L)} KB"
+        } else {
+            s2.formatSizeBytes(safe)
+        }
+    }
+
+    val downloadedTracks = remember(downloadedEntries) {
+        downloadedEntries.map { it.toRemoteTrack() }
+    }
+    val downloadsTotalBytes = remember(downloadedEntries) {
+        downloadedEntries.sumOf { it.fileSize.coerceAtLeast(0L) }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SonoraBg)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 8.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_sonora_chevron_down),
+                    contentDescription = strings.closeAction,
+                    tint = SonoraTextSecondary,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = s2.groupDownloads,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = SonoraTextPrimary,
+                modifier = Modifier.weight(1f),
+            )
+            if (activeDownloads.isNotEmpty()) {
+                Text(
+                    text = s2.cancelAllAction,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = SonoraTextSecondary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onCancelAllDownloads)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                )
+            }
+        }
+
+        HorizontalDivider(color = SonoraRowDivider, thickness = 1.dp)
+
+        if (activeDownloads.isEmpty() && downloadedEntries.isEmpty() && cachedTracks.isEmpty() && cacheUsedBytes <= 0L) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = s2.downloadsEmpty,
+                    fontSize = 14.sp,
+                    color = SonoraTextSecondary,
+                )
+            }
+            return@Column
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 24.dp),
+        ) {
+            if (activeDownloads.isNotEmpty()) {
+                item(key = "active_header") {
+                    DownloadsSectionHeader(
+                        title = "${s2.activeDownloadsTitle} (${activeDownloads.size})",
+                        actionLabel = null,
+                        onActionClick = null,
+                    )
+                }
+                items(activeDownloads, key = { "active_${it.key}" }) { item ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        AlbumArt(
+                            uri = item.track.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse),
+                            modifier = Modifier.size(40.dp),
+                            isActive = false,
+                            cornerRadius = 6.dp,
+                            iconSize = 16.dp,
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = item.track.title,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = SonoraTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val sizeLabel = if (item.totalBytes > 0L) {
+                                "${formatCompactBytes(item.downloadedBytes)} / ${formatCompactBytes(item.totalBytes)}"
+                            } else if (item.downloadedBytes > 0L) {
+                                formatCompactBytes(item.downloadedBytes)
+                            } else {
+                                s2.downloadingLabel
+                            }
+                            Text(
+                                text = "${item.track.artist} · $sizeLabel",
+                                fontSize = 11.sp,
+                                color = SonoraTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (item.totalBytes > 0L) {
+                                val fraction = (item.downloadedBytes.toFloat() / item.totalBytes.toFloat()).coerceIn(0f, 1f)
+                                LinearProgressIndicator(
+                                    progress = { fraction },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(3.dp)
+                                        .clip(CircleShape),
+                                    color = SonoraProgressBar,
+                                    trackColor = SonoraSurface,
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(3.dp)
+                                        .clip(CircleShape),
+                                    color = SonoraProgressBar,
+                                    trackColor = SonoraSurface,
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { onCancelDownload(item.key) },
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_sonora_close),
+                                contentDescription = strings.closeAction,
+                                tint = SonoraTextMuted,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = SonoraRowDivider, thickness = 0.5.dp)
+                }
+            }
+
+            if (downloadedEntries.isNotEmpty()) {
+                item(key = "downloaded_header") {
+                    DownloadsSectionHeader(
+                        title = "${s2.groupDownloads} (${downloadedEntries.size}) · ${formatCompactBytes(downloadsTotalBytes)}",
+                        actionLabel = s2.downloadsRemove,
+                        onActionClick = onRemoveAllDownloads,
+                    )
+                }
+                itemsIndexed(downloadedEntries, key = { _, entry -> "dl_${entry.provider}:${entry.id}" }) { index, entry ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onPlayDownloaded(downloadedTracks, index)
+                                onDismiss()
+                            }
+                            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        AlbumArt(
+                            uri = entry.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse),
+                            modifier = Modifier.size(40.dp),
+                            isActive = false,
+                            cornerRadius = 6.dp,
+                            iconSize = 16.dp,
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = entry.title,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = SonoraTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "${entry.artist} · ${formatCompactBytes(entry.fileSize)}",
+                                fontSize = 12.sp,
+                                color = SonoraTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(
+                            onClick = { onRemoveDownloaded(entry) },
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_sonora_trash),
+                                contentDescription = s2.menuRemoveDownload,
+                                tint = SonoraTextMuted,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = SonoraRowDivider, thickness = 0.5.dp)
+                }
+            }
+
+            if (cachedTracks.isNotEmpty() || cacheUsedBytes > 0L) {
+                item(key = "cache_header") {
+                    val usedLabel = formatCompactBytes(cacheUsedBytes)
+                    val limitLabel = s2.formatGb(cacheLimitGb.toString())
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        DownloadsSectionHeader(
+                            title = "${s2.cachedTracksTitle} · $usedLabel / $limitLabel",
+                            actionLabel = if (cacheUsedBytes > 0L) s2.cacheClear else null,
+                            onActionClick = onClearCache,
+                        )
+                        val limitBytes = cacheLimitGb.coerceIn(1, 64).toFloat() * 1024f * 1024f * 1024f
+                        val cacheFraction = (cacheUsedBytes.toFloat() / limitBytes).coerceIn(0f, 1f)
+                        LinearProgressIndicator(
+                            progress = { cacheFraction },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 4.dp)
+                                .height(3.dp)
+                                .clip(CircleShape),
+                            color = SonoraProgressBar,
+                            trackColor = SonoraSurface,
+                        )
+                    }
+                }
+                items(cachedTracks, key = { "cache_${it.key}" }) { cached ->
+                    val meta = remoteTrackByKey["remote:${cached.trackKey}"] ?: remoteTrackByKey[cached.trackKey]
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        AlbumArt(
+                            uri = meta?.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse),
+                            modifier = Modifier.size(40.dp),
+                            isActive = false,
+                            cornerRadius = 6.dp,
+                            iconSize = 16.dp,
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = meta?.title ?: cached.trackId,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = SonoraTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val subPrefix = meta?.artist?.takeIf { it.isNotBlank() } ?: cached.provider
+                            Text(
+                                text = "$subPrefix · ${formatCompactBytes(cached.sizeBytes)}",
+                                fontSize = 12.sp,
+                                color = SonoraTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(
+                            onClick = { onRemoveCached(cached.key) },
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_sonora_trash),
+                                contentDescription = s2.cacheClear,
+                                tint = SonoraTextMuted,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = SonoraRowDivider, thickness = 0.5.dp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadsSectionHeader(
+    title: String,
+    actionLabel: String?,
+    onActionClick: (() -> Unit)?,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 14.dp, end = 10.dp, top = 14.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = title,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.8.sp,
+            color = SonoraTextMuted,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (actionLabel != null && onActionClick != null) {
+            Text(
+                text = actionLabel,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = SonoraTextSecondary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onActionClick)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
+    }
 }

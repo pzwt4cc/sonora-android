@@ -74,6 +74,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -117,6 +118,8 @@ private const val KEY_MUSIC_PROVIDER = "music_provider"
 private const val KEY_APP_LANGUAGE = "app_language"
 private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
 private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
+private const val KEY_LIKE_DEST_ID_PREFIX = "like_dest_id_"
+private const val KEY_LIKE_DEST_TITLE_PREFIX = "like_dest_title_"
 private const val KEY_VISUALIZER_STYLE = "visualizer_style"
 private const val KEY_NORMALIZE_LOUDNESS = "normalize_loudness"
 private const val KEY_SPONSORBLOCK = "sponsorblock"
@@ -169,6 +172,16 @@ internal const val MIN_LYRICS_SCALE = 0.6f
 internal const val MAX_LYRICS_SCALE = 2.0f
 
 internal const val PROVIDER_OFFLINE = "offline"
+
+internal val DEFAULT_SCROBBLE_PROVIDERS_DISABLED: Set<String> = setOf(
+    "local",
+    "youtube",
+    "tidal",
+    "deezer",
+    "subsonic",
+    "jellyfin",
+    "plex",
+)
 
 internal enum class RomanizationScriptOption(val id: String) {
     Japanese("Japanese"),
@@ -270,8 +283,8 @@ internal data class SonoraSettingsState(
     val showTrackNumbers: Boolean = true,
     val compactTrackList: Boolean = false,
     val showListCovers: Boolean = true,
-    val ambientBackdrop: Boolean = true,
-    val dynamicAccent: Boolean = true,
+    val ambientBackdrop: Boolean = false,
+    val dynamicAccent: Boolean = false,
     val showTimeLeft: Boolean = false,
     val keepScreenOn: Boolean = false,
     val pauseOnNoisy: Boolean = true,
@@ -291,8 +304,8 @@ internal data class SonoraSettingsState(
     val themeId: String = ThemeKindOption.System.id,
     val adaptiveTheme: Boolean = false,
     val lyricsEnabled: Boolean = true,
-    val karaokeLyrics: Boolean = true,
-    val blurLyrics: Boolean = true,
+    val karaokeLyrics: Boolean = false,
+    val blurLyrics: Boolean = false,
     val scrollPlainLyrics: Boolean = true,
     val romanizedLyrics: Boolean = false,
     val romanizationScripts: Set<String> = DEFAULT_ROMANIZATION_SCRIPTS,
@@ -302,7 +315,7 @@ internal data class SonoraSettingsState(
     val lyricsProviderOrder: List<String> = DEFAULT_LYRICS_PROVIDERS,
     val enabledLyricsProviders: Set<String> = DEFAULT_LYRICS_PROVIDERS.toSet(),
     val includedFolders: Set<String> = emptySet(),
-    val scrobbleProvidersDisabled: Set<String> = emptySet(),
+    val scrobbleProvidersDisabled: Set<String> = DEFAULT_SCROBBLE_PROVIDERS_DISABLED,
     val trackSort: String = "title_asc",
     val albumSort: String = "title_asc",
     val artistSort: String = "name_asc",
@@ -329,8 +342,8 @@ internal object SonoraPrefs {
             showTrackNumbers = prefs.getBoolean(KEY_TRACK_NUMBERS, true),
             compactTrackList = prefs.getBoolean(KEY_COMPACT_LIST, false),
             showListCovers = prefs.getBoolean(KEY_SHOW_LIST_COVERS, true),
-            ambientBackdrop = prefs.getBoolean(KEY_AMBIENT_BACKDROP, true),
-            dynamicAccent = prefs.getBoolean(KEY_DYNAMIC_ACCENT, true),
+            ambientBackdrop = prefs.getBoolean(KEY_AMBIENT_BACKDROP, false),
+            dynamicAccent = prefs.getBoolean(KEY_DYNAMIC_ACCENT, false),
             showTimeLeft = prefs.getBoolean(KEY_SHOW_TIME_LEFT, false),
             keepScreenOn = prefs.getBoolean(KEY_KEEP_SCREEN_ON, false),
             pauseOnNoisy = prefs.getBoolean(KEY_PAUSE_ON_NOISY, true),
@@ -350,8 +363,8 @@ internal object SonoraPrefs {
             themeId = normalizeThemeId(prefs.getString(KEY_THEME_ID, ThemeKindOption.System.id)),
             adaptiveTheme = prefs.getBoolean(KEY_ADAPTIVE_THEME, false),
             lyricsEnabled = prefs.getBoolean(KEY_LYRICS_ENABLED, true),
-            karaokeLyrics = prefs.getBoolean(KEY_KARAOKE_LYRICS, true),
-            blurLyrics = prefs.getBoolean(KEY_BLUR_LYRICS, true),
+            karaokeLyrics = prefs.getBoolean(KEY_KARAOKE_LYRICS, false),
+            blurLyrics = prefs.getBoolean(KEY_BLUR_LYRICS, false),
             scrollPlainLyrics = prefs.getBoolean(KEY_SCROLL_PLAIN_LYRICS, true),
             romanizedLyrics = prefs.getBoolean(KEY_ROMANIZED_LYRICS, false),
             romanizationScripts = normalizeRomanizationScripts(prefs.getStringSet(KEY_ROMANIZATION_SCRIPTS, null)),
@@ -363,7 +376,7 @@ internal object SonoraPrefs {
             includedFolders = (prefs.getStringSet(KEY_INCLUDED_FOLDERS, null) ?: emptySet())
                 .mapNotNull { LocalMusicScanner.normalizeFolderPath(it).takeIf(String::isNotEmpty) }
                 .toSet(),
-            scrobbleProvidersDisabled = prefs.getStringSet(KEY_SCROBBLE_PROVIDERS_DISABLED, null)?.toSet() ?: emptySet(),
+            scrobbleProvidersDisabled = prefs.getStringSet(KEY_SCROBBLE_PROVIDERS_DISABLED, null)?.toSet() ?: DEFAULT_SCROBBLE_PROVIDERS_DISABLED,
             trackSort = prefs.getString(KEY_TRACK_SORT, "title_asc") ?: "title_asc",
             albumSort = prefs.getString(KEY_ALBUM_SORT, "title_asc") ?: "title_asc",
             artistSort = prefs.getString(KEY_ARTIST_SORT, "name_asc") ?: "name_asc",
@@ -419,6 +432,27 @@ internal object SonoraPrefs {
             .putString(KEY_REMOTE_SORT, state.remoteSort)
             .apply()
     }
+
+    fun getDefaultLikePlaylist(context: Context, provider: String): Pair<String, String>? {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val id = prefs.getString("$KEY_LIKE_DEST_ID_PREFIX$provider", null)?.takeIf { it.isNotBlank() }
+            ?: return null
+        val title = prefs.getString("$KEY_LIKE_DEST_TITLE_PREFIX$provider", null)?.takeIf { it.isNotBlank() }
+            ?: id
+        return id to title
+    }
+
+    fun setDefaultLikePlaylist(context: Context, provider: String, playlistId: String?, playlistTitle: String?) {
+        val editor = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+        if (playlistId.isNullOrBlank()) {
+            editor.remove("$KEY_LIKE_DEST_ID_PREFIX$provider")
+            editor.remove("$KEY_LIKE_DEST_TITLE_PREFIX$provider")
+        } else {
+            editor.putString("$KEY_LIKE_DEST_ID_PREFIX$provider", playlistId)
+            editor.putString("$KEY_LIKE_DEST_TITLE_PREFIX$provider", playlistTitle ?: playlistId)
+        }
+        editor.apply()
+    }
 }
 
 private enum class SettingsTabItem {
@@ -463,6 +497,7 @@ internal fun SettingsScreen(
     onOpenEqualizer: () -> Unit = {},
     onClearCache: () -> Unit = {},
     onRemoveAllDownloads: () -> Unit = {},
+    onOpenDownloadsManager: (() -> Unit)? = null,
     discoveredFolders: List<String> = emptyList(),
 ) {
     val context = LocalContext.current
@@ -494,6 +529,9 @@ internal fun SettingsScreen(
     var cacheUsedBytes by remember { mutableStateOf<Long?>(null) }
     var downloadsUsedBytes by remember { mutableStateOf<Long?>(null) }
     var usageRefreshNonce by remember { mutableIntStateOf(0) }
+    val liveDownloadedEntries by OfflineDownloadsStore.entries.collectAsState()
+    val liveActiveDownloads by OfflineDownloadsStore.activeDownloads.collectAsState()
+    val liveCacheVersion by SonoraMediaCache.cacheVersion.collectAsState()
 
     fun reloadSessions() {
         scope.launch {
@@ -513,7 +551,7 @@ internal fun SettingsScreen(
         }
     }
 
-    LaunchedEffect(selectedTab, usageRefreshNonce, settings.keepTracks, settings.cacheGb) {
+    LaunchedEffect(selectedTab, usageRefreshNonce, settings.keepTracks, settings.cacheGb, liveDownloadedEntries, liveCacheVersion) {
         if (selectedTab == SettingsTabItem.Playback) {
             val (cBytes, dBytes) = withContext(Dispatchers.IO) {
                 SonoraMediaCache.usedBytes(context, settings.cacheGb) to OfflineDownloadsStore.totalBytes(context)
@@ -964,6 +1002,19 @@ internal fun SettingsScreen(
                                 enabled = (downloadsUsedBytes ?: 0L) > 0L,
                                 onClick = { confirmRemoveDownloads = true },
                             )
+                            if (onOpenDownloadsManager != null) {
+                                SettingsDivider()
+                                SettingsActionRow(
+                                    title = s2.groupDownloads,
+                                    subtitle = if (liveActiveDownloads.isNotEmpty()) {
+                                        "${s2.activeDownloadsTitle}: ${liveActiveDownloads.size}"
+                                    } else {
+                                        "${liveDownloadedEntries.size} · $downloadsUsedLabel"
+                                    },
+                                    actionLabel = s2.downloadsManageAction,
+                                    onClick = onOpenDownloadsManager,
+                                )
+                            }
                         }
                     }
 

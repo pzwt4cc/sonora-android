@@ -4,6 +4,7 @@ import io.github.pzwt4cc.sonora_android.R
 import io.github.pzwt4cc.sonora_android.data.LocalTrack
 import io.github.pzwt4cc.sonora_android.i18n.AppStrings
 import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
+import io.github.pzwt4cc.sonora_android.i18n.stage2StringsFor
 import io.github.pzwt4cc.sonora_android.i18n.stage4StringsFor
 
 import android.net.Uri
@@ -23,6 +24,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -36,6 +39,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -53,7 +57,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -141,7 +147,7 @@ internal val SonoraProgressBar: Color get() = SonoraThemeState.palette.progressB
 internal val SonoraDanger: Color get() = SonoraThemeState.palette.danger
 
 internal val FAVORITE_PROVIDERS = setOf("youtube", "deezer", "tidal", "subsonic", "jellyfin", "plex")
-internal val LIBRARY_IS_FAVORITES_PROVIDERS = setOf("youtube", "deezer", "tidal")
+internal val LIBRARY_IS_FAVORITES_PROVIDERS = setOf("deezer", "tidal")
 
 internal fun favoriteTrackKey(provider: String, id: String): String = "$provider:$id"
 
@@ -288,6 +294,8 @@ internal fun LibraryTopBar(
     searchPlaceholder: String,
     isRefreshing: Boolean,
     hasUpdateAvailable: Boolean = false,
+    activeDownloadCount: Int = 0,
+    onDownloadsClick: (() -> Unit)? = null,
     onRefreshClick: () -> Unit,
     onSettingsClick: () -> Unit,
 ) {
@@ -330,6 +338,28 @@ internal fun LibraryTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
+                if (activeDownloadCount > 0 && onDownloadsClick != null) {
+                    IconButton(
+                        onClick = onDownloadsClick,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_sonora_download),
+                                contentDescription = null,
+                                tint = SonoraProgressBar,
+                                modifier = Modifier.size(19.dp),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(SonoraProgressBar),
+                            )
+                        }
+                    }
+                }
                 IconButton(
                     onClick = {
                         if (!searchExpanded) {
@@ -1903,6 +1933,186 @@ internal fun FavoriteUndoToast(
                     fontWeight = FontWeight.SemiBold,
                     color = SonoraTextPrimary,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LikeAddedToast(
+    destinationName: String,
+    alreadyPresent: Boolean,
+    onChangeDestination: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val strings = LocalAppStrings.current
+    val s2 = remember(strings.localeTag) { stage2StringsFor(strings.localeTag) }
+    val message = if (alreadyPresent) {
+        strings.alreadyInToast(destinationName)
+    } else {
+        strings.addedToToast(destinationName)
+    }
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = SonoraPopover,
+        border = BorderStroke(1.dp, SonoraBorder),
+        shadowElevation = 6.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = message,
+                fontSize = 13.sp,
+                color = SonoraTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Surface(
+                shape = RoundedCornerShape(7.dp),
+                color = SonoraSurface,
+                border = BorderStroke(1.dp, SonoraBorder),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(7.dp))
+                    .clickable(onClick = onChangeDestination),
+            ) {
+                Text(
+                    text = s2.changeAction,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = SonoraTextPrimary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LikeDestinationDialog(
+    playlists: List<RemotePlaylist>,
+    selectedPlaylistId: String?,
+    onSelect: (RemotePlaylist?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    val s2 = remember(strings.localeTag) { stage2StringsFor(strings.localeTag) }
+    val filtered = remember(playlists) {
+        playlists.filterNot {
+            it.id == "VLLM" || it.id == "LM" || it.id == "FEmusic_liked_videos"
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SonoraPopover,
+        titleContentColor = SonoraTextPrimary,
+        textContentColor = SonoraTextSecondary,
+        shape = RoundedCornerShape(12.dp),
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = s2.likeDestinationTitle,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = s2.likeDestinationSubtitle,
+                    fontSize = 12.sp,
+                    color = SonoraTextSecondary,
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                LikeDestinationOptionRow(
+                    title = s2.likedSongsDefault,
+                    subtitle = null,
+                    selected = selectedPlaylistId == null,
+                    onClick = { onSelect(null) },
+                )
+                filtered.forEach { playlist ->
+                    val countText = if (playlist.trackCount > 0u) {
+                        strings.formatTracksCount(playlist.trackCount.toInt())
+                    } else {
+                        playlist.subtitle.takeIf { it.isNotBlank() }
+                    }
+                    LikeDestinationOptionRow(
+                        title = playlist.title,
+                        subtitle = countText,
+                        selected = selectedPlaylistId == playlist.id,
+                        onClick = { onSelect(playlist) },
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.closeAction, color = SonoraTextSecondary)
+            }
+        },
+    )
+}
+
+@Composable
+private fun LikeDestinationOptionRow(
+    title: String,
+    subtitle: String?,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (selected) SonoraProgressBar.copy(alpha = 0.14f) else SonoraSurface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) SonoraProgressBar.copy(alpha = 0.55f) else SonoraBorder,
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    fontSize = 14.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = SonoraTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        fontSize = 12.sp,
+                        color = SonoraTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (selected) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_sonora_check),
+                    contentDescription = null,
+                    tint = SonoraProgressBar,
+                    modifier = Modifier.size(16.dp),
                 )
             }
         }

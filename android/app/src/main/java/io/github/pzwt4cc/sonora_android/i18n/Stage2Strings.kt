@@ -46,6 +46,17 @@ internal data class Stage2Strings(
     val confirmRemoveDownloadsTitle: String,
     val confirmRemoveDownloadsDetail: String,
     val confirmContinue: String,
+    val outputDeviceTitle: String,
+    val outputSystemDefault: String,
+    val downloadsManageAction: String,
+    val activeDownloadsTitle: String,
+    val cancelAllAction: String,
+    val downloadsEmpty: String,
+    val cachedTracksTitle: String,
+    val likedSongsDefault: String,
+    val changeAction: String,
+    val likeDestinationTitle: String,
+    val likeDestinationSubtitle: String,
 ) {
     fun formatGb(value: String): String = unitGbTemplate.replace("{ \$value }", value)
     fun formatMb(value: String): String = unitMbTemplate.replace("{ \$value }", value)
@@ -108,6 +119,17 @@ private val s2_ca = Stage2Strings(
     confirmRemoveDownloadsTitle = "Vols suprimir totes les baixades?",
     confirmRemoveDownloadsDetail = "Se suprimiran d'aquest dispositiu totes les cançons que hagis baixat, de tots els serveis. Es tornaran a reproduir en línia fins que les tornis a baixar.",
     confirmContinue = "Continua",
+    outputDeviceTitle = "Dispositiu de sortida",
+    outputSystemDefault = "Per defecte del sistema",
+    downloadsManageAction = "Gestiona",
+    activeDownloadsTitle = "Baixades actives",
+    cancelAllAction = "Cancel·la-ho tot",
+    downloadsEmpty = "Cap baixada ni pista en memòria cau",
+    cachedTracksTitle = "Pistes en memòria cau",
+    likedSongsDefault = "Liked Songs",
+    changeAction = "Change",
+    likeDestinationTitle = "Save likes to",
+    likeDestinationSubtitle = "Default playlist for ❤️",
 )
 
 private val s2_cs = Stage2Strings(
@@ -156,6 +178,17 @@ private val s2_cs = Stage2Strings(
     confirmRemoveDownloadsTitle = "Odebrat všechny stažené skladby?",
     confirmRemoveDownloadsDetail = "Všechny skladby, které jsi stáhl, se smažou z tohoto zařízení, ze všech služeb. Budou se znovu streamovat, dokud je opět nestáhneš.",
     confirmContinue = "Pokračovat",
+    outputDeviceTitle = "Výstupní zařízení",
+    outputSystemDefault = "Výchozí v systému",
+    downloadsManageAction = "Spravovat",
+    activeDownloadsTitle = "Aktivní stahování",
+    cancelAllAction = "Zrušit vše",
+    downloadsEmpty = "Žádné stažené ani uložené skladby",
+    cachedTracksTitle = "Uložené přehrávání",
+    likedSongsDefault = "Liked Songs",
+    changeAction = "Change",
+    likeDestinationTitle = "Save likes to",
+    likeDestinationSubtitle = "Default playlist for ❤️",
 )
 
 private val s2_de = Stage2Strings(
@@ -204,6 +237,17 @@ private val s2_de = Stage2Strings(
     confirmRemoveDownloadsTitle = "Alle Downloads entfernen?",
     confirmRemoveDownloadsDetail = "Alle heruntergeladenen Songs aller Dienste werden von diesem Gerät gelöscht. Sie werden wieder gestreamt, bis du sie erneut herunterlädst.",
     confirmContinue = "Weiter",
+    outputDeviceTitle = "Ausgabegerät",
+    outputSystemDefault = "Systemstandard",
+    downloadsManageAction = "Verwalten",
+    activeDownloadsTitle = "Aktive Downloads",
+    cancelAllAction = "Alle abbrechen",
+    downloadsEmpty = "Noch keine Downloads oder Cache-Titel",
+    cachedTracksTitle = "Zwischengespeichert",
+    likedSongsDefault = "Lieblingssongs",
+    changeAction = "Ändern",
+    likeDestinationTitle = "Speicherort für Likes",
+    likeDestinationSubtitle = "Standard-Playlist für ❤️",
 )
 
 private val s2_en_US = Stage2Strings(
@@ -252,6 +296,17 @@ private val s2_en_US = Stage2Strings(
     confirmRemoveDownloadsTitle = "Remove all downloads?",
     confirmRemoveDownloadsDetail = "Every song you downloaded is deleted from this device, from every service. They stream again until you download them once more.",
     confirmContinue = "Continue",
+    outputDeviceTitle = "Output device",
+    outputSystemDefault = "System default",
+    downloadsManageAction = "Manage",
+    activeDownloadsTitle = "Active downloads",
+    cancelAllAction = "Cancel all",
+    downloadsEmpty = "No downloads or cached tracks yet",
+    cachedTracksTitle = "Cached playback",
+    likedSongsDefault = "Liked Songs",
+    changeAction = "Change",
+    likeDestinationTitle = "Save likes to",
+    likeDestinationSubtitle = "Default playlist for ❤️",
 )
 
 private val s2_es = Stage2Strings(
@@ -300,6 +355,17 @@ private val s2_es = Stage2Strings(
     confirmRemoveDownloadsTitle = "¿Eliminar todas las descargas?",
     confirmRemoveDownloadsDetail = "Todas las canciones que descargaste se eliminarán de este dispositivo, de todos los servicios. Volverán a reproducirse en streaming hasta que las descargues de nuevo.",
     confirmContinue = "Continuar",
+    outputDeviceTitle = "Dispositivo de salida",
+    outputSystemDefault = "Predeterminado del sistema",
+    downloadsManageAction = "Gestionar",
+    activeDownloadsTitle = "Descargas activas",
+    cancelAllAction = "Cancelar todo",
+    downloadsEmpty = "Sin descargas ni caché por ahora",
+    cachedTracksTitle = "Caché de reproducción",
+    likedSongsDefault = "Canciones que te gustan",
+    changeAction = "Cambiar",
+    likeDestinationTitle = "Guardar Me gusta en",
+    likeDestinationSubtitle = "Playlist predeterminada para ❤️",
 )
 
 private val s2_fa = Stage2Strings(
@@ -348,6 +414,17 @@ private val s2_fa = Stage2Strings(
     confirmRemoveDownloadsTitle = "همه دانلودها حذف شوند؟",
     confirmRemoveDownloadsDetail = "همه آهنگ‌هایی که دانلود کرده‌اید از این دستگاه حذف می‌شوند، از همه سرویس‌ها. تا زمانی که دوباره دانلودشان کنید، فقط به‌صورت آنلاین پخش می‌شوند.",
     confirmContinue = "ادامه",
+    outputDeviceTitle = "دستگاه خروجی",
+    outputSystemDefault = "پیش‌فرض سیستم",
+    downloadsManageAction = "مدیریت",
+    activeDownloadsTitle = "دانلودهای فعال",
+    cancelAllAction = "لغو همه",
+    downloadsEmpty = "هنوز دانلود یا حافظه نهانی نیست",
+    cachedTracksTitle = "پخش ذخیره‌شده",
+    likedSongsDefault = "Liked Songs",
+    changeAction = "Change",
+    likeDestinationTitle = "Save likes to",
+    likeDestinationSubtitle = "Default playlist for ❤️",
 )
 
 private val s2_fr = Stage2Strings(
@@ -396,6 +473,17 @@ private val s2_fr = Stage2Strings(
     confirmRemoveDownloadsTitle = "Supprimer tous les téléchargements ?",
     confirmRemoveDownloadsDetail = "Tous les titres téléchargés sont supprimés de cet appareil, pour tous les services. Ils seront de nouveau lus en streaming jusqu'à ce que vous les téléchargiez à nouveau.",
     confirmContinue = "Continuer",
+    outputDeviceTitle = "Périphérique de sortie",
+    outputSystemDefault = "Par défaut du système",
+    downloadsManageAction = "Gérer",
+    activeDownloadsTitle = "Téléchargements actifs",
+    cancelAllAction = "Tout annuler",
+    downloadsEmpty = "Aucun téléchargement ni cache",
+    cachedTracksTitle = "Lecture en cache",
+    likedSongsDefault = "Titres likés",
+    changeAction = "Changer",
+    likeDestinationTitle = "Enregistrer les j'aime dans",
+    likeDestinationSubtitle = "Playlist par défaut pour ❤️",
 )
 
 private val s2_id = Stage2Strings(
@@ -444,6 +532,17 @@ private val s2_id = Stage2Strings(
     confirmRemoveDownloadsTitle = "Hapus semua unduhan?",
     confirmRemoveDownloadsDetail = "Semua lagu yang Anda unduh dari semua layanan akan dihapus dari perangkat ini. Lagu-lagu itu akan di-stream lagi sampai Anda mengunduhnya kembali.",
     confirmContinue = "Lanjutkan",
+    outputDeviceTitle = "Perangkat keluaran",
+    outputSystemDefault = "Default sistem",
+    downloadsManageAction = "Kelola",
+    activeDownloadsTitle = "Unduhan aktif",
+    cancelAllAction = "Batalkan semua",
+    downloadsEmpty = "Belum ada unduhan atau cache",
+    cachedTracksTitle = "Cache pemutaran",
+    likedSongsDefault = "Liked Songs",
+    changeAction = "Change",
+    likeDestinationTitle = "Save likes to",
+    likeDestinationSubtitle = "Default playlist for ❤️",
 )
 
 private val s2_it = Stage2Strings(
@@ -492,6 +591,17 @@ private val s2_it = Stage2Strings(
     confirmRemoveDownloadsTitle = "Rimuovere tutti i download?",
     confirmRemoveDownloadsDetail = "Ogni brano scaricato verrà eliminato da questo dispositivo, per tutti i servizi. Torneranno in streaming finché non li scaricherai di nuovo.",
     confirmContinue = "Continua",
+    outputDeviceTitle = "Dispositivo di uscita",
+    outputSystemDefault = "Predefinito di sistema",
+    downloadsManageAction = "Gestisci",
+    activeDownloadsTitle = "Download attivi",
+    cancelAllAction = "Annulla tutto",
+    downloadsEmpty = "Nessun download o brano in cache",
+    cachedTracksTitle = "Riproduzione in cache",
+    likedSongsDefault = "Brani che ti piacciono",
+    changeAction = "Cambia",
+    likeDestinationTitle = "Salva i Mi piace in",
+    likeDestinationSubtitle = "Playlist predefinita per ❤️",
 )
 
 private val s2_ja = Stage2Strings(
@@ -540,6 +650,17 @@ private val s2_ja = Stage2Strings(
     confirmRemoveDownloadsTitle = "すべてのダウンロードを削除しますか？",
     confirmRemoveDownloadsDetail = "ダウンロードした曲は、どのサービスのものもすべてこの端末から削除されます。もう一度ダウンロードするまではストリーミングで再生されます。",
     confirmContinue = "続ける",
+    outputDeviceTitle = "出力デバイス",
+    outputSystemDefault = "システム標準",
+    downloadsManageAction = "管理",
+    activeDownloadsTitle = "ダウンロード中",
+    cancelAllAction = "すべてキャンセル",
+    downloadsEmpty = "ダウンロードとキャッシュはありません",
+    cachedTracksTitle = "再生キャッシュ",
+    likedSongsDefault = "高く評価した曲",
+    changeAction = "変更",
+    likeDestinationTitle = "いいねの保存先",
+    likeDestinationSubtitle = "❤️ のデフォルトプレイリスト",
 )
 
 private val s2_ko = Stage2Strings(
@@ -588,6 +709,17 @@ private val s2_ko = Stage2Strings(
     confirmRemoveDownloadsTitle = "모든 다운로드 항목을 제거하시겠습니까?",
     confirmRemoveDownloadsDetail = "모든 서비스에서 다운로드한 모든 곡이 이 기기에서 삭제됩니다. 다시 다운로드하기 전까지는 스트리밍으로 재생됩니다.",
     confirmContinue = "계속",
+    outputDeviceTitle = "출력 장치",
+    outputSystemDefault = "시스템 기본값",
+    downloadsManageAction = "관리",
+    activeDownloadsTitle = "진행 중인 다운로드",
+    cancelAllAction = "모두 취소",
+    downloadsEmpty = "다운로드 또는 캐시된 트랙 없음",
+    cachedTracksTitle = "재생 캐시",
+    likedSongsDefault = "좋아요 표시한 곡",
+    changeAction = "변경",
+    likeDestinationTitle = "좋아요 저장 위치",
+    likeDestinationSubtitle = "❤️ 기본 재생목록",
 )
 
 private val s2_pl = Stage2Strings(
@@ -636,6 +768,17 @@ private val s2_pl = Stage2Strings(
     confirmRemoveDownloadsTitle = "Usunąć wszystkie pobrane?",
     confirmRemoveDownloadsDetail = "Wszystkie pobrane utwory ze wszystkich serwisów zostaną usunięte z tego urządzenia. Będą znów streamowane, dopóki ich ponownie nie pobierzesz.",
     confirmContinue = "Kontynuuj",
+    outputDeviceTitle = "Urządzenie wyjściowe",
+    outputSystemDefault = "Domyślne systemowe",
+    downloadsManageAction = "Zarządzaj",
+    activeDownloadsTitle = "Aktywne pobierania",
+    cancelAllAction = "Anuluj wszystko",
+    downloadsEmpty = "Brak pobrań i pamięci podręcznej",
+    cachedTracksTitle = "Pamięć podręczna",
+    likedSongsDefault = "Polubione utwory",
+    changeAction = "Zmień",
+    likeDestinationTitle = "Zapisuj polubienia w",
+    likeDestinationSubtitle = "Domyślna playlista dla ❤️",
 )
 
 private val s2_pt_BR = Stage2Strings(
@@ -684,6 +827,17 @@ private val s2_pt_BR = Stage2Strings(
     confirmRemoveDownloadsTitle = "Remover todos os downloads?",
     confirmRemoveDownloadsDetail = "Todas as músicas que você baixou são excluídas deste dispositivo, de todos os serviços. Elas voltam a ser transmitidas até você baixá-las de novo.",
     confirmContinue = "Continuar",
+    outputDeviceTitle = "Dispositivo de saída",
+    outputSystemDefault = "Padrão do sistema",
+    downloadsManageAction = "Gerenciar",
+    activeDownloadsTitle = "Downloads ativos",
+    cancelAllAction = "Cancelar tudo",
+    downloadsEmpty = "Sem downloads ou faixas em cache",
+    cachedTracksTitle = "Cache de reprodução",
+    likedSongsDefault = "Músicas curtidas",
+    changeAction = "Alterar",
+    likeDestinationTitle = "Salvar curtidas em",
+    likeDestinationSubtitle = "Playlist padrão para ❤️",
 )
 
 private val s2_pt_PT = Stage2Strings(
@@ -732,6 +886,17 @@ private val s2_pt_PT = Stage2Strings(
     confirmRemoveDownloadsTitle = "Remover todas as transferências?",
     confirmRemoveDownloadsDetail = "Todas as músicas que transferiu são eliminadas deste dispositivo, de todos os serviços. Voltam a ser transmitidas até as transferir de novo.",
     confirmContinue = "Continuar",
+    outputDeviceTitle = "Dispositivo de saída",
+    outputSystemDefault = "Predefinido do sistema",
+    downloadsManageAction = "Gerir",
+    activeDownloadsTitle = "Transferências ativas",
+    cancelAllAction = "Cancelar tudo",
+    downloadsEmpty = "Sem transferências nem cache",
+    cachedTracksTitle = "Cache de reprodução",
+    likedSongsDefault = "Músicas de que gosta",
+    changeAction = "Alterar",
+    likeDestinationTitle = "Guardar gostos em",
+    likeDestinationSubtitle = "Playlist predefinida para ❤️",
 )
 
 private val s2_ru = Stage2Strings(
@@ -780,6 +945,17 @@ private val s2_ru = Stage2Strings(
     confirmRemoveDownloadsTitle = "Удалить все загрузки?",
     confirmRemoveDownloadsDetail = "Все скачанные треки из всех сервисов будут удалены с этого устройства. Они снова будут играть по сети, пока вы не скачаете их заново.",
     confirmContinue = "Продолжить",
+    outputDeviceTitle = "Устройство вывода",
+    outputSystemDefault = "По умолчанию (система)",
+    downloadsManageAction = "Управление",
+    activeDownloadsTitle = "Активные загрузки",
+    cancelAllAction = "Отменить все",
+    downloadsEmpty = "Загрузок и кэша пока нет",
+    cachedTracksTitle = "Кэш воспроизведения",
+    likedSongsDefault = "Отметки «Нравится»",
+    changeAction = "Сменить",
+    likeDestinationTitle = "Куда сохранять лайки",
+    likeDestinationSubtitle = "Плейлист по умолчанию для ❤️",
 )
 
 private val s2_sq = Stage2Strings(
@@ -828,6 +1004,17 @@ private val s2_sq = Stage2Strings(
     confirmRemoveDownloadsTitle = "Të hiqen të gjitha shkarkimet?",
     confirmRemoveDownloadsDetail = "Çdo këngë që ke shkarkuar fshihet nga kjo pajisje, nga çdo shërbim. Ato transmetohen përsëri derisa t'i shkarkosh sërish.",
     confirmContinue = "Vazhdo",
+    outputDeviceTitle = "Pajisja e daljes",
+    outputSystemDefault = "Parazgjedhja e sistemit",
+    downloadsManageAction = "Menaxho",
+    activeDownloadsTitle = "Shkarkime aktive",
+    cancelAllAction = "Anulo të gjitha",
+    downloadsEmpty = "Nuk ka shkarkime ose cache",
+    cachedTracksTitle = "Cache e luajtjes",
+    likedSongsDefault = "Liked Songs",
+    changeAction = "Change",
+    likeDestinationTitle = "Save likes to",
+    likeDestinationSubtitle = "Default playlist for ❤️",
 )
 
 private val s2_tr = Stage2Strings(
@@ -876,6 +1063,17 @@ private val s2_tr = Stage2Strings(
     confirmRemoveDownloadsTitle = "Tüm indirmeler kaldırılsın mı?",
     confirmRemoveDownloadsDetail = "İndirdiğin her şarkı, her servisten, bu cihazdan silinir. Yeniden indirene kadar internetten çalınırlar.",
     confirmContinue = "Devam",
+    outputDeviceTitle = "Çıkış cihazı",
+    outputSystemDefault = "Sistem varsayılanı",
+    downloadsManageAction = "Yönet",
+    activeDownloadsTitle = "Etkin indirmeler",
+    cancelAllAction = "Tümünü iptal et",
+    downloadsEmpty = "Henüz indirme veya önbellek yok",
+    cachedTracksTitle = "Oynatma önbelleği",
+    likedSongsDefault = "Beğenilen Şarkılar",
+    changeAction = "Değiştir",
+    likeDestinationTitle = "Beğenilenleri kaydet",
+    likeDestinationSubtitle = "❤️ için varsayılan çalma listesi",
 )
 
 private val s2_uk = Stage2Strings(
@@ -924,6 +1122,17 @@ private val s2_uk = Stage2Strings(
     confirmRemoveDownloadsTitle = "Видалити всі завантаження?",
     confirmRemoveDownloadsDetail = "Усі завантажені треки з усіх сервісів буде видалено з цього пристрою. Вони знову гратимуть із мережі, доки ви не завантажите їх ще раз.",
     confirmContinue = "Продовжити",
+    outputDeviceTitle = "Пристрій виведення",
+    outputSystemDefault = "За замовчуванням (система)",
+    downloadsManageAction = "Керування",
+    activeDownloadsTitle = "Активні завантаження",
+    cancelAllAction = "Скасувати все",
+    downloadsEmpty = "Завантажень і кешу ще немає",
+    cachedTracksTitle = "Кеш відтворення",
+    likedSongsDefault = "Вподобані пісні",
+    changeAction = "Змінити",
+    likeDestinationTitle = "Куди зберігати вподобання",
+    likeDestinationSubtitle = "Плейлист за замовчуванням для ❤️",
 )
 
 private val s2_vi = Stage2Strings(
@@ -972,6 +1181,17 @@ private val s2_vi = Stage2Strings(
     confirmRemoveDownloadsTitle = "Xóa tất cả bản tải xuống?",
     confirmRemoveDownloadsDetail = "Mọi bài hát bạn đã tải xuống từ mọi dịch vụ sẽ bị xóa khỏi thiết bị này. Chúng sẽ được phát trực tuyến lại cho đến khi bạn tải xuống lần nữa.",
     confirmContinue = "Tiếp tục",
+    outputDeviceTitle = "Thiết bị đầu ra",
+    outputSystemDefault = "Mặc định hệ thống",
+    downloadsManageAction = "Quản lý",
+    activeDownloadsTitle = "Đang tải xuống",
+    cancelAllAction = "Hủy tất cả",
+    downloadsEmpty = "Chưa có tải xuống hoặc bộ nhớ đệm",
+    cachedTracksTitle = "Bộ nhớ đệm phát lại",
+    likedSongsDefault = "Liked Songs",
+    changeAction = "Change",
+    likeDestinationTitle = "Save likes to",
+    likeDestinationSubtitle = "Default playlist for ❤️",
 )
 
 private val s2_zh_CN = Stage2Strings(
@@ -1020,6 +1240,17 @@ private val s2_zh_CN = Stage2Strings(
     confirmRemoveDownloadsTitle = "移除所有下载？",
     confirmRemoveDownloadsDetail = "你从所有服务下载的歌曲都将从此设备上删除。在重新下载之前，它们将改为在线串流。",
     confirmContinue = "继续",
+    outputDeviceTitle = "输出设备",
+    outputSystemDefault = "系统默认",
+    downloadsManageAction = "管理",
+    activeDownloadsTitle = "正在下载",
+    cancelAllAction = "全部取消",
+    downloadsEmpty = "暂无下载或缓存曲目",
+    cachedTracksTitle = "播放缓存",
+    likedSongsDefault = "喜欢的歌曲",
+    changeAction = "更改",
+    likeDestinationTitle = "保存喜欢到",
+    likeDestinationSubtitle = "❤️ 的默认播放列表",
 )
 
 internal fun stage2StringsFor(localeTag: String): Stage2Strings = when (localeTag) {

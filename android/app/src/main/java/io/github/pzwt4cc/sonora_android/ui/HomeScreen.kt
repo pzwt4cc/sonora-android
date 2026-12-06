@@ -206,6 +206,7 @@ internal fun HomeScreenContent(
     onCreatePlaylist: () -> Unit,
     onOpenLibraryTab: (LibraryTab) -> Unit,
     onViewAllHistory: (() -> Unit)? = null,
+    onOpenDownloadsManager: (() -> Unit)? = null,
     topPadding: Dp = 0.dp,
 ) {
     val strings = LocalAppStrings.current
@@ -484,7 +485,7 @@ internal fun HomeScreenContent(
                     isPlaying = isPlaying,
                     resolvingTrackId = resolvingTrackId,
                     onShuffleClick = null,
-                    onSeeAllClick = null,
+                    onSeeAllClick = onOpenDownloadsManager,
                     onItemClick = { idx -> onPlayRemoteQueue(downloadedRemoteTracks, idx) },
                 )
             }

@@ -4,6 +4,7 @@ import io.github.pzwt4cc.sonora_android.R
 import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
 import io.github.pzwt4cc.sonora_android.i18n.Stage3Strings
 import io.github.pzwt4cc.sonora_android.i18n.stage3StringsFor
+import io.github.pzwt4cc.sonora_android.player.AudioRouteDevice
 import io.github.pzwt4cc.sonora_android.player.AudioRouteMonitor
 
 import android.content.Intent
@@ -430,6 +431,9 @@ internal fun NowPlayingScreen(
     onOpenEqualizer: () -> Unit = {},
     sleepTimerActive: Boolean = false,
     onOpenSleepTimer: () -> Unit = {},
+    outputDevice: AudioRouteDevice? = null,
+    outputOverrideActive: Boolean = false,
+    onOpenOutputPicker: (() -> Unit)? = null,
     dataDir: String = "",
     visualizerStyle: String = VisualizerStyleOption.None.id,
     skipRanges: List<Pair<Float, Float>> = emptyList(),
@@ -1144,9 +1148,15 @@ internal fun NowPlayingScreen(
                                     modifier = Modifier.weight(1f),
                                 )
                                 if (onToggleFavorite != null) {
-                                    IconButton(
-                                        onClick = onToggleFavorite,
-                                        modifier = Modifier.size(36.dp),
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = 32.dp, height = 28.dp)
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                                onClick = onToggleFavorite,
+                                            ),
+                                        contentAlignment = Alignment.CenterEnd,
                                     ) {
                                         Icon(
                                             painter = painterResource(
@@ -1158,40 +1168,98 @@ internal fun NowPlayingScreen(
                                                 appStrings.addToFavoritesAction
                                             },
                                             tint = if (isFavorite) SonoraDanger else SonoraTextSecondary,
-                                            modifier = Modifier.size(21.dp),
+                                            modifier = Modifier.size(20.dp),
                                         )
                                     }
                                 }
                             }
                             Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .then(
-                                        if (onArtistClick != null) {
-                                            Modifier.clickable(onClick = onArtistClick)
-                                        } else {
-                                            Modifier
-                                        },
-                                    )
-                                    .padding(vertical = 1.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Text(
-                                    text = state.artist,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = SonoraTextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                                if (onArtistClick != null) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_sonora_chevron_right),
-                                        contentDescription = LocalAppStrings.current.goToArtistAction,
-                                        tint = SonoraTextMuted,
-                                        modifier = Modifier.size(14.dp),
-                                    )
+                                Box(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .then(
+                                                if (onArtistClick != null) {
+                                                    Modifier.clickable(onClick = onArtistClick)
+                                                } else {
+                                                    Modifier
+                                                },
+                                            )
+                                            .padding(vertical = 1.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = state.artist,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = SonoraTextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        if (onArtistClick != null) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_sonora_chevron_right),
+                                                contentDescription = LocalAppStrings.current.goToArtistAction,
+                                                tint = SonoraTextMuted,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                if (onOpenOutputPicker != null && outputDevice != null) {
+                                    Row(
+                                        modifier = Modifier
+                                            .widthIn(max = 148.dp)
+                                            .clip(CircleShape)
+                                            .then(
+                                                if (outputOverrideActive) {
+                                                    Modifier
+                                                        .background(accentColor.copy(alpha = 0.12f))
+                                                        .border(
+                                                            width = 0.75.dp,
+                                                            color = accentColor.copy(alpha = 0.30f),
+                                                            shape = CircleShape,
+                                                        )
+                                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                                } else {
+                                                    Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
+                                                },
+                                            )
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                                onClick = onOpenOutputPicker,
+                                            ),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(audioRouteIconRes(outputDevice)),
+                                            contentDescription = outputDevice.name,
+                                            tint = if (outputOverrideActive) accentColor else SonoraTextSecondary,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Text(
+                                            text = outputDevice.name,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (outputOverrideActive) accentColor else SonoraTextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_sonora_chevron_down_sm),
+                                            contentDescription = null,
+                                            tint = if (outputOverrideActive) accentColor else SonoraTextMuted,
+                                            modifier = Modifier.size(11.dp),
+                                        )
+                                    }
                                 }
                             }
                             if (state.album.isNotBlank() && onAlbumClick != null) {
@@ -1426,6 +1494,7 @@ internal fun NowPlayingScreen(
                             }
                         }
                     }
+
                 }
                 },
             ) { measurables, constraints ->

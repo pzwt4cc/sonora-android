@@ -25,6 +25,7 @@ const YT_SEARCH_URL: &str = "https://music.youtube.com/youtubei/v1/search?pretty
 const YT_ACCOUNT_MENU_URL: &str = "https://music.youtube.com/youtubei/v1/account/account_menu?prettyPrint=false&alt=json";
 const YT_LIKE_URL: &str = "https://music.youtube.com/youtubei/v1/like/like?prettyPrint=false&alt=json";
 const YT_REMOVELIKE_URL: &str = "https://music.youtube.com/youtubei/v1/like/removelike?prettyPrint=false&alt=json";
+const YT_EDIT_PLAYLIST_URL: &str = "https://music.youtube.com/youtubei/v1/browse/edit_playlist?prettyPrint=false&alt=json";
 const YT_ACCOUNTS_LIST_URL: &str = "https://www.youtube.com/youtubei/v1/account/accounts_list?prettyPrint=false&alt=json";
 const YT_CLIENT_VERSION: &str = "1.20260707.12.00";
 const YT_WEB_VERSION: &str = "2.20260707.00.00";
@@ -709,7 +710,7 @@ pub(crate) fn fetch_provider_favorite_ids_impl(
     let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
     match (provider, session) {
         ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
-            Ok(youtube_library(client, &cookies, authuser, page_id.as_deref())?
+            Ok(youtube_liked_tracks(client, &cookies, authuser, page_id.as_deref())?
                 .into_iter()
                 .map(|t| t.id)
                 .collect())
@@ -862,6 +863,129 @@ pub(crate) fn set_provider_track_favorite_impl(
         ) => jellyfin_set_track_favorite(client, &server, &user_id, &token, &device_id, tid, liked),
         ("plex", StoredSession::Plex { token, .. }) => {
             plex_set_track_favorite(client, data_dir, &token, tid, liked)
+        }
+        _ => Err(SonoraError::UnsupportedProvider {
+            provider: provider.to_string(),
+        }),
+    }
+}
+
+fn check_youtube_edit_playlist_status(body: &Value) -> Result<(), SonoraError> {
+    match body.get("status").and_then(Value::as_str) {
+        Some("STATUS_SUCCEEDED") => Ok(()),
+        status => Err(SonoraError::Network {
+            reason: format!(
+                "YouTube Music refused playlist edit: {}",
+                status.unwrap_or("unknown status")
+            ),
+        }),
+    }
+}
+
+pub(crate) fn add_track_to_remote_playlist_impl(
+    data_dir: &str,
+    provider: &str,
+    playlist_id: &str,
+    track_id: &str,
+) -> Result<(), SonoraError> {
+    let pid = playlist_id.trim();
+    let tid = track_id.trim();
+    if pid.is_empty() || tid.is_empty() {
+        return Err(SonoraError::Parse {
+            reason: "empty playlist or track id".to_string(),
+        });
+    }
+    let Some(session) = load_session(data_dir, provider) else {
+        return Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        });
+    };
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    match (provider, session) {
+        ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
+            let clean_pid = pid.trim_start_matches("VL");
+            let body = youtube_post(
+                client,
+                YT_EDIT_PLAYLIST_URL,
+                &cookies,
+                authuser,
+                page_id.as_deref(),
+                json!({
+                    "playlistId": clean_pid,
+                    "actions": [{
+                        "action": "ACTION_ADD_VIDEO",
+                        "addedVideoId": tid,
+                        "dedupeOption": "DEDUPE_OPTION_SKIP",
+                    }],
+                }),
+            )?;
+            check_youtube_edit_playlist_status(&body)
+        }
+        ("deezer", StoredSession::Deezer { arl }) => {
+            let gw = deezer_gw_session(client, &arl)?;
+            deezer_gw_call(
+                client,
+                &gw,
+                "playlist.addSongs",
+                json!({ "playlist_id": pid, "songs": [[tid, 0]] }),
+            )?;
+            Ok(())
+        }
+        (
+            "tidal",
+            StoredSession::Tidal {
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            },
+        ) => {
+            let (token, _, _) = tidal_valid_token(
+                client,
+                data_dir,
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            )?;
+            tidal_add_track_to_playlist(client, &token, pid, tid)
+        }
+        (
+            "subsonic",
+            StoredSession::Subsonic {
+                server,
+                username,
+                token,
+                salt,
+            },
+        ) => {
+            let body = subsonic_get_json(
+                client,
+                &server,
+                "updatePlaylist.view",
+                &username,
+                &token,
+                &salt,
+                &[("playlistId", pid), ("songIdToAdd", tid)],
+            )?;
+            check_subsonic_response(&body)
+        }
+        (
+            "jellyfin",
+            StoredSession::Jellyfin {
+                server,
+                user_id,
+                token,
+                device_id,
+                ..
+            },
+        ) => jellyfin_add_track_to_playlist(client, &server, &user_id, &token, &device_id, pid, tid),
+        ("plex", StoredSession::Plex { token, .. }) => {
+            plex_add_track_to_playlist(client, data_dir, &token, pid, tid)
         }
         _ => Err(SonoraError::UnsupportedProvider {
             provider: provider.to_string(),
@@ -1291,6 +1415,17 @@ fn find_youtube_continuation(root: &Value) -> Option<String> {
             }
         }
     }
+    let mut items = Vec::new();
+    collect_objects_by_key(root, "continuationItemRenderer", &mut items);
+    for item in items {
+        if let Some(token) = item
+            .pointer("/continuationEndpoint/continuationCommand/token")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(token.to_string());
+        }
+    }
     None
 }
 
@@ -1334,6 +1469,15 @@ fn youtube_browse_tracks(
     Ok(tracks)
 }
 
+fn youtube_liked_tracks(
+    client: &reqwest::blocking::Client,
+    cookies: &str,
+    authuser: usize,
+    page_id: Option<&str>,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    youtube_browse_tracks(client, cookies, authuser, page_id, "VLLM", 10)
+}
+
 fn youtube_library(
     client: &reqwest::blocking::Client,
     cookies: &str,
@@ -1341,7 +1485,7 @@ fn youtube_library(
     page_id: Option<&str>,
 ) -> Result<Vec<RemoteTrack>, SonoraError> {
     for (browse_id, max_pages) in [
-        ("VLLM", 5usize),
+        ("VLLM", 10usize),
         ("FEmusic_liked_videos", 5usize),
         ("FEmusic_library_landing", 2usize),
     ] {
@@ -1418,7 +1562,7 @@ fn youtube_playlist_tracks(
     } else {
         format!("VL{trimmed}")
     };
-    youtube_browse_tracks(client, cookies, authuser, page_id, &browse_id, 5)
+    youtube_browse_tracks(client, cookies, authuser, page_id, &browse_id, 10)
 }
 
 fn collect_youtube_playlists(
@@ -4021,6 +4165,57 @@ fn tidal_set_track_favorite(
     Ok(())
 }
 
+fn tidal_add_track_to_playlist(
+    client: &reqwest::blocking::Client,
+    token: &str,
+    playlist_id: &str,
+    track_id: &str,
+) -> Result<(), SonoraError> {
+    let head_resp = client
+        .get(format!("{TIDAL_API}/playlists/{playlist_id}"))
+        .bearer_auth(token)
+        .send()
+        .map_err(|e| SonoraError::Network {
+            reason: format!("TIDAL playlist read failed: {e}"),
+        })?;
+    if head_resp.status().as_u16() == 401 {
+        return Err(SonoraError::AuthExpired {
+            reason: "TIDAL token unauthorized".to_string(),
+        });
+    }
+    let etag = head_resp
+        .headers()
+        .get(reqwest::header::ETAG)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let mut req = client
+        .post(format!("{TIDAL_API}/playlists/{playlist_id}/items"))
+        .bearer_auth(token)
+        .form(&[
+            ("trackIds", track_id),
+            ("onDupes", "ADD"),
+            ("onArtifactNotFound", "SKIP"),
+        ]);
+    if let Some(etag) = etag {
+        req = req.header("If-None-Match", etag);
+    }
+    let resp = req.send().map_err(|e| SonoraError::Network {
+        reason: format!("TIDAL playlist add failed: {e}"),
+    })?;
+    let status = resp.status();
+    if status.as_u16() == 401 {
+        return Err(SonoraError::AuthExpired {
+            reason: "TIDAL token unauthorized".to_string(),
+        });
+    }
+    if !status.is_success() {
+        return Err(SonoraError::Network {
+            reason: format!("TIDAL returned {status}"),
+        });
+    }
+    Ok(())
+}
+
 fn tidal_get_json(
     client: &reqwest::blocking::Client,
     token: &str,
@@ -5070,6 +5265,39 @@ fn jellyfin_set_track_favorite(
     Ok(())
 }
 
+fn jellyfin_add_track_to_playlist(
+    client: &reqwest::blocking::Client,
+    server: &str,
+    user_id: &str,
+    token: &str,
+    device_id: &str,
+    playlist_id: &str,
+    track_id: &str,
+) -> Result<(), SonoraError> {
+    let auth_header = format!("{}, Token=\"{token}\"", jellyfin_auth_header(device_id));
+    let resp = client
+        .post(format!("{server}/Playlists/{playlist_id}/Items"))
+        .query(&[("userId", user_id), ("ids", track_id)])
+        .header("Authorization", &auth_header)
+        .header("X-Emby-Authorization", &auth_header)
+        .send()
+        .map_err(|e| SonoraError::Network {
+            reason: format!("Jellyfin playlist add failed: {e}"),
+        })?;
+    let status = resp.status();
+    if status.as_u16() == 401 {
+        return Err(SonoraError::AuthExpired {
+            reason: "Jellyfin token unauthorized".to_string(),
+        });
+    }
+    if !status.is_success() {
+        return Err(SonoraError::Network {
+            reason: format!("Jellyfin returned {status}"),
+        });
+    }
+    Ok(())
+}
+
 fn jellyfin_favorite_ids(
     client: &reqwest::blocking::Client,
     server: &str,
@@ -5627,6 +5855,46 @@ fn plex_set_track_favorite(
         .send()
         .map_err(|e| SonoraError::Network {
             reason: format!("Plex favorite request failed: {e}"),
+        })?;
+    let status = resp.status();
+    if status.as_u16() == 401 {
+        return Err(SonoraError::AuthExpired {
+            reason: "Plex token unauthorized".to_string(),
+        });
+    }
+    if !status.is_success() {
+        return Err(SonoraError::Network {
+            reason: format!("Plex returned {status}"),
+        });
+    }
+    Ok(())
+}
+
+fn plex_add_track_to_playlist(
+    client: &reqwest::blocking::Client,
+    data_dir: &str,
+    token: &str,
+    playlist_id: &str,
+    track_id: &str,
+) -> Result<(), SonoraError> {
+    let (uri, srv_token, _) = plex_resolve_music_section(client, data_dir, token)?;
+    let id_body = plex_get_json(client, &uri, &srv_token, "/identity", &[])?;
+    let server_id = id_body
+        .pointer("/MediaContainer/machineIdentifier")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| SonoraError::Parse {
+            reason: "Plex server id missing".to_string(),
+        })?;
+    let item_uri = format!("server://{server_id}/com.plexapp.plugins.library/library/metadata/{track_id}");
+    let resp = client
+        .put(format!("{uri}/playlists/{playlist_id}/items"))
+        .query(&[("uri", item_uri.as_str())])
+        .header("Accept", "application/json")
+        .header("X-Plex-Token", &srv_token)
+        .send()
+        .map_err(|e| SonoraError::Network {
+            reason: format!("Plex playlist add failed: {e}"),
         })?;
     let status = resp.status();
     if status.as_u16() == 401 {
@@ -7348,5 +7616,30 @@ mod tests {
         assert!(err.to_string().contains("not found"));
         assert_eq!(plex_rating_value(true), "10");
         assert_eq!(plex_rating_value(false), "-1");
+    }
+
+    #[test]
+    fn youtube_continuation_extracts_append_continuation_items_token() {
+        let payload = json!({
+            "onResponseReceivedActions": [{
+                "appendContinuationItemsAction": {
+                    "continuationItems": [{
+                        "continuationItemRenderer": {
+                            "continuationEndpoint": {
+                                "continuationCommand": {
+                                    "token": "4qmFsgI_test_token"
+                                }
+                            }
+                        }
+                    }]
+                }
+            }]
+        });
+        assert_eq!(
+            find_youtube_continuation(&payload).as_deref(),
+            Some("4qmFsgI_test_token")
+        );
+        assert!(check_youtube_edit_playlist_status(&json!({ "status": "STATUS_SUCCEEDED" })).is_ok());
+        assert!(check_youtube_edit_playlist_status(&json!({ "status": "STATUS_FAILED" })).is_err());
     }
 }

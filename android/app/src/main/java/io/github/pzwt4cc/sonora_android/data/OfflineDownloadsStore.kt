@@ -13,6 +13,9 @@ import uniffi.sonora_ffi.resolveTrackStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.CancellationException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 internal data class DownloadedTrackEntry(
     val provider: String,
@@ -79,6 +82,13 @@ internal data class DownloadedTrackEntry(
     }
 }
 
+internal data class ActiveDownloadItem(
+    val key: String,
+    val track: RemoteTrack,
+    val downloadedBytes: Long,
+    val totalBytes: Long,
+)
+
 internal object OfflineDownloadsStore {
     private const val DIR_NAME = "downloads"
     private const val MANIFEST_NAME = "manifest.json"
@@ -91,6 +101,41 @@ internal object OfflineDownloadsStore {
 
     private val _downloadingKeys = MutableStateFlow<Set<String>>(emptySet())
     val downloadingKeys: StateFlow<Set<String>> = _downloadingKeys.asStateFlow()
+
+    private val _activeDownloads = MutableStateFlow<Map<String, ActiveDownloadItem>>(emptyMap())
+    val activeDownloads: StateFlow<Map<String, ActiveDownloadItem>> = _activeDownloads.asStateFlow()
+
+    private val activeConnections = ConcurrentHashMap<String, HttpURLConnection>()
+    private val canceledKeys = ConcurrentHashMap.newKeySet<String>()
+    private val batchEpoch = AtomicLong(0L)
+
+    fun currentBatchEpoch(): Long = batchEpoch.get()
+
+    fun cancelDownload(key: String) {
+        canceledKeys.add(key)
+        activeConnections.remove(key)?.let { conn ->
+            runCatching { conn.disconnect() }
+        }
+        synchronized(lock) {
+            _downloadingKeys.value = _downloadingKeys.value - key
+            _activeDownloads.value = _activeDownloads.value - key
+        }
+    }
+
+    fun cancelAllDownloads() {
+        batchEpoch.incrementAndGet()
+        val keys = _activeDownloads.value.keys.toList()
+        for (key in keys) {
+            canceledKeys.add(key)
+            activeConnections.remove(key)?.let { conn ->
+                runCatching { conn.disconnect() }
+            }
+        }
+        synchronized(lock) {
+            _downloadingKeys.value = emptySet()
+            _activeDownloads.value = emptyMap()
+        }
+    }
 
     @Volatile
     private var loaded = false
@@ -142,8 +187,12 @@ internal object OfflineDownloadsStore {
     ): Result<DownloadedTrackEntry> {
         val key = trackKey(track.provider, track.id)
         findLocal(context, track.provider, track.id)?.let { return Result.success(it) }
+        canceledKeys.remove(key)
         synchronized(lock) {
             _downloadingKeys.value = _downloadingKeys.value + key
+            _activeDownloads.value = _activeDownloads.value + (
+                key to ActiveDownloadItem(key = key, track = track, downloadedBytes = 0L, totalBytes = -1L)
+            )
         }
         return try {
             val stream: StreamInfo = resolveTrackStream(
@@ -179,7 +228,9 @@ internal object OfflineDownloadsStore {
                     }
                 }
             }
+            activeConnections[key] = conn
             try {
+                if (key in canceledKeys) throw CancellationException("Canceled")
                 val code = conn.responseCode
                 if (code !in 200..299) {
                     error("HTTP $code")
@@ -187,15 +238,46 @@ internal object OfflineDownloadsStore {
                 if (resolvedMime.isNullOrBlank()) {
                     resolvedMime = conn.contentType?.substringBefore(';')?.trim()?.takeIf { it.isNotBlank() }
                 }
+                val totalBytes = conn.contentLengthLong.takeIf { it > 0L } ?: -1L
+                var writtenBytes = 0L
+                var lastReportedBytes = 0L
+                fun updateProgress(force: Boolean = false) {
+                    if (!force && writtenBytes - lastReportedBytes < 96 * 1024L) return
+                    lastReportedBytes = writtenBytes
+                    synchronized(lock) {
+                        if (key in _activeDownloads.value) {
+                            _activeDownloads.value = _activeDownloads.value + (
+                                key to ActiveDownloadItem(
+                                    key = key,
+                                    track = track,
+                                    downloadedBytes = writtenBytes,
+                                    totalBytes = totalBytes,
+                                )
+                            )
+                        }
+                    }
+                }
+                updateProgress(force = true)
                 conn.inputStream.use { input ->
                     tempFile.outputStream().use { output ->
                         if (deezerKey == null) {
-                            input.copyTo(output, bufferSize = 32 * 1024)
+                            val buf = ByteArray(32 * 1024)
+                            while (true) {
+                                if (key in canceledKeys) throw CancellationException("Canceled")
+                                val read = input.read(buf)
+                                if (read < 0) break
+                                if (read > 0) {
+                                    output.write(buf, 0, read)
+                                    writtenBytes += read
+                                    updateProgress()
+                                }
+                            }
                         } else {
                             val buf = ByteArray(DEEZER_BLOCK * 32)
                             var bufLen = 0
                             var blockIndex = 0L
                             while (true) {
+                                if (key in canceledKeys) throw CancellationException("Canceled")
                                 val read = input.read(buf, bufLen, buf.size - bufLen)
                                 if (read < 0) {
                                     if (bufLen > 0) {
@@ -205,6 +287,7 @@ internal object OfflineDownloadsStore {
                                             buf.copyOf(bufLen),
                                         )
                                         output.write(tail)
+                                        writtenBytes += tail.size
                                     }
                                     break
                                 }
@@ -217,6 +300,8 @@ internal object OfflineDownloadsStore {
                                         buf.copyOfRange(0, complete),
                                     )
                                     output.write(decrypted)
+                                    writtenBytes += decrypted.size
+                                    updateProgress()
                                     blockIndex += (complete / DEEZER_BLOCK).toLong()
                                     val leftover = bufLen - complete
                                     if (leftover > 0) {
@@ -228,10 +313,13 @@ internal object OfflineDownloadsStore {
                         }
                     }
                 }
+                if (key in canceledKeys) throw CancellationException("Canceled")
             } catch (err: Throwable) {
                 runCatching { tempFile.delete() }
+                if (key in canceledKeys) throw CancellationException("Canceled")
                 throw err
             } finally {
+                activeConnections.remove(key)
                 conn.disconnect()
             }
 
@@ -266,8 +354,10 @@ internal object OfflineDownloadsStore {
         } catch (err: Throwable) {
             Result.failure(err)
         } finally {
+            canceledKeys.remove(key)
             synchronized(lock) {
                 _downloadingKeys.value = _downloadingKeys.value - key
+                _activeDownloads.value = _activeDownloads.value - key
             }
         }
     }

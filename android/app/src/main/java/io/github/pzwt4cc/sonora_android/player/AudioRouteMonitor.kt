@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 import uniffi.sonora_ffi.EqStateSnapshot
 import uniffi.sonora_ffi.eqOnOutputDeviceChanged
 import uniffi.sonora_ffi.eqSetSpectrumVolume
@@ -49,6 +50,13 @@ internal object AudioRouteMonitor {
 
     private val _appliedSnapshot = MutableStateFlow<EqStateSnapshot?>(null)
     val appliedSnapshot: StateFlow<EqStateSnapshot?> = _appliedSnapshot.asStateFlow()
+
+    private val _preferredDeviceId = MutableStateFlow<String?>(null)
+    val preferredDeviceId: StateFlow<String?> = _preferredDeviceId.asStateFlow()
+
+    private val rawDevicesById = ConcurrentHashMap<String, AudioDeviceInfo>()
+    @Volatile
+    var onPreferredDeviceLost: (() -> Unit)? = null
 
     private var appContext: Context? = null
     private var audioManager: AudioManager? = null
@@ -135,15 +143,39 @@ internal object AudioRouteMonitor {
         }
     }
 
+    fun audioDeviceInfoFor(id: String): AudioDeviceInfo? = rawDevicesById[id]
+
+    fun setPreferredDeviceId(id: String?) {
+        _preferredDeviceId.value = id
+        refreshDevices()
+    }
+
     fun refreshDevices() {
         val manager = audioManager ?: return
         val outputs = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
             .filter(::isSupportedMediaOutput)
+        val nextRaw = HashMap<String, AudioDeviceInfo>()
         val mapped = outputs
-            .map(::toRouteDevice)
-            .distinctBy { it.id }
+            .mapNotNull { info ->
+                val dev = toRouteDevice(info)
+                if (dev.id !in nextRaw) {
+                    nextRaw[dev.id] = info
+                    dev
+                } else {
+                    null
+                }
+            }
             .sortedWith(compareBy<AudioRouteDevice> { typePriority(it.type) }.thenBy { it.name.lowercase() })
+        rawDevicesById.keys.retainAll(nextRaw.keys)
+        rawDevicesById.putAll(nextRaw)
         _connectedDevices.value = mapped
+
+        val preferredId = _preferredDeviceId.value
+        val preferredMatch = preferredId?.let { target -> mapped.firstOrNull { it.id == target } }
+        if (preferredId != null && preferredMatch == null) {
+            _preferredDeviceId.value = null
+            onPreferredDeviceLost?.invoke()
+        }
 
         val activeInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             runCatching { manager.getAudioDevicesForAttributes(mediaAttributes) }
@@ -153,7 +185,7 @@ internal object AudioRouteMonitor {
             null
         } ?: outputs.minByOrNull { typePriority(it.type) }
 
-        val activeDevice = activeInfo?.let(::toRouteDevice) ?: mapped.firstOrNull()
+        val activeDevice = preferredMatch ?: activeInfo?.let(::toRouteDevice) ?: mapped.firstOrNull()
         _currentDevice.value = activeDevice
 
         val dir = appDataDir
