@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -115,9 +116,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import uniffi.sonora_ffi.ProviderSessionSummary
@@ -537,6 +541,11 @@ internal fun SettingsScreen(
         onRescanLibrary()
     }
     val pagerState = rememberPagerState(initialPage = 0) { SettingsTabItem.entries.size }
+    var pagerBeyondCount by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        delay(200L)
+        pagerBeyondCount = 1
+    }
     var selectedTabIndex by remember { mutableIntStateOf(0) }
     val pagerSync = rememberSmoothPagerTabSync(
         pagerState = pagerState,
@@ -549,9 +558,9 @@ internal fun SettingsScreen(
     var tabViewportWidthPx by remember { mutableIntStateOf(0) }
     val tabBounds = remember { mutableStateMapOf<Int, Pair<Int, Int>>() }
 
-    LaunchedEffect(pagerSync, tabScrollState) {
+    LaunchedEffect(pagerState, tabScrollState) {
         snapshotFlow {
-            val pos = pagerSync.progressProvider()
+            val pos = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
                 .coerceIn(0f, (SettingsTabItem.entries.size - 1).toFloat())
             val maxScroll = tabScrollState.maxValue
             val viewport = tabViewportWidthPx
@@ -566,16 +575,25 @@ internal fun SettingsScreen(
                     val c0 = b0.first + b0.second / 2f
                     val c1 = b1.first + b1.second / 2f
                     val center = c0 + (c1 - c0) * (pos - i0)
-                    (center - viewport / 2f).roundToInt().coerceIn(0, maxScroll)
+                    (center - viewport / 2f).roundToInt().coerceIn(0, maxScroll) to pagerState.isScrollInProgress
                 } else {
                     null
                 }
             }
         }
             .distinctUntilChanged()
-            .collect { target ->
-                if (target != null) {
-                    tabScrollState.scrollTo(target)
+            .collectLatest { pair ->
+                if (pair != null && !tabScrollState.isScrollInProgress) {
+                    val (target, pagerScrolling) = pair
+                    val delta = abs(tabScrollState.value - target)
+                    if (pagerScrolling && delta < 240) {
+                        tabScrollState.scrollTo(target)
+                    } else if (!pagerScrolling && delta > 2) {
+                        tabScrollState.animateScrollTo(
+                            value = target,
+                            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                        )
+                    }
                 }
             }
     }
@@ -742,23 +760,21 @@ internal fun SettingsScreen(
 
             HorizontalPager(
                 state = pagerState,
-                beyondViewportPageCount = 1,
+                beyondViewportPageCount = pagerBeyondCount,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .then(pagerSync.contentModifier),
             ) { page ->
                 val pageTab = SettingsTabItem.entries[page]
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 16.dp)
-                        .navigationBarsPadding(),
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
                     when (pageTab) {
                     SettingsTabItem.General -> {
+                        item(key = "lang") {
                         SettingsGroup(title = strings.languageGroup) {
                             LanguageSelectorSection(
                                 selectedLanguage = AppLanguage.fromId(settings.appLanguage),
@@ -769,6 +785,8 @@ internal fun SettingsScreen(
                             )
                         }
 
+                        }
+                        item(key = "providers") {
                         val activeProvider = MusicProviderOption.fromSlug(settings.musicProvider)
                         SettingsGroup(title = strings.providerGroup) {
                             ProviderListSection(
@@ -793,6 +811,8 @@ internal fun SettingsScreen(
                             )
                         }
 
+                        }
+                        item(key = "library") {
                         SettingsGroup(title = strings.libraryGroup) {
                             SettingsSwitchRow(
                                 title = strings.hideShortClips,
@@ -832,6 +852,8 @@ internal fun SettingsScreen(
                             )
                         }
 
+                        }
+                        item(key = "scrobbling") {
                         ScrobblingSection(
                             dataDir = dataDir,
                             strings = strings,
@@ -848,7 +870,10 @@ internal fun SettingsScreen(
                         )
                     }
 
+                    }
+
                     SettingsTabItem.Appearance -> {
+                        item(key = "theme") {
                         SettingsGroup(title = s3.themeTitle) {
                             ThemeSelectorRow(
                                 selectedThemeId = settings.themeId,
@@ -886,6 +911,8 @@ internal fun SettingsScreen(
                             )
                         }
 
+                        }
+                        item(key = "interface") {
                         SettingsGroup(title = strings.interfaceGroup) {
                             SettingsSwitchRow(
                                 title = strings.compactTrackList,
@@ -915,6 +942,8 @@ internal fun SettingsScreen(
                             )
                         }
 
+                        }
+                        item(key = "now_playing") {
                         SettingsGroup(title = strings.nowPlayingGroup) {
                             SettingsSwitchRow(
                                 title = strings.ambientBackdrop,
@@ -942,6 +971,8 @@ internal fun SettingsScreen(
                             )
                         }
 
+                        }
+                        item(key = "player_bar") {
                         SettingsGroup(title = strings.playerBarGroup) {
                             SettingsSwitchRow(
                                 title = strings.showRemainingTime,
@@ -954,8 +985,11 @@ internal fun SettingsScreen(
                         }
                     }
 
+                    }
+
                     SettingsTabItem.Playback -> {
                         val activeProvider = MusicProviderOption.fromSlug(settings.musicProvider)
+                        item(key = "playing") {
                         SettingsGroup(title = strings.playingGroup) {
                             SettingsSwitchRow(
                                 title = strings.pauseOnDisconnect,
@@ -987,6 +1021,8 @@ internal fun SettingsScreen(
                             )
                         }
 
+                        }
+                        item(key = "sound") {
                         SettingsGroup(title = eqStrings.sound) {
                             SettingsEqualizerRow(
                                 title = eqStrings.title,
@@ -1005,7 +1041,9 @@ internal fun SettingsScreen(
                             )
                         }
 
+                        }
                         if (activeProvider == MusicProviderOption.YouTubeMusic || activeProvider == MusicProviderOption.Tidal || activeProvider == MusicProviderOption.Deezer) {
+                        item(key = "quality") {
                             SettingsGroup(title = s2.streamQuality) {
                                 SettingsActionRow(
                                     title = s2.streamQuality,
@@ -1016,7 +1054,9 @@ internal fun SettingsScreen(
                             }
                         }
 
+                        }
                         if (activeProvider == MusicProviderOption.Subsonic || activeProvider == MusicProviderOption.Jellyfin) {
+                        item(key = "subsonic_stream") {
                             SettingsGroup(title = s2.groupStreaming) {
                                 SettingsActionRow(
                                     title = s2.streamFormat,
@@ -1034,6 +1074,8 @@ internal fun SettingsScreen(
                             }
                         }
 
+                        }
+                        item(key = "cache") {
                         SettingsGroup(title = s2.groupCache) {
                             SettingsSwitchRow(
                                 title = s2.keepTracks,
@@ -1071,6 +1113,8 @@ internal fun SettingsScreen(
                             )
                         }
 
+                        }
+                        item(key = "downloads") {
                         SettingsGroup(title = s2.groupDownloads) {
                             SettingsSwitchRow(
                                 title = s2.offlineMode,
@@ -1105,7 +1149,10 @@ internal fun SettingsScreen(
                         }
                     }
 
+                    }
+
                     SettingsTabItem.Lyrics -> {
+                        item(key = "lyrics_toggle") {
                         SettingsGroup(title = strings.lyricsTitle) {
                             SettingsSwitchRow(
                                 title = s3.lyricsShow,
@@ -1117,7 +1164,9 @@ internal fun SettingsScreen(
                             )
                         }
 
+                        }
                         if (settings.lyricsEnabled) {
+                            item(key = "lyrics_display") {
                             SettingsGroup(title = s3.groupDisplay) {
                                 SettingsSwitchRow(
                                     title = s3.karaokeLyrics,
@@ -1181,6 +1230,8 @@ internal fun SettingsScreen(
                                 )
                             }
 
+                            }
+                            item(key = "lyrics_sources") {
                             SettingsGroup(title = s3.groupSources) {
                                 val enabledCount = DEFAULT_LYRICS_PROVIDERS.count { it in settings.enabledLyricsProviders }
                                 SettingsActionRow(
@@ -1199,10 +1250,12 @@ internal fun SettingsScreen(
                                     },
                                 )
                             }
+                            }
                         }
                     }
 
                     SettingsTabItem.About -> {
+                        item(key = "about_header") {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1240,6 +1293,8 @@ internal fun SettingsScreen(
                             }
                         }
 
+                        }
+                        item(key = "updates") {
                         SettingsGroup(title = strings.updatesCoreGroup) {
                             UpdateVersionRow(
                                 appVersion = appVersion,
@@ -1259,6 +1314,8 @@ internal fun SettingsScreen(
                             )
                         }
 
+                        }
+                        item(key = "project") {
                         SettingsGroup(title = strings.projectGroup) {
                             SettingsLinkRow(
                                 title = strings.sourceCodeTitle,
@@ -1279,6 +1336,8 @@ internal fun SettingsScreen(
                             )
                         }
 
+                        }
+                        item(key = "copyright") {
                         Text(
                             text = strings.copyrightNotice,
                             fontSize = 12.sp,
@@ -1286,9 +1345,12 @@ internal fun SettingsScreen(
                             color = SonoraTextMuted,
                             modifier = Modifier.padding(horizontal = 2.dp),
                         )
+                        }
                     }
                 }
-                Spacer(modifier = Modifier.height(16.dp))
+                item(key = "nav_pad") {
+                    Spacer(modifier = Modifier.navigationBarsPadding().height(16.dp))
+                }
             }
             }
         }

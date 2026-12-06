@@ -23,6 +23,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -621,14 +622,14 @@ internal fun rememberSmoothPagerTabSync(
                 val dir = if (selectedIndex > currentPage) 1f else -1f
                 val indicatorAnim = Animatable(fromPos)
                 overrideProgress = fromPos
-                contentAlpha.snapTo(0.35f)
-                contentOffsetX.snapTo(dir * farSlidePx)
+                contentAlpha.snapTo(0f)
                 isSnappingFarPage = true
                 try {
                     pagerState.scrollToPage(selectedIndex)
                 } finally {
                     isSnappingFarPage = false
                 }
+                contentOffsetX.snapTo(dir * farSlidePx)
                 coroutineScope {
                     launch {
                         indicatorAnim.animateTo(
@@ -1760,7 +1761,7 @@ internal fun TrackRow(
 internal fun MiniPlayer(
     state: NowPlayingState,
     isPlaying: Boolean,
-    progress: Float,
+    progressProvider: () -> Float,
     artworkAlphaProvider: () -> Float = { 1f },
     onArtworkBoundsChanged: ((Rect) -> Unit)? = null,
     onOpenNowPlaying: () -> Unit,
@@ -1863,18 +1864,21 @@ internal fun MiniPlayer(
         shadowElevation = 14.dp,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Box(
+            val trackBgColor = SonoraMuted
+            val trackFillColor = SonoraProgressBar
+            Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(2.dp)
-                    .background(SonoraMuted),
+                    .height(2.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress.coerceIn(0f, 1f))
-                        .fillMaxHeight()
-                        .background(SonoraProgressBar),
-                )
+                drawRect(color = trackBgColor)
+                val p = progressProvider().coerceIn(0f, 1f)
+                if (p > 0f) {
+                    drawRect(
+                        color = trackFillColor,
+                        size = Size(size.width * p, size.height),
+                    )
+                }
             }
 
             Row(

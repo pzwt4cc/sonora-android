@@ -363,7 +363,7 @@ private fun SonoraLibraryScreen(
     var detailStack by remember { mutableStateOf<List<LibraryDetail>>(emptyList()) }
     val activeDetail = detailStack.lastOrNull()
     var playlists by remember { mutableStateOf<List<PlaylistRecord>>(emptyList()) }
-    var smartPlaylists by remember { mutableStateOf(SmartPlaylistsStore.load(context)) }
+    var smartPlaylists by remember { mutableStateOf<List<SmartPlaylist>>(emptyList()) }
     var editingSmartPlaylist by remember { mutableStateOf<SmartPlaylist?>(null) }
     var showSmartPlaylistEditor by remember { mutableStateOf(false) }
     var showPlayHistory by remember { mutableStateOf(false) }
@@ -417,16 +417,17 @@ private fun SonoraLibraryScreen(
         )
     }
     var tracks by remember { mutableStateOf<List<LocalTrack>>(emptyList()) }
-    var playHistory by remember { mutableStateOf(PlayHistoryStore.load(context)) }
-    var pinnedRemotePlaylists by remember { mutableStateOf(PinnedPlaylistsStore.loadRemote(context)) }
-    var pinnedRemoteAlbums by remember { mutableStateOf(PinnedPlaylistsStore.loadRemoteAlbums(context)) }
-    var pinnedLocalIds by remember { mutableStateOf(PinnedPlaylistsStore.loadLocalIds(context)) }
-    var pinnedLocalAlbumKeys by remember { mutableStateOf(PinnedPlaylistsStore.loadLocalAlbumKeys(context)) }
+    var playHistory by remember { mutableStateOf<List<PlayHistoryEntry>>(emptyList()) }
+    var syncedPlayHistoryRef by remember { mutableStateOf(playHistory) }
+    var pinnedRemotePlaylists by remember { mutableStateOf<List<uniffi.sonora_ffi.RemotePlaylist>>(emptyList()) }
+    var pinnedRemoteAlbums by remember { mutableStateOf<List<uniffi.sonora_ffi.RemoteAlbum>>(emptyList()) }
+    var pinnedLocalIds by remember { mutableStateOf<List<String>>(emptyList()) }
+    var pinnedLocalAlbumKeys by remember { mutableStateOf<List<String>>(emptyList()) }
     var resolvingDetailJob by remember { mutableStateOf<Job?>(null) }
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
     var nowPlaying by remember { mutableStateOf<NowPlayingState?>(null) }
-    var positionMs by remember { mutableLongStateOf(0L) }
+    val positionMsState = remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var shuffleEnabled by remember { mutableStateOf(false) }
     var repeatMode by remember { mutableStateOf(Player.REPEAT_MODE_OFF) }
@@ -492,9 +493,31 @@ private fun SonoraLibraryScreen(
     val downloadingKeys by OfflineDownloadsStore.downloadingKeys.collectAsState()
     val activeDownloads by OfflineDownloadsStore.activeDownloads.collectAsState()
     LaunchedEffect(context) {
-        withContext(Dispatchers.IO) {
+        val loaded = withContext(Dispatchers.IO) {
             OfflineDownloadsStore.ensureLoaded(context)
+            listOf(
+                SmartPlaylistsStore.load(context),
+                PlayHistoryStore.load(context),
+                PinnedPlaylistsStore.loadRemote(context),
+                PinnedPlaylistsStore.loadRemoteAlbums(context),
+                PinnedPlaylistsStore.loadLocalIds(context),
+                PinnedPlaylistsStore.loadLocalAlbumKeys(context),
+            )
         }
+        @Suppress("UNCHECKED_CAST")
+        smartPlaylists = loaded[0] as List<SmartPlaylist>
+        @Suppress("UNCHECKED_CAST")
+        val loadedHistory = loaded[1] as List<PlayHistoryEntry>
+        syncedPlayHistoryRef = loadedHistory
+        playHistory = loadedHistory
+        @Suppress("UNCHECKED_CAST")
+        pinnedRemotePlaylists = loaded[2] as List<uniffi.sonora_ffi.RemotePlaylist>
+        @Suppress("UNCHECKED_CAST")
+        pinnedRemoteAlbums = loaded[3] as List<uniffi.sonora_ffi.RemoteAlbum>
+        @Suppress("UNCHECKED_CAST")
+        pinnedLocalIds = loaded[4] as List<String>
+        @Suppress("UNCHECKED_CAST")
+        pinnedLocalAlbumKeys = loaded[5] as List<String>
     }
     LaunchedEffect(settings.keepTracks, settings.cacheGb) {
         SonoraMediaCache.configure(settings.keepTracks, settings.cacheGb)
@@ -1378,7 +1401,7 @@ private fun SonoraLibraryScreen(
             val currentItem = mc.currentMediaItem
             nowPlaying = currentItem?.toNowPlaying()
             syncLocalTrackLoudness(currentItem?.localConfiguration?.uri)
-            positionMs = mc.currentPosition.coerceAtLeast(0L)
+            positionMsState.longValue = mc.currentPosition.coerceAtLeast(0L)
             durationMs = mc.duration.takeIf { it > 0L } ?: 0L
             shuffleEnabled = mc.shuffleModeEnabled
             repeatMode = mc.repeatMode
@@ -1389,7 +1412,7 @@ private fun SonoraLibraryScreen(
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
                 attachedController?.let { mc ->
-                    positionMs = mc.currentPosition.coerceAtLeast(0L)
+                    positionMsState.longValue = mc.currentPosition.coerceAtLeast(0L)
                     durationMs = mc.duration.takeIf { it > 0L } ?: 0L
                 }
             }
@@ -1397,7 +1420,7 @@ private fun SonoraLibraryScreen(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 attachedController?.let { mc ->
                     durationMs = mc.duration.takeIf { it > 0L } ?: 0L
-                    positionMs = mc.currentPosition.coerceAtLeast(0L)
+                    positionMsState.longValue = mc.currentPosition.coerceAtLeast(0L)
                 }
                 if (playbackState == Player.STATE_ENDED) {
                     remoteEndedNonce++
@@ -1433,7 +1456,7 @@ private fun SonoraLibraryScreen(
                     }
                 }
                 attachedController?.let { mc ->
-                    positionMs = mc.currentPosition.coerceAtLeast(0L)
+                    positionMsState.longValue = mc.currentPosition.coerceAtLeast(0L)
                     durationMs = mc.duration.takeIf { it > 0L } ?: 0L
                 }
             }
@@ -1443,7 +1466,7 @@ private fun SonoraLibraryScreen(
                 newPosition: Player.PositionInfo,
                 reason: Int,
             ) {
-                positionMs = newPosition.positionMs.coerceAtLeast(0L)
+                positionMsState.longValue = newPosition.positionMs.coerceAtLeast(0L)
             }
 
             override fun onShuffleModeEnabledChanged(enabled: Boolean) {
@@ -1484,11 +1507,11 @@ private fun SonoraLibraryScreen(
 
     LaunchedEffect(controller, isPlaying) {
         val mc = controller ?: return@LaunchedEffect
-        positionMs = mc.currentPosition.coerceAtLeast(0L)
+        positionMsState.longValue = mc.currentPosition.coerceAtLeast(0L)
         durationMs = mc.duration.takeIf { it > 0L } ?: 0L
         while (isPlaying) {
             delay(250L)
-            positionMs = mc.currentPosition.coerceAtLeast(0L)
+            positionMsState.longValue = mc.currentPosition.coerceAtLeast(0L)
             durationMs = mc.duration.takeIf { it > 0L } ?: 0L
         }
     }
@@ -1680,22 +1703,24 @@ private fun SonoraLibraryScreen(
         }
     }
 
-    LaunchedEffect(positionMs, validSponsorSegments, isPlaying, activeRemoteTrack?.id, durationMs) {
+    LaunchedEffect(validSponsorSegments, isPlaying, activeRemoteTrack?.id, durationMs) {
         if (!isPlaying || validSponsorSegments.isEmpty()) return@LaunchedEffect
         val trackId = activeRemoteTrack?.id ?: return@LaunchedEffect
         val mc = controller ?: return@LaunchedEffect
-        val hit = validSponsorSegments.firstOrNull { seg ->
-            positionMs >= seg.startMs.toLong() && positionMs < seg.endMs.toLong()
-        }
-        if (hit == null) {
-            lastSkippedSegmentKey = null
-        } else {
-            val key = "$trackId:${hit.startMs}:${hit.endMs}"
-            if (lastSkippedSegmentKey != key) {
-                lastSkippedSegmentKey = key
-                val targetMs = if (durationMs > 0L) hit.endMs.toLong().coerceAtMost(durationMs) else hit.endMs.toLong()
-                mc.seekTo(targetMs)
-                positionMs = targetMs
+        snapshotFlow { positionMsState.longValue }.collect { currentPos ->
+            val hit = validSponsorSegments.firstOrNull { seg ->
+                currentPos >= seg.startMs.toLong() && currentPos < seg.endMs.toLong()
+            }
+            if (hit == null) {
+                lastSkippedSegmentKey = null
+            } else {
+                val key = "$trackId:${hit.startMs}:${hit.endMs}"
+                if (lastSkippedSegmentKey != key) {
+                    lastSkippedSegmentKey = key
+                    val targetMs = if (durationMs > 0L) hit.endMs.toLong().coerceAtMost(durationMs) else hit.endMs.toLong()
+                    mc.seekTo(targetMs)
+                    positionMsState.longValue = targetMs
+                }
             }
         }
     }
@@ -2031,7 +2056,7 @@ private fun SonoraLibraryScreen(
         showQueue = false
         isPlaying = false
         nowPlaying = null
-        positionMs = 0L
+        positionMsState.longValue = 0L
         durationMs = 0L
         controller?.let { mc ->
             mc.stop()
@@ -2482,7 +2507,6 @@ private fun SonoraLibraryScreen(
         !showQueue
     var homeRecentLocalTracks by remember { mutableStateOf(recentTracks) }
     var homeRecentRemoteTracks by remember { mutableStateOf(effectiveRecentRemote) }
-    var syncedPlayHistoryRef by remember { mutableStateOf(playHistory) }
     var syncedHomeProvider by remember { mutableStateOf(activeProvider.slug) }
     var syncedHomeRemoteMode by remember { mutableStateOf(isRemoteMode) }
     var syncedRemoteOffline by remember { mutableStateOf(showingRemoteOffline) }
@@ -3412,15 +3436,16 @@ private fun SonoraLibraryScreen(
                         ),
                 ) {
                     nowPlaying?.let { current ->
-                        val progress = if (durationMs > 0L) {
-                            (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                        } else {
-                            0f
-                        }
                         MiniPlayer(
                             state = current,
                             isPlaying = isPlaying,
-                            progress = progress,
+                            progressProvider = {
+                                if (durationMs > 0L) {
+                                    (positionMsState.longValue.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                                } else {
+                                    0f
+                                }
+                            },
                             artworkAlphaProvider = {
                                 val hide = isNowPlayingMounted &&
                                     !showNowPlayingLyrics &&
@@ -3606,7 +3631,7 @@ private fun SonoraLibraryScreen(
                 NowPlayingScreen(
                     state = current,
                     isPlaying = isPlaying,
-                    positionMs = positionMs,
+                    positionMsProvider = { positionMsState.longValue },
                     durationMs = durationMs,
                     shuffleEnabled = effectiveShuffle,
                     repeatMode = repeatMode,
@@ -3643,7 +3668,7 @@ private fun SonoraLibraryScreen(
                     onNext = ::skipNextTrack,
                     onSeekTo = { targetMs ->
                         controller?.seekTo(targetMs)
-                        positionMs = targetMs
+                        positionMsState.longValue = targetMs
                     },
                     onToggleShuffle = ::toggleShuffle,
                     onCycleRepeat = ::cycleRepeat,

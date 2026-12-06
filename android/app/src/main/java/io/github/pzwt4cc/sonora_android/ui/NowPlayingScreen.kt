@@ -74,6 +74,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -122,6 +123,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
@@ -391,7 +393,7 @@ private fun computeFfiWordCharCursor(
 internal fun NowPlayingScreen(
     state: NowPlayingState,
     isPlaying: Boolean,
-    positionMs: Long,
+    positionMsProvider: () -> Long,
     durationMs: Long,
     shuffleEnabled: Boolean,
     repeatMode: Int,
@@ -513,74 +515,34 @@ internal fun NowPlayingScreen(
     )
 
     val safeDuration = durationMs.coerceAtLeast(0L)
-    val clampedPosition = positionMs.coerceIn(0L, safeDuration)
-
-    // Smooth 60fps interpolated position while lyrics are visible so word sweep never stutters on 250ms polls.
-    var smoothPositionMs by remember(state.mediaId) { mutableLongStateOf(clampedPosition) }
-    LaunchedEffect(state.mediaId, clampedPosition, isPlaying, showLyrics) {
-        if (!showLyrics || !isPlaying || isSeeking) {
-            smoothPositionMs = clampedPosition
-            return@LaunchedEffect
+    val currentPositionProvider by rememberUpdatedState(positionMsProvider)
+    val clampedPositionProvider = remember(safeDuration) {
+        {
+            if (isSeeking) {
+                (sliderFraction * safeDuration).toLong()
+            } else {
+                currentPositionProvider().coerceIn(0L, safeDuration)
+            }
         }
-        if (abs(clampedPosition - smoothPositionMs) > 180L) {
-            smoothPositionMs = clampedPosition
-        }
-        val anchorPos = smoothPositionMs
-        var startNanos = 0L
-        while (true) {
-            withFrameNanos { frameNanos ->
-                if (startNanos == 0L) {
-                    startNanos = frameNanos
-                }
-                val elapsedMs = (frameNanos - startNanos) / 1_000_000L
-                val next = anchorPos + elapsedMs
-                smoothPositionMs = if (safeDuration > 0L) next.coerceIn(0L, safeDuration) else next
+    }
+    val scrubberFractionProvider = remember(safeDuration) {
+        {
+            if (isSeeking) {
+                sliderFraction
+            } else if (safeDuration > 0L) {
+                currentPositionProvider().coerceIn(0L, safeDuration).toFloat() / safeDuration.toFloat()
+            } else {
+                0f
             }
         }
     }
 
     // Single synchronized transition drives cover/lyrics viewport, compact header, and controls.
-    val transition = updateTransition(targetState = showLyrics, label = "lyrics_mode")
-    val lyricsProgress by transition.animateFloat(
-        transitionSpec = { tween(durationMillis = 300, easing = FastOutSlowInEasing) },
+    val lyricsProgress by animateFloatAsState(
+        targetValue = if (showLyrics) 1f else 0f,
+        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
         label = "lyricsProgress",
-    ) { lyrics -> if (lyrics) 1f else 0f }
-    val scrubberToControlsGap by transition.animateDp(
-        transitionSpec = { tween(durationMillis = 300, easing = FastOutSlowInEasing) },
-        label = "scrubberToControlsGap",
-    ) { lyrics -> if (lyrics) 8.dp else 18.dp }
-    val controlsBottomPadding by transition.animateDp(
-        transitionSpec = { tween(durationMillis = 300, easing = FastOutSlowInEasing) },
-        label = "controlsBottomPadding",
-    ) { lyrics -> if (lyrics) 2.dp else 14.dp }
-    val playButtonSize by transition.animateDp(
-        transitionSpec = { tween(durationMillis = 300, easing = FastOutSlowInEasing) },
-        label = "playButtonSize",
-    ) { lyrics -> if (lyrics) 42.dp else 56.dp }
-    val playIconSize by transition.animateDp(
-        transitionSpec = { tween(durationMillis = 300, easing = FastOutSlowInEasing) },
-        label = "playIconSize",
-    ) { lyrics -> if (lyrics) 20.dp else 26.dp }
-    val skipButtonSize by transition.animateDp(
-        transitionSpec = { tween(durationMillis = 300, easing = FastOutSlowInEasing) },
-        label = "skipButtonSize",
-    ) { lyrics -> if (lyrics) 38.dp else 48.dp }
-    val skipIconSize by transition.animateDp(
-        transitionSpec = { tween(durationMillis = 300, easing = FastOutSlowInEasing) },
-        label = "skipIconSize",
-    ) { lyrics -> if (lyrics) 22.dp else 28.dp }
-    val auxButtonSize by transition.animateDp(
-        transitionSpec = { tween(durationMillis = 300, easing = FastOutSlowInEasing) },
-        label = "auxButtonSize",
-    ) { lyrics -> if (lyrics) 36.dp else 44.dp }
-    val auxIconSize by transition.animateDp(
-        transitionSpec = { tween(durationMillis = 300, easing = FastOutSlowInEasing) },
-        label = "auxIconSize",
-    ) { lyrics -> if (lyrics) 17.dp else 20.dp }
-    val controlsAlpha by transition.animateFloat(
-        transitionSpec = { tween(durationMillis = 300, easing = FastOutSlowInEasing) },
-        label = "controlsAlpha",
-    ) { lyrics -> if (lyrics) 0.85f else 1.0f }
+    )
 
     LaunchedEffect(lyricsFetchKey, showLyrics, lyricsEnabled) {
         if (!lyricsEnabled) {
@@ -645,29 +607,7 @@ internal fun NowPlayingScreen(
         label = "coverAccent",
     )
 
-    val liveFraction = if (safeDuration > 0L) {
-        clampedPosition.toFloat() / safeDuration.toFloat()
-    } else {
-        0f
-    }
 
-    LaunchedEffect(liveFraction, isSeeking) {
-        if (!isSeeking) {
-            sliderFraction = liveFraction
-        }
-    }
-
-    val displayedPositionMs = if (isSeeking) {
-        (sliderFraction * safeDuration).toLong()
-    } else {
-        clampedPosition
-    }
-
-    val endClockText = if (showTimeLeft && safeDuration > 0L) {
-        "-${formatDuration((safeDuration - displayedPositionMs).coerceAtLeast(0L))}"
-    } else {
-        formatDuration(safeDuration)
-    }
 
     BackHandler(enabled = isOpen) {
         if (showLyrics) {
@@ -1154,10 +1094,12 @@ internal fun NowPlayingScreen(
                             ) {
                                 LyricsDeck(
                                     state = lyricsState,
-                                    positionMs = smoothPositionMs,
+                                    positionMsProvider = clampedPositionProvider,
+                                    isPlaying = isPlaying,
+                                    isSeeking = isSeeking,
                                     totalDurationMs = safeDuration,
                                     karaokeLyrics = karaokeLyrics,
-                                    blurLyrics = blurLyrics,
+                                    blurLyrics = blurLyrics && lyricsProgress > 0.98f,
                                     scrollPlainLyrics = scrollPlainLyrics,
                                     romanizedLyrics = romanizedLyrics,
                                     romanizationScripts = romanizationScripts,
@@ -1169,10 +1111,7 @@ internal fun NowPlayingScreen(
                                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                                         }
                                     },
-                                    onSeekTo = { targetMs ->
-                                        smoothPositionMs = targetMs
-                                        onSeekTo(targetMs)
-                                    },
+                                    onSeekTo = onSeekTo,
                                 )
                             }
                         }
@@ -1366,12 +1305,12 @@ internal fun NowPlayingScreen(
                             .graphicsLayer {
                                 val p = expandProgressProvider().coerceIn(0f, 1f)
                                 val cAlpha = ((p - 0.28f) / 0.72f).coerceIn(0f, 1f)
-                                alpha = controlsAlpha * cAlpha
+                                alpha = (1f - 0.15f * lyricsProgress) * cAlpha
                                 translationY = (1f - p) * 32.dp.toPx()
                             },
                     ) {
                     SonoraScrubber(
-                        fraction = sliderFraction.coerceIn(0f, 1f),
+                        fractionProvider = scrubberFractionProvider,
                         enabled = safeDuration > 0L,
                         isSeeking = isSeeking,
                         accentColor = accentColor,
@@ -1383,41 +1322,29 @@ internal fun NowPlayingScreen(
                         onSeekCommit = {
                             if (safeDuration > 0L) {
                                 val target = (sliderFraction * safeDuration).toLong()
-                                smoothPositionMs = target
                                 onSeekTo(target)
                             }
                             isSeeking = false
                         },
                     )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = formatDuration(displayedPositionMs),
-                            style = TextStyle(
-                                fontSize = 12.sp,
-                                fontFeatureSettings = "tnum",
-                            ),
-                            color = SonoraTextSecondary,
-                        )
-                        Text(
-                            text = endClockText,
-                            style = TextStyle(
-                                fontSize = 12.sp,
-                                fontFeatureSettings = "tnum",
-                            ),
-                            color = SonoraTextSecondary,
-                        )
+                    NowPlayingClocks(
+                        positionMsProvider = clampedPositionProvider,
+                        safeDuration = safeDuration,
+                        showTimeLeft = showTimeLeft,
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    val controlScaleModifier = Modifier.graphicsLayer {
+                        val s = 1f - 0.22f * lyricsProgress
+                        scaleX = s
+                        scaleY = s
                     }
-
-                    Spacer(modifier = Modifier.height(scrubberToControlsGap))
-
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = controlsBottomPadding),
+                            .padding(bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -1433,7 +1360,7 @@ internal fun NowPlayingScreen(
                         )
                         IconButton(
                             onClick = onToggleShuffle,
-                            modifier = Modifier.size(auxButtonSize),
+                            modifier = Modifier.size(44.dp).then(controlScaleModifier),
                         ) {
                             Box(modifier = Modifier.fillMaxSize()) {
                                 Icon(
@@ -1442,13 +1369,13 @@ internal fun NowPlayingScreen(
                                     tint = shuffleTint,
                                     modifier = Modifier
                                         .align(Alignment.Center)
-                                        .size(auxIconSize),
+                                        .size(20.dp),
                                 )
                                 if (shuffleDotProgress > 0.01f) {
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.Center)
-                                            .offset(y = auxIconSize / 2 + 5.dp)
+                                            .offset(y = 15.dp)
                                             .size(4.dp)
                                             .graphicsLayer {
                                                 alpha = shuffleDotProgress
@@ -1464,19 +1391,20 @@ internal fun NowPlayingScreen(
 
                         IconButton(
                             onClick = onPrevious,
-                            modifier = Modifier.size(skipButtonSize),
+                            modifier = Modifier.size(48.dp).then(controlScaleModifier),
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_sonora_prev),
                                 contentDescription = "Previous track",
                                 tint = SonoraTextPrimary,
-                                modifier = Modifier.size(skipIconSize),
+                                modifier = Modifier.size(28.dp),
                             )
                         }
 
                         Box(
                             modifier = Modifier
-                                .size(playButtonSize)
+                                .size(56.dp)
+                                .then(controlScaleModifier)
                                 .clip(CircleShape)
                                 .background(accentColor.copy(alpha = 0.14f))
                                 .border(1.dp, accentColor.copy(alpha = 0.34f), CircleShape)
@@ -1491,19 +1419,19 @@ internal fun NowPlayingScreen(
                                 painter = painterResource(if (isPlaying) R.drawable.ic_sonora_pause else R.drawable.ic_sonora_play),
                                 contentDescription = if (isPlaying) "Pause" else "Play",
                                 tint = SonoraTextPrimary,
-                                modifier = Modifier.size(playIconSize),
+                                modifier = Modifier.size(26.dp),
                             )
                         }
 
                         IconButton(
                             onClick = onNext,
-                            modifier = Modifier.size(skipButtonSize),
+                            modifier = Modifier.size(48.dp).then(controlScaleModifier),
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_sonora_next),
                                 contentDescription = "Next track",
                                 tint = SonoraTextPrimary,
-                                modifier = Modifier.size(skipIconSize),
+                                modifier = Modifier.size(28.dp),
                             )
                         }
 
@@ -1520,7 +1448,7 @@ internal fun NowPlayingScreen(
                         )
                         IconButton(
                             onClick = onCycleRepeat,
-                            modifier = Modifier.size(auxButtonSize),
+                            modifier = Modifier.size(44.dp).then(controlScaleModifier),
                         ) {
                             Box(modifier = Modifier.fillMaxSize()) {
                                 Icon(
@@ -1535,13 +1463,13 @@ internal fun NowPlayingScreen(
                                     tint = repeatTint,
                                     modifier = Modifier
                                         .align(Alignment.Center)
-                                        .size(auxIconSize),
+                                        .size(20.dp),
                                 )
                                 if (repeatDotProgress > 0.01f) {
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.Center)
-                                            .offset(y = auxIconSize / 2 + 5.dp)
+                                            .offset(y = 15.dp)
                                             .size(4.dp)
                                             .graphicsLayer {
                                                 alpha = repeatDotProgress
@@ -1602,7 +1530,9 @@ internal fun NowPlayingScreen(
 @Composable
 private fun LyricsDeck(
     state: LyricsUiState,
-    positionMs: Long,
+    positionMsProvider: () -> Long,
+    isPlaying: Boolean,
+    isSeeking: Boolean,
     totalDurationMs: Long,
     karaokeLyrics: Boolean,
     blurLyrics: Boolean,
@@ -1689,27 +1619,69 @@ private fun LyricsDeck(
                     }
                 }
             }
-            val activeIndex = remember(data, positionMs) {
-                if (!data.isSynced || data.lines.isEmpty()) {
-                    -1
-                } else {
-                    var found = -1
-                    for (i in data.lines.indices) {
-                        if (data.lines[i].timeMs.toLong() <= positionMs) {
-                            found = i
-                        } else {
-                            break
-                        }
+            var smoothPositionMs by remember(data) { mutableLongStateOf(positionMsProvider()) }
+            val currentPosProvider by rememberUpdatedState(positionMsProvider)
+            LaunchedEffect(data, isPlaying, isSeeking, totalDurationMs) {
+                val initial = currentPosProvider()
+                smoothPositionMs = initial
+                if (!isPlaying || isSeeking) {
+                    snapshotFlow { currentPosProvider() }.collect { pos ->
+                        smoothPositionMs = pos
                     }
-                    found
+                    return@LaunchedEffect
+                }
+                var anchorPos = initial
+                var anchorNanos = 0L
+                var lastPolled = initial
+                while (true) {
+                    withFrameNanos { frameNanos ->
+                        val polled = currentPosProvider()
+                        if (polled != lastPolled) {
+                            lastPolled = polled
+                            val expected = if (anchorNanos == 0L) {
+                                polled
+                            } else {
+                                anchorPos + (frameNanos - anchorNanos) / 1_000_000L
+                            }
+                            if (anchorNanos == 0L || abs(polled - expected) > 180L) {
+                                anchorPos = polled
+                                anchorNanos = frameNanos
+                            }
+                        }
+                        if (anchorNanos == 0L) {
+                            anchorNanos = frameNanos
+                        }
+                        val next = anchorPos + (frameNanos - anchorNanos) / 1_000_000L
+                        smoothPositionMs = if (totalDurationMs > 0L) next.coerceIn(0L, totalDurationMs) else next
+                    }
                 }
             }
-            val plainTargetIndex = remember(data, positionMs, totalDurationMs, scrollPlainLyrics) {
-                if (data.isSynced || !scrollPlainLyrics || data.lines.isEmpty() || totalDurationMs <= 0L) {
-                    -1
-                } else {
-                    val frac = (positionMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
-                    (frac * (data.lines.size - 1)).roundToInt().coerceIn(0, data.lines.lastIndex)
+            val activeIndex by remember(data) {
+                derivedStateOf {
+                    if (!data.isSynced || data.lines.isEmpty()) {
+                        -1
+                    } else {
+                        val pos = smoothPositionMs
+                        var found = -1
+                        for (i in data.lines.indices) {
+                            if (data.lines[i].timeMs.toLong() <= pos) {
+                                found = i
+                            } else {
+                                break
+                            }
+                        }
+                        found
+                    }
+                }
+            }
+            val plainTargetIndex by remember(data, totalDurationMs, scrollPlainLyrics) {
+                derivedStateOf {
+                    if (data.isSynced || !scrollPlainLyrics || data.lines.isEmpty() || totalDurationMs <= 0L) {
+                        -1
+                    } else {
+                        val frac = (smoothPositionMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
+                        (frac * (data.lines.size - 1)).roundToInt().coerceIn(0, data.lines.lastIndex)
+                    }
                 }
             }
             val scrollTargetIndex = if (data.isSynced) activeIndex else plainTargetIndex
@@ -1906,35 +1878,20 @@ private fun LyricsDeck(
                             val dimColor = lerp(inactiveColor, SonoraTextPrimary.copy(alpha = 0.38f), activeBlend)
 
                             if (karaokeLyrics) {
-                                val charCursor = if (!isActive) {
-                                    cleanDisplayText.length.toFloat() + 2f
-                                } else if (inlineParsed != null) {
-                                    computeInlineCharCursor(inlineParsed, positionMs)
-                                } else if (line.words.isNotEmpty() && cleanDisplayText == line.text) {
-                                    computeFfiWordCharCursor(cleanDisplayText, line.words, positionMs)
-                                } else {
-                                    val rawGapMs = (nextLineStartMs - lineStartMs).coerceAtLeast(400L)
-                                    val estimatedSingDurationMs = (cleanDisplayText.length * 85L).coerceIn(1200L, 6500L)
-                                    val effectiveSingMs = minOf(estimatedSingDurationMs, rawGapMs)
-                                    val lineProgress = ((positionMs - lineStartMs).toFloat() / effectiveSingMs.toFloat())
-                                        .coerceIn(0f, 1f)
-                                    computeWordWeightedCharCursor(cleanDisplayText, lineProgress)
-                                }
-
-                                val styledText = buildProgressiveLyricString(
-                                    text = cleanDisplayText,
-                                    charCursor = charCursor,
+                                KaraokeLyricText(
+                                    cleanDisplayText = cleanDisplayText,
+                                    rawLineText = line.text,
+                                    lineWords = line.words,
+                                    inlineParsed = inlineParsed,
+                                    lineStartMs = lineStartMs,
+                                    nextLineStartMs = nextLineStartMs,
+                                    isActive = isActive,
                                     brightColor = brightColor,
                                     dimColor = dimColor,
-                                )
-
-                                Text(
-                                    text = styledText,
                                     fontSize = mainFontSize,
                                     lineHeight = mainLineHeight,
-                                    fontWeight = FontWeight.SemiBold,
                                     textAlign = align,
-                                    modifier = Modifier.fillMaxWidth(),
+                                    positionMsProvider = { smoothPositionMs },
                                 )
                             } else {
                                 Text(
@@ -2088,8 +2045,107 @@ private fun LyricsDeck(
 }
 
 @Composable
+private fun NowPlayingClocks(
+    positionMsProvider: () -> Long,
+    safeDuration: Long,
+    showTimeLeft: Boolean,
+) {
+    val startText by remember(safeDuration) {
+        derivedStateOf {
+            val sec = (positionMsProvider() / 1000L).coerceAtLeast(0L)
+            formatDuration(sec * 1000L)
+        }
+    }
+    val endText by remember(safeDuration, showTimeLeft) {
+        derivedStateOf {
+            if (showTimeLeft && safeDuration > 0L) {
+                val remSec = ((safeDuration - positionMsProvider()).coerceAtLeast(0L) / 1000L)
+                "-${formatDuration(remSec * 1000L)}"
+            } else {
+                formatDuration(safeDuration)
+            }
+        }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = startText,
+            style = TextStyle(
+                fontSize = 12.sp,
+                fontFeatureSettings = "tnum",
+            ),
+            color = SonoraTextSecondary,
+        )
+        Text(
+            text = endText,
+            style = TextStyle(
+                fontSize = 12.sp,
+                fontFeatureSettings = "tnum",
+            ),
+            color = SonoraTextSecondary,
+        )
+    }
+}
+
+@Composable
+private fun KaraokeLyricText(
+    cleanDisplayText: String,
+    rawLineText: String,
+    lineWords: List<LyricsWord>,
+    inlineParsed: ParsedInlineLine?,
+    lineStartMs: Long,
+    nextLineStartMs: Long,
+    isActive: Boolean,
+    brightColor: Color,
+    dimColor: Color,
+    fontSize: TextUnit,
+    lineHeight: TextUnit,
+    textAlign: TextAlign,
+    positionMsProvider: () -> Long,
+) {
+    val styledText = if (!isActive) {
+        buildProgressiveLyricString(
+            text = cleanDisplayText,
+            charCursor = cleanDisplayText.length.toFloat() + 2f,
+            brightColor = brightColor,
+            dimColor = dimColor,
+        )
+    } else {
+        val posMs = positionMsProvider()
+        val charCursor = if (inlineParsed != null) {
+            computeInlineCharCursor(inlineParsed, posMs)
+        } else if (lineWords.isNotEmpty() && cleanDisplayText == rawLineText) {
+            computeFfiWordCharCursor(cleanDisplayText, lineWords, posMs)
+        } else {
+            val rawGapMs = (nextLineStartMs - lineStartMs).coerceAtLeast(400L)
+            val estimatedSingDurationMs = (cleanDisplayText.length * 85L).coerceIn(1200L, 6500L)
+            val effectiveSingMs = minOf(estimatedSingDurationMs, rawGapMs)
+            val lineProgress = ((posMs - lineStartMs).toFloat() / effectiveSingMs.toFloat())
+                .coerceIn(0f, 1f)
+            computeWordWeightedCharCursor(cleanDisplayText, lineProgress)
+        }
+        buildProgressiveLyricString(
+            text = cleanDisplayText,
+            charCursor = charCursor,
+            brightColor = brightColor,
+            dimColor = dimColor,
+        )
+    }
+    Text(
+        text = styledText,
+        fontSize = fontSize,
+        lineHeight = lineHeight,
+        fontWeight = FontWeight.SemiBold,
+        textAlign = textAlign,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
 private fun SonoraScrubber(
-    fraction: Float,
+    fractionProvider: () -> Float,
     enabled: Boolean,
     isSeeking: Boolean,
     accentColor: Color,
@@ -2162,7 +2218,7 @@ private fun SonoraScrubber(
                     }
                 }
             }
-            val fillWidth = (size.width * fraction).coerceIn(0f, size.width)
+            val fillWidth = (size.width * fractionProvider().coerceIn(0f, 1f)).coerceIn(0f, size.width)
             if (fillWidth > 0f) {
                 drawRoundRect(
                     color = accentColor,
