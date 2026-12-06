@@ -9,6 +9,7 @@ import io.github.pzwt4cc.sonora_android.player.AudioRouteMonitor
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -21,6 +22,10 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -61,6 +66,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -1091,6 +1097,7 @@ internal fun NowPlayingScreen(
                                     romanizedLyrics = romanizedLyrics,
                                     romanizationScripts = romanizationScripts,
                                     textScale = fullscreenLyricsScale,
+                                    accentColor = accentColor,
                                     s3 = s3,
                                     onOpenUrl = { url ->
                                         runCatching {
@@ -1473,6 +1480,7 @@ private fun LyricsDeck(
     romanizedLyrics: Boolean,
     romanizationScripts: Set<String>,
     textScale: Float,
+    accentColor: Color,
     s3: Stage3Strings,
     onOpenUrl: (String) -> Unit,
     onSeekTo: (Long) -> Unit,
@@ -1539,12 +1547,13 @@ private fun LyricsDeck(
 
             val listState = rememberLazyListState()
             var hasPositioned by remember(data) { mutableStateOf(false) }
-            var lastUserScrollMs by remember(data) { mutableLongStateOf(0L) }
+            var isUserBrowsing by remember(data) { mutableStateOf(false) }
+            var needsReturnSnap by remember(data) { mutableStateOf(false) }
             val userScrollPauseConnection = remember(data) {
                 object : NestedScrollConnection {
                     override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                         if (source == NestedScrollSource.UserInput) {
-                            lastUserScrollMs = System.currentTimeMillis()
+                            isUserBrowsing = true
                         }
                         return Offset.Zero
                     }
@@ -1574,16 +1583,64 @@ private fun LyricsDeck(
                 }
             }
             val scrollTargetIndex = if (data.isSynced) activeIndex else plainTargetIndex
+            val isTargetAbove by remember(scrollTargetIndex) {
+                derivedStateOf {
+                    if (scrollTargetIndex < 0) {
+                        true
+                    } else {
+                        val visible = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == scrollTargetIndex }
+                        if (visible != null) {
+                            val anchor = (listState.layoutInfo.viewportSize.height * 0.28f).roundToInt()
+                            visible.offset < anchor
+                        } else {
+                            scrollTargetIndex < listState.firstVisibleItemIndex
+                        }
+                    }
+                }
+            }
 
-            LaunchedEffect(scrollTargetIndex, data) {
-                if (scrollTargetIndex < 0) return@LaunchedEffect
-                if (System.currentTimeMillis() - lastUserScrollMs < 3_500L) return@LaunchedEffect
+            LaunchedEffect(scrollTargetIndex, isUserBrowsing, data) {
+                if (scrollTargetIndex < 0) {
+                    needsReturnSnap = false
+                    return@LaunchedEffect
+                }
+                if (isUserBrowsing) return@LaunchedEffect
                 val viewportHeight = listState.layoutInfo.viewportSize.height.takeIf { it > 0 }
                     ?: snapshotFlow { listState.layoutInfo.viewportSize.height }.first { it > 0 }
                 val targetOffset = (viewportHeight * 0.28f).roundToInt()
                 if (!hasPositioned) {
                     hasPositioned = true
+                    needsReturnSnap = false
                     listState.scrollToItem(index = scrollTargetIndex, scrollOffset = -targetOffset)
+                    return@LaunchedEffect
+                }
+                if (needsReturnSnap) {
+                    val visibleItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == scrollTargetIndex }
+                    if (visibleItem == null) {
+                        val firstVis = listState.firstVisibleItemIndex
+                        if (abs(scrollTargetIndex - firstVis) > 3) {
+                            val preJumpIndex = if (firstVis < scrollTargetIndex) {
+                                (scrollTargetIndex - 3).coerceAtLeast(0)
+                            } else {
+                                (scrollTargetIndex + 3).coerceAtMost(data.lines.lastIndex)
+                            }
+                            listState.scrollToItem(index = preJumpIndex, scrollOffset = -targetOffset)
+                            withFrameNanos { }
+                        }
+                    }
+                    val targetVisible = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == scrollTargetIndex }
+                    if (targetVisible != null) {
+                        val delta = (targetVisible.offset - targetOffset).toFloat()
+                        if (abs(delta) > 1f) {
+                            listState.animateScrollBy(
+                                value = delta,
+                                animationSpec = tween(durationMillis = 170, easing = FastOutSlowInEasing),
+                            )
+                        }
+                    } else {
+                        listState.animateScrollToItem(index = scrollTargetIndex, scrollOffset = -targetOffset)
+                    }
+                    needsReturnSnap = false
                     return@LaunchedEffect
                 }
                 val visibleItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == scrollTargetIndex }
@@ -1604,28 +1661,29 @@ private fun LyricsDeck(
                 }
             }
 
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .nestedScroll(userScrollPauseConnection)
-                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                    .drawWithContent {
-                        drawContent()
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                0f to Color.Transparent,
-                                0.12f to Color.Black,
-                                0.88f to Color.Black,
-                                1f to Color.Transparent,
-                            ),
-                            blendMode = BlendMode.DstIn,
-                        )
-                    },
-                contentPadding = PaddingValues(top = 44.dp, bottom = 160.dp),
-                verticalArrangement = Arrangement.spacedBy((16f * scale).coerceAtLeast(12f).dp),
-            ) {
-                itemsIndexed(data.lines) { index, line ->
+            Box(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .nestedScroll(userScrollPauseConnection)
+                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                        .drawWithContent {
+                            drawContent()
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    0f to Color.Transparent,
+                                    0.12f to Color.Black,
+                                    0.88f to Color.Black,
+                                    1f to Color.Transparent,
+                                ),
+                                blendMode = BlendMode.DstIn,
+                            )
+                        },
+                    contentPadding = PaddingValues(top = 44.dp, bottom = 160.dp),
+                    verticalArrangement = Arrangement.spacedBy((16f * scale).coerceAtLeast(12f).dp),
+                ) {
+                    itemsIndexed(data.lines, key = { idx, _ -> idx }) { index, line ->
                     val isActive = data.isSynced && index == activeIndex
                     val lineScale by animateFloatAsState(
                         targetValue = if (isActive) 1.05f else 1.0f,
@@ -1665,8 +1723,14 @@ private fun LyricsDeck(
                         parseInlineTimedLine(line.text, lineStartMs, nextLineStartMs)
                     }
                     val cleanDisplayText = inlineParsed?.displayText ?: line.text
-                    val blurDp = if (blurLyrics && data.isSynced && activeIndex >= 0 && !isActive) {
-                        (abs(index - activeIndex) * 0.9f).coerceIn(0f, 3.2f).dp
+                    val blurDp = if (!isUserBrowsing && !needsReturnSnap && blurLyrics && data.isSynced && activeIndex >= 0 && !isActive) {
+                        val dist = abs(index - activeIndex)
+                        when {
+                            dist <= 0 -> 0.dp
+                            dist == 1 -> 1.dp
+                            dist == 2 -> 2.dp
+                            else -> 3.dp
+                        }
                     } else {
                         0.dp
                     }
@@ -1675,7 +1739,11 @@ private fun LyricsDeck(
 
                     val lineModifier = Modifier
                         .fillMaxWidth()
-                        .then(if (blurDp > 0.dp) Modifier.blur(blurDp) else Modifier)
+                        .padding(
+                            start = if (line.voiceCounter) 18.dp else 0.dp,
+                            end = if (line.voiceCounter) 0.dp else 18.dp,
+                        )
+                        .then(if (blurDp > 0.1.dp) Modifier.blur(blurDp) else Modifier)
                         .graphicsLayer {
                             scaleX = lineScale
                             scaleY = lineScale
@@ -1687,7 +1755,10 @@ private fun LyricsDeck(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
                                 ) {
-                                    lastUserScrollMs = 0L
+                                    if (isUserBrowsing) {
+                                        needsReturnSnap = true
+                                    }
+                                    isUserBrowsing = false
                                     onSeekTo(lineStartMs)
                                 }
                             } else {
@@ -1844,6 +1915,41 @@ private fun LyricsDeck(
                                 )
                             }
                         }
+                    }
+                }
+            }
+                AnimatedVisibility(
+                    visible = isUserBrowsing && scrollTargetIndex >= 0,
+                    enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.85f, animationSpec = tween(150)),
+                    exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.85f, animationSpec = tween(150)),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 4.dp, bottom = 14.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(SonoraBg.copy(alpha = 0.84f))
+                            .background(accentColor.copy(alpha = 0.14f))
+                            .border(1.dp, accentColor.copy(alpha = 0.35f), CircleShape)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) {
+                                needsReturnSnap = true
+                                isUserBrowsing = false
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(
+                                if (isTargetAbove) R.drawable.ic_sonora_arrow_up else R.drawable.ic_sonora_arrow_down,
+                            ),
+                            contentDescription = null,
+                            tint = accentColor,
+                            modifier = Modifier.size(19.dp),
+                        )
                     }
                 }
             }
