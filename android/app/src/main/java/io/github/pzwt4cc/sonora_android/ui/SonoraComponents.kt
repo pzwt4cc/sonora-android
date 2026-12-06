@@ -144,6 +144,7 @@ internal val SonoraTextMuted: Color get() = SonoraThemeState.palette.textMuted
 internal val SonoraPrimary: Color get() = SonoraThemeState.palette.primary
 internal val SonoraOnPrimary: Color get() = SonoraThemeState.palette.onPrimary
 internal val SonoraProgressBar: Color get() = SonoraThemeState.palette.progressBar
+internal val SonoraTableActive: Color get() = SonoraThemeState.palette.tableActive
 internal val SonoraDanger: Color get() = SonoraThemeState.palette.danger
 
 internal val FAVORITE_PROVIDERS = setOf("youtube", "deezer", "tidal", "subsonic", "jellyfin", "plex")
@@ -407,7 +408,7 @@ internal fun LibraryTopBar(
                                     .align(Alignment.TopEnd)
                                     .size(7.dp)
                                     .clip(CircleShape)
-                                    .background(SonoraTextPrimary),
+                                    .background(SonoraPrimary),
                             )
                         }
                     }
@@ -545,7 +546,7 @@ internal val SonoraTabSpring = spring<Float>(
 internal fun Modifier.slidingTabIndicator(
     tabCount: Int,
     progressProvider: () -> Float,
-    color: Color = SonoraTextPrimary,
+    color: Color = SonoraPrimary,
     spacing: Dp = 4.dp,
     cornerRadius: Dp = 6.dp,
 ): Modifier = drawBehind {
@@ -606,7 +607,7 @@ private fun RemoteSearchFilterStrip(
                         (1f - abs(currentProgress() - tab.ordinal.toFloat())).coerceIn(0f, 1f)
                     }
                 }
-                val itemColor = lerp(SonoraTextSecondary, SonoraBg, activeFraction)
+                val itemColor = lerp(SonoraTextSecondary, SonoraOnPrimary, activeFraction)
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -736,7 +737,7 @@ internal fun RemoteLibraryContent(
                     .fillMaxWidth()
                     .padding(top = if (isSearchActive) 0.dp else topPadding)
                     .height(2.dp),
-                color = SonoraTextPrimary,
+                color = SonoraPrimary,
                 trackColor = Color.Transparent,
             )
         }
@@ -756,7 +757,7 @@ internal fun RemoteLibraryContent(
                         CircularProgressIndicator(
                             modifier = Modifier.size(22.dp),
                             strokeWidth = 2.dp,
-                            color = SonoraTextPrimary,
+                            color = SonoraPrimary,
                         )
                         Text(
                             text = if (isSearchActive) strings.remoteSearching else strings.remoteLoading,
@@ -1325,7 +1326,7 @@ internal fun RemoteTrackRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (isCurrent) SonoraSurface else Color.Transparent)
+            .background(if (isCurrent) SonoraTableActive else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = verticalPad),
         verticalAlignment = Alignment.CenterVertically,
@@ -1340,7 +1341,7 @@ internal fun RemoteTrackRow(
                         modifier = Modifier
                             .size(6.dp)
                             .clip(CircleShape)
-                            .background(SonoraTextPrimary),
+                            .background(SonoraPrimary),
                     )
                 }
             } else {
@@ -1350,7 +1351,7 @@ internal fun RemoteTrackRow(
                         fontSize = 12.sp,
                         fontFeatureSettings = "tnum",
                     ),
-                    color = if (isCurrent) SonoraTextPrimary else SonoraTextMuted,
+                    color = if (isCurrent) SonoraPrimary else SonoraTextMuted,
                     textAlign = TextAlign.End,
                     modifier = Modifier
                         .width(24.dp)
@@ -1364,7 +1365,7 @@ internal fun RemoteTrackRow(
                     .padding(end = 10.dp)
                     .size(6.dp)
                     .clip(CircleShape)
-                    .background(SonoraTextPrimary),
+                    .background(SonoraPrimary),
             )
         }
 
@@ -1422,7 +1423,7 @@ internal fun RemoteTrackRow(
             CircularProgressIndicator(
                 modifier = Modifier.size(14.dp),
                 strokeWidth = 1.5.dp,
-                color = SonoraTextPrimary,
+                color = SonoraPrimary,
             )
         } else if (durationMs > 0L) {
             Spacer(modifier = Modifier.width(12.dp))
@@ -1432,7 +1433,7 @@ internal fun RemoteTrackRow(
                     fontSize = 12.sp,
                     fontFeatureSettings = "tnum",
                 ),
-                color = if (isCurrent) SonoraTextPrimary else SonoraTextMuted,
+                color = if (isCurrent) SonoraPrimary else SonoraTextMuted,
             )
         }
 
@@ -1497,7 +1498,7 @@ internal fun TrackRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (isCurrent) SonoraSurface else Color.Transparent)
+            .background(if (isCurrent) SonoraTableActive else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = verticalPad),
         verticalAlignment = Alignment.CenterVertically,
@@ -1512,7 +1513,7 @@ internal fun TrackRow(
                         modifier = Modifier
                             .size(6.dp)
                             .clip(CircleShape)
-                            .background(SonoraTextPrimary),
+                            .background(SonoraPrimary),
                     )
                 }
             } else {
@@ -1522,7 +1523,7 @@ internal fun TrackRow(
                         fontSize = 12.sp,
                         fontFeatureSettings = "tnum",
                     ),
-                    color = if (isCurrent) SonoraTextPrimary else SonoraTextMuted,
+                    color = if (isCurrent) SonoraPrimary else SonoraTextMuted,
                     textAlign = TextAlign.End,
                     modifier = Modifier
                         .width(24.dp)
@@ -1536,7 +1537,7 @@ internal fun TrackRow(
                     .padding(end = 10.dp)
                     .size(6.dp)
                     .clip(CircleShape)
-                    .background(SonoraTextPrimary),
+                    .background(SonoraPrimary),
             )
         }
 
@@ -1580,7 +1581,7 @@ internal fun TrackRow(
                 fontSize = 12.sp,
                 fontFeatureSettings = "tnum",
             ),
-            color = if (isCurrent) SonoraTextPrimary else SonoraTextMuted,
+            color = if (isCurrent) SonoraPrimary else SonoraTextMuted,
         )
 
         if (onMenuClick != null) {
@@ -1831,7 +1832,7 @@ internal fun AlbumArt(
         Icon(
             painter = painterResource(R.drawable.ic_sonora_music_note),
             contentDescription = null,
-            tint = if (isActive) SonoraTextPrimary.copy(alpha = 0.7f) else SonoraTextMuted.copy(alpha = 0.6f),
+            tint = if (isActive) SonoraPrimary.copy(alpha = 0.8f) else SonoraTextMuted.copy(alpha = 0.6f),
             modifier = Modifier.size(iconSize),
         )
         if (uri != null) {

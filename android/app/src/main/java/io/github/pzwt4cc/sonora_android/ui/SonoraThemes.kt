@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import io.github.pzwt4cc.sonora_android.i18n.Stage3Strings
 import kotlin.math.PI
 import kotlin.math.abs
@@ -33,6 +34,7 @@ internal data class SonoraPalette(
     val primary: Color,
     val onPrimary: Color,
     val progressBar: Color,
+    val tableActive: Color,
     val danger: Color,
     val isDark: Boolean,
 )
@@ -41,6 +43,10 @@ internal data class SonoraPalette(
 internal data class CoverTint(
     val hueDeg: Float,
     val sat: Float,
+    val lightness: Float = 0.5f,
+    val secondaryHueDeg: Float? = null,
+    val secondarySat: Float = 0f,
+    val secondaryLightness: Float = 0.5f,
 )
 
 internal enum class ThemeKindOption(val id: String) {
@@ -84,6 +90,7 @@ internal val SonoraDarkPalette = SonoraPalette(
     primary = Color(0xFFFAFAFA),
     onPrimary = Color(0xFF171717),
     progressBar = Color(0xFFF5F5F5),
+    tableActive = Color(0x331E40AF),
     danger = Color(0xFF7F1D1D),
     isDark = true,
 )
@@ -101,6 +108,7 @@ internal val SonoraLightPalette = SonoraPalette(
     primary = Color(0xFF171717),
     onPrimary = Color(0xFFFAFAFA),
     progressBar = Color(0xFF262626),
+    tableActive = Color(0x1F2563EB),
     danger = Color(0xFFB91C1C),
     isDark = false,
 )
@@ -124,6 +132,7 @@ internal val BUNDLED_THEME_VARIANTS: List<BundledThemeVariant> = listOf(
             primary = Color(0xFF8839EF),
             onPrimary = Color(0xFFEFF1F5),
             progressBar = Color(0xFF8839EF),
+            tableActive = Color(0xFF8839EF).copy(alpha = 0.22f),
             danger = Color(0xFFD20F39),
             isDark = false,
         ),
@@ -146,6 +155,7 @@ internal val BUNDLED_THEME_VARIANTS: List<BundledThemeVariant> = listOf(
             primary = Color(0xFFCA9EE6),
             onPrimary = Color(0xFF232634),
             progressBar = Color(0xFFCA9EE6),
+            tableActive = Color(0xFFCA9EE6).copy(alpha = 0.22f),
             danger = Color(0xFFE78284),
             isDark = true,
         ),
@@ -168,6 +178,7 @@ internal val BUNDLED_THEME_VARIANTS: List<BundledThemeVariant> = listOf(
             primary = Color(0xFFC6A0F6),
             onPrimary = Color(0xFF181926),
             progressBar = Color(0xFFC6A0F6),
+            tableActive = Color(0xFFC6A0F6).copy(alpha = 0.22f),
             danger = Color(0xFFED8796),
             isDark = true,
         ),
@@ -190,6 +201,7 @@ internal val BUNDLED_THEME_VARIANTS: List<BundledThemeVariant> = listOf(
             primary = Color(0xFFCBA6F7),
             onPrimary = Color(0xFF11111B),
             progressBar = Color(0xFFCBA6F7),
+            tableActive = Color(0xFFCBA6F7).copy(alpha = 0.22f),
             danger = Color(0xFFF38BA8),
             isDark = true,
         ),
@@ -212,6 +224,7 @@ internal val BUNDLED_THEME_VARIANTS: List<BundledThemeVariant> = listOf(
             primary = Color(0xFFC4A7E7),
             onPrimary = Color(0xFF191724),
             progressBar = Color(0xFFC4A7E7),
+            tableActive = Color(0xFFC4A7E7).copy(alpha = 0.22f),
             danger = Color(0xFFEB6F92),
             isDark = true,
         ),
@@ -234,6 +247,7 @@ internal val BUNDLED_THEME_VARIANTS: List<BundledThemeVariant> = listOf(
             primary = Color(0xFFC4A7E7),
             onPrimary = Color(0xFF232136),
             progressBar = Color(0xFFC4A7E7),
+            tableActive = Color(0xFFC4A7E7).copy(alpha = 0.22f),
             danger = Color(0xFFEB6F92),
             isDark = true,
         ),
@@ -256,6 +270,7 @@ internal val BUNDLED_THEME_VARIANTS: List<BundledThemeVariant> = listOf(
             primary = Color(0xFF82699E),
             onPrimary = Color(0xFFFFFAF3),
             progressBar = Color(0xFF907AA9),
+            tableActive = Color(0xFF82699E).copy(alpha = 0.22f),
             danger = Color(0xFFAF5971),
             isDark = false,
         ),
@@ -278,6 +293,7 @@ internal val BUNDLED_THEME_VARIANTS: List<BundledThemeVariant> = listOf(
             primary = Color(0xFFFE8019),
             onPrimary = Color(0xFF282828),
             progressBar = Color(0xFFFE8019),
+            tableActive = Color(0xFFFE8019).copy(alpha = 0.22f),
             danger = Color(0xFFFB4934),
             isDark = true,
         ),
@@ -300,6 +316,7 @@ internal val BUNDLED_THEME_VARIANTS: List<BundledThemeVariant> = listOf(
             primary = Color(0xFFFE8019),
             onPrimary = Color(0xFF1D2021),
             progressBar = Color(0xFFFE8019),
+            tableActive = Color(0xFFFE8019).copy(alpha = 0.22f),
             danger = Color(0xFFFB4934),
             isDark = true,
         ),
@@ -322,6 +339,7 @@ internal val BUNDLED_THEME_VARIANTS: List<BundledThemeVariant> = listOf(
             primary = Color(0xFFAF3A03),
             onPrimary = Color(0xFFFBF1C7),
             progressBar = Color(0xFFAF3A03),
+            tableActive = Color(0xFFAF3A03).copy(alpha = 0.22f),
             danger = Color(0xFF9D0006),
             isDark = false,
         ),
@@ -344,6 +362,7 @@ internal val BUNDLED_THEME_VARIANTS: List<BundledThemeVariant> = listOf(
             primary = Color(0xFFAF3A03),
             onPrimary = Color(0xFFF9F5D7),
             progressBar = Color(0xFFAF3A03),
+            tableActive = Color(0xFFAF3A03).copy(alpha = 0.22f),
             danger = Color(0xFF9D0006),
             isDark = false,
         ),
@@ -366,6 +385,7 @@ internal val BUNDLED_THEME_VARIANTS: List<BundledThemeVariant> = listOf(
             primary = Color(0xFF268BD2),
             onPrimary = Color(0xFF00212B),
             progressBar = Color(0xFF268BD2),
+            tableActive = Color(0xFF268BD2).copy(alpha = 0.22f),
             danger = Color(0xFFDA2825),
             isDark = true,
         ),
@@ -388,6 +408,7 @@ internal val BUNDLED_THEME_VARIANTS: List<BundledThemeVariant> = listOf(
             primary = Color(0xFF2076B2),
             onPrimary = Color(0xFFFDF6E3),
             progressBar = Color(0xFF268BD2),
+            tableActive = Color(0xFF2076B2).copy(alpha = 0.22f),
             danger = Color(0xFFDA2825),
             isDark = false,
         ),
@@ -410,6 +431,7 @@ internal val BUNDLED_THEME_VARIANTS: List<BundledThemeVariant> = listOf(
             primary = Color(0xFF88C0D0),
             onPrimary = Color(0xFF2E3440),
             progressBar = Color(0xFF88C0D0),
+            tableActive = Color(0xFF88C0D0).copy(alpha = 0.22f),
             danger = Color(0xFFBF616A),
             isDark = true,
         ),
@@ -432,6 +454,7 @@ internal val BUNDLED_THEME_VARIANTS: List<BundledThemeVariant> = listOf(
             primary = Color(0xFFBD93F9),
             onPrimary = Color(0xFF282A36),
             progressBar = Color(0xFFBD93F9),
+            tableActive = Color(0xFFBD93F9).copy(alpha = 0.22f),
             danger = Color(0xFFFF5555),
             isDark = true,
         ),
@@ -500,6 +523,29 @@ internal fun resolvePalette(
     } else {
         base
     }
+}
+
+internal fun lerpPalette(from: SonoraPalette, to: SonoraPalette, fraction: Float): SonoraPalette {
+    val t = fraction.coerceIn(0f, 1f)
+    if (t <= 0f) return from.copy(isDark = to.isDark)
+    if (t >= 1f) return to
+    return SonoraPalette(
+        background = lerp(from.background, to.background, t),
+        popover = lerp(from.popover, to.popover, t),
+        surface = lerp(from.surface, to.surface, t),
+        muted = lerp(from.muted, to.muted, t),
+        border = lerp(from.border, to.border, t),
+        rowDivider = lerp(from.rowDivider, to.rowDivider, t),
+        textPrimary = lerp(from.textPrimary, to.textPrimary, t),
+        textSecondary = lerp(from.textSecondary, to.textSecondary, t),
+        textMuted = lerp(from.textMuted, to.textMuted, t),
+        primary = lerp(from.primary, to.primary, t),
+        onPrimary = lerp(from.onPrimary, to.onPrimary, t),
+        progressBar = lerp(from.progressBar, to.progressBar, t),
+        tableActive = lerp(from.tableActive, to.tableActive, t),
+        danger = lerp(from.danger, to.danger, t),
+        isDark = to.isDark,
+    )
 }
 
 private fun colorToHsl(color: Color): FloatArray {
@@ -574,13 +620,19 @@ internal fun SonoraPalette.tinted(hueDeg: Float, sat: Float): SonoraPalette {
         saturation = min(sat, 0.25f),
         lightness = if (isDark) 0.08f else 0.98f,
     )
+    val selection = Color.hsl(
+        hue = hueDeg,
+        saturation = accentSat,
+        lightness = if (isDark) 0.44f else 0.50f,
+    )
+    val tblActive = selection.copy(alpha = 0.22f)
 
     var txtSec = washColor(textSecondary, hueDeg, sat, textStrength)
     val secHsl = colorToHsl(txtSec)
     var secL = secHsl[2]
     val step = if (isDark) 0.005f else -0.005f
     val grounds = listOf(bg, pop)
-    val fills = listOf(surf, mut)
+    val fills = listOf(tblActive, surf, mut)
 
     fun readable(candidate: Color): Boolean =
         grounds.all { ground ->
@@ -606,6 +658,7 @@ internal fun SonoraPalette.tinted(hueDeg: Float, sat: Float): SonoraPalette {
         primary = prim,
         onPrimary = onPrim,
         progressBar = prim,
+        tableActive = tblActive,
     )
 }
 
@@ -613,24 +666,46 @@ internal fun extractCoverTint(bitmap: Bitmap): CoverTint? {
     val width = bitmap.width
     val height = bitmap.height
     if (width <= 0 || height <= 0) return null
+    val pixels = IntArray(width * height)
+    bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+    return extractCoverTintFromArgbPixels(pixels)
+}
+
+internal fun extractCoverTintFromArgbPixels(pixels: IntArray): CoverTint? {
+    if (pixels.isEmpty()) return null
 
     val bins = 24
+    val samples = 6000
+    val minAlpha = 128
+    val minSat = 0.14f
+    val minLight = 0.10f
+    val maxLight = 0.94f
+    val minShare = 0.01f
+    val minWeight = 25f
+    val secondaryShare = 0.02f
+    val secondaryWeight = 10f
+    val secondaryGap = 3
+    val secondaryHue = 0.05f
+    val secondarySpread = 0.05f
+    val secondaryVivid = 0.35f
+
     val binWeight = FloatArray(bins)
+    val binCount = FloatArray(bins)
     val binX = FloatArray(bins)
     val binY = FloatArray(bins)
     val binSat = FloatArray(bins)
+    val binLight = FloatArray(bins)
 
-    val pixels = IntArray(width * height)
-    bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-    val stride = (pixels.size / 2000).coerceAtLeast(1)
+    val stride = (pixels.size / samples).coerceAtLeast(1)
     var sampled = 0f
+    var totalLightness = 0f
 
     var i = 0
     while (i < pixels.size) {
         val px = pixels[i]
         i += stride
         val alpha = (px ushr 24) and 0xFF
-        if (alpha < 128) continue
+        if (alpha < minAlpha) continue
         sampled += 1f
 
         val r = ((px ushr 16) and 0xFF) / 255f
@@ -640,11 +715,12 @@ internal fun extractCoverTint(bitmap: Bitmap): CoverTint? {
         val max = maxOf(r, g, b)
         val min = minOf(r, g, b)
         val l = (max + min) * 0.5f
+        totalLightness += l
         val delta = max - min
         if (delta == 0f) continue
 
         val s = delta / (1f - abs(2f * l - 1f))
-        if (s < 0.14f || l < 0.10f || l > 0.94f) continue
+        if (s < minSat || l < minLight || l > maxLight) continue
 
         val hNorm = when (max) {
             r -> ((g - b) / delta + (if (g < b) 6f else 0f)) / 6f
@@ -655,15 +731,41 @@ internal fun extractCoverTint(bitmap: Bitmap): CoverTint? {
         val weight = s * (0.3f + 0.7f * l)
         val angle = hNorm * (2.0 * PI).toFloat()
         binWeight[idx] += weight
+        binCount[idx] += 1f
         binX[idx] += cos(angle) * weight
         binY[idx] += sin(angle) * weight
         binSat[idx] += s * weight
+        binLight[idx] += l * weight
     }
 
     if (sampled <= 0f) return null
+    val meanLightness = (totalLightness / sampled).coerceIn(0f, 1f)
 
     fun binScore(idx: Int): Float =
         binWeight[idx] + (binWeight[(idx + bins - 1) % bins] + binWeight[(idx + 1) % bins]) * 0.5f
+
+    fun clusterColor(center: Int): Triple<Float, Float, Float>? {
+        val prev = (center + bins - 1) % bins
+        val next = (center + 1) % bins
+        val w = binWeight[center] + binWeight[prev] + binWeight[next]
+        if (w <= 0f) return null
+        val x = binX[center] + binX[prev] + binX[next]
+        val y = binY[center] + binY[prev] + binY[next]
+        val hNorm = (atan2(y, x) / (2.0 * PI).toFloat()).let { if (it < 0f) it + 1f else it }
+        val sat = ((binSat[center] + binSat[prev] + binSat[next]) / w).coerceIn(0f, 1f)
+        val light = ((binLight[center] + binLight[prev] + binLight[next]) / w).coerceIn(0f, 1f)
+        return Triple(hNorm, sat, light)
+    }
+
+    fun isVivid(center: Int): Boolean {
+        val prev = (center + bins - 1) % bins
+        val next = (center + 1) % bins
+        val w = binWeight[center] + binWeight[prev] + binWeight[next]
+        if (w <= 0f) return false
+        val count = binCount[center] + binCount[prev] + binCount[next]
+        val satSum = binSat[center] + binSat[prev] + binSat[next]
+        return count >= sampled * secondarySpread && (satSum / w) >= secondaryVivid
+    }
 
     var peak = 0
     var peakScore = -1f
@@ -674,19 +776,112 @@ internal fun extractCoverTint(bitmap: Bitmap): CoverTint? {
             peak = idx
         }
     }
-    if (peakScore < (sampled * 0.01f).coerceAtLeast(10f)) return null
+    if (peakScore < (sampled * minShare).coerceAtLeast(minWeight)) return null
 
-    val prev = (peak + bins - 1) % bins
-    val next = (peak + 1) % bins
-    val w = binWeight[peak] + binWeight[prev] + binWeight[next]
-    if (w <= 0f) return null
+    val primary = clusterColor(peak) ?: return null
 
-    val x = binX[peak] + binX[prev] + binX[next]
-    val y = binY[peak] + binY[prev] + binY[next]
-    val sat = ((binSat[peak] + binSat[prev] + binSat[next]) / w).coerceIn(0f, 1f)
-    val hueDeg = ((atan2(y, x) / (2.0 * PI).toFloat()).let { if (it < 0f) it + 1f else it }) * 360f
+    var runnerIdx = -1
+    var runnerScore = -1f
+    val secondaryFloor = (sampled * secondaryShare).coerceAtLeast(secondaryWeight)
+    for (idx in 0 until bins) {
+        val rawGap = abs(idx - peak)
+        val gap = min(rawGap, bins - rawGap)
+        if (gap < secondaryGap) continue
+        val sc = binScore(idx)
+        if (sc < secondaryFloor && !isVivid(idx)) continue
+        if (sc > runnerScore) {
+            runnerScore = sc
+            runnerIdx = idx
+        }
+    }
 
-    return CoverTint(hueDeg = hueDeg, sat = sat)
+    val secondary = if (runnerIdx >= 0) {
+        clusterColor(runnerIdx)?.takeIf { (secH, _, _) ->
+            val hueDiff = abs(secH - primary.first)
+            min(hueDiff, 1f - hueDiff) >= secondaryHue
+        }
+    } else {
+        null
+    }
+
+    return CoverTint(
+        hueDeg = primary.first * 360f,
+        sat = primary.second,
+        lightness = meanLightness,
+        secondaryHueDeg = secondary?.let { it.first * 360f },
+        secondarySat = secondary?.second ?: 0f,
+        secondaryLightness = secondary?.third ?: 0.5f,
+    )
+}
+
+internal fun resolveAmbientColors(
+    background: Color,
+    isDark: Boolean,
+    coverTint: CoverTint?,
+): List<Color> {
+    val bgHsl = colorToHsl(background)
+    val floor = (0.13f + bgHsl[2] * 0.8f).coerceIn(0.13f, 0.30f)
+
+    fun shade(color: Color): Color {
+        if (!isDark) return color
+        val kept = 1f - 0.55f
+        return Color(
+            red = color.red * kept,
+            green = color.green * kept,
+            blue = color.blue * kept,
+            alpha = 1f,
+        )
+    }
+
+    fun neutral(light: Float): Color = Color.hsl(
+        hue = 0.06f * 360f,
+        saturation = 0.12f,
+        lightness = if (isDark) light else (1f - light * 0.42f).coerceIn(0.84f, 0.96f),
+    )
+
+    if (coverTint == null) {
+        return listOf(
+            neutral(floor),
+            neutral(floor + 0.025f),
+            neutral(floor + 0.05f),
+            neutral(floor + 0.015f),
+            neutral(floor + 0.04f),
+        ).map(::shade)
+    }
+
+    val accentSat = coverTint.sat.coerceIn(0.60f, 0.85f)
+    val accentL = if (isDark) 0.44f else 0.50f
+    val base = Color.hsl(
+        hue = coverTint.hueDeg,
+        saturation = if (isDark) (accentSat * 0.9f + 0.04f).coerceIn(0.45f, 0.75f) else (accentSat * 0.45f).coerceIn(0.22f, 0.48f),
+        lightness = if (isDark) (0.40f + (accentL - 0.45f) * 0.5f).coerceIn(0.28f, 0.52f) else 0.88f,
+    )
+    val baseHsl = colorToHsl(base)
+    val highlight = Color.hsl(
+        hue = baseHsl[0],
+        saturation = (baseHsl[1] - 0.08f).coerceIn(if (isDark) 0.40f else 0.20f, 0.75f),
+        lightness = if (isDark) (baseHsl[2] + 0.14f).coerceIn(0.30f, 0.62f) else 0.93f,
+    )
+    val second = if (coverTint.secondaryHueDeg != null) {
+        Color.hsl(
+            hue = coverTint.secondaryHueDeg,
+            saturation = if (isDark) (coverTint.secondarySat * 0.9f).coerceIn(0.40f, 0.72f) else (coverTint.secondarySat * 0.42f).coerceIn(0.20f, 0.45f),
+            lightness = if (isDark) (0.38f + (coverTint.secondaryLightness - 0.45f) * 0.5f).coerceIn(0.28f, 0.50f) else 0.86f,
+        )
+    } else {
+        neutral(floor + 0.03f)
+    }
+    val shadow = Color.hsl(
+        hue = baseHsl[0],
+        saturation = (baseHsl[1] + 0.04f).coerceIn(if (isDark) 0.45f else 0.22f, 0.80f),
+        lightness = if (isDark) (baseHsl[2] - 0.13f).coerceIn(0.18f, 0.45f) else 0.84f,
+    )
+    val deep = Color.hsl(
+        hue = (baseHsl[0] + 349.2f) % 360f,
+        saturation = (baseHsl[1] - 0.02f).coerceIn(if (isDark) 0.40f else 0.20f, 0.78f),
+        lightness = if (isDark) (baseHsl[2] - 0.16f).coerceIn(0.16f, 0.40f) else 0.82f,
+    )
+    return listOf(base, highlight, second, shadow, deep).map(::shade)
 }
 
 internal fun CoverTint.accentForPalette(isDark: Boolean): Color = Color.hsl(

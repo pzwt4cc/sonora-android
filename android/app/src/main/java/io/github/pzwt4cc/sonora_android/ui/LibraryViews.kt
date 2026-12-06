@@ -208,7 +208,7 @@ internal fun LibraryTabStrip(
                         (1f - abs(currentProgress() - tab.ordinal.toFloat())).coerceIn(0f, 1f)
                     }
                 }
-                val itemColor = lerp(SonoraTextSecondary, SonoraBg, activeFraction)
+                val itemColor = lerp(SonoraTextSecondary, SonoraOnPrimary, activeFraction)
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -1975,7 +1975,7 @@ internal fun PlayAllButton(
     ) {
         Surface(
             shape = RoundedCornerShape(8.dp),
-            color = SonoraTextPrimary,
+            color = SonoraPrimary,
             modifier = Modifier
                 .weight(1f, fill = false)
                 .height(34.dp)
@@ -1990,14 +1990,14 @@ internal fun PlayAllButton(
                 Icon(
                     painter = painterResource(R.drawable.ic_sonora_play),
                     contentDescription = null,
-                    tint = SonoraBg,
+                    tint = SonoraOnPrimary,
                     modifier = Modifier.size(14.dp),
                 )
                 Text(
                     text = strings.playAll,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = SonoraBg,
+                    color = SonoraOnPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

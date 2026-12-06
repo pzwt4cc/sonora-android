@@ -2073,8 +2073,8 @@ internal fun SettingsSwitchRow(
             enabled = enabled,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = SonoraOnPrimary,
-                checkedTrackColor = SonoraTextPrimary,
-                checkedBorderColor = SonoraTextPrimary,
+                checkedTrackColor = SonoraPrimary,
+                checkedBorderColor = SonoraPrimary,
                 uncheckedThumbColor = SonoraTextSecondary,
                 uncheckedTrackColor = SonoraMuted,
                 uncheckedBorderColor = SonoraBorder,
@@ -2464,7 +2464,7 @@ private fun UpdateVersionRow(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
-                    .background(if (hasInstallable) SonoraTextPrimary else SonoraSurface)
+                    .background(if (hasInstallable) SonoraPrimary else SonoraSurface)
                     .then(
                         if (hasInstallable) {
                             Modifier
@@ -2482,7 +2482,7 @@ private fun UpdateVersionRow(
                     fontSize = 12.sp,
                     fontWeight = if (hasInstallable) FontWeight.SemiBold else FontWeight.Medium,
                     color = when {
-                        hasInstallable -> SonoraBg
+                        hasInstallable -> SonoraOnPrimary
                         isBusy -> SonoraTextMuted
                         else -> SonoraTextPrimary
                     },
@@ -2498,7 +2498,7 @@ private fun UpdateVersionRow(
                         .fillMaxWidth()
                         .height(3.dp)
                         .clip(RoundedCornerShape(2.dp)),
-                    color = SonoraTextPrimary,
+                    color = SonoraPrimary,
                     trackColor = SonoraMuted,
                 )
             } else {
@@ -2507,7 +2507,7 @@ private fun UpdateVersionRow(
                         .fillMaxWidth()
                         .height(3.dp)
                         .clip(RoundedCornerShape(2.dp)),
-                    color = SonoraTextPrimary,
+                    color = SonoraPrimary,
                     trackColor = SonoraMuted,
                 )
             }
@@ -3051,8 +3051,8 @@ private fun LyricsSourcesDialog(
                             onCheckedChange = { onToggleProvider(provider, false) },
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = SonoraOnPrimary,
-                                checkedTrackColor = SonoraTextPrimary,
-                                checkedBorderColor = SonoraTextPrimary,
+                                checkedTrackColor = SonoraPrimary,
+                                checkedBorderColor = SonoraPrimary,
                             ),
                         )
                     }
@@ -3181,8 +3181,8 @@ private fun MusicFoldersRow(
                     val active = folder in includedFolders
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = if (active) SonoraTextPrimary else SonoraSurface,
-                        border = BorderStroke(1.dp, if (active) SonoraTextPrimary else SonoraBorder),
+                        color = if (active) SonoraPrimary else SonoraSurface,
+                        border = BorderStroke(1.dp, if (active) SonoraPrimary else SonoraBorder),
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .clickable { onToggleFolder(folder) },
@@ -3191,7 +3191,7 @@ private fun MusicFoldersRow(
                             text = folder.trimEnd('/'),
                             fontSize = 12.sp,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (active) SonoraBg else SonoraTextSecondary,
+                            color = if (active) SonoraOnPrimary else SonoraTextSecondary,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         )
                     }

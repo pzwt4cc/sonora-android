@@ -9,18 +9,26 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.media.AudioMixerAttributes
+import android.media.AudioTrack
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.DataSpec
@@ -32,13 +40,22 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioTrackProvider
+import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.ListeningExecutorService
 import com.google.common.util.concurrent.MoreExecutors
+import com.sun.jna.Native
+import com.sun.jna.Pointer
 import uniffi.sonora_ffi.deezerDecryptStripes
+import uniffi.sonora_ffi.eqAudioConfigure
+import uniffi.sonora_ffi.eqAudioProcessPcmPtr
+import uniffi.sonora_ffi.eqAudioReset
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.Callable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -80,16 +97,21 @@ class PlaybackService : MediaSessionService() {
         val dataSourceFactory = DefaultDataSource.Factory(this, cachedHttpFactory)
         val eqDataDir = filesDir.absolutePath
         AudioRouteMonitor.ensureStarted(this, eqDataDir)
+        val trackProvider = BitPerfectAudioTrackProvider(this)
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
                 context: Context,
                 enableFloatOutput: Boolean,
                 enableAudioTrackPlaybackParams: Boolean,
-            ): AudioSink = DefaultAudioSink.Builder(context)
-                .setAudioProcessors(arrayOf(SonoraEqualizerAudioProcessor(eqDataDir)))
-                .setEnableFloatOutput(enableFloatOutput)
-                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                .build()
+            ): AudioSink {
+                val delegate = DefaultAudioSink.Builder(context)
+                    .setAudioProcessors(arrayOf(SonoraEqualizerAudioProcessor(eqDataDir)))
+                    .setEnableFloatOutput(true)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioTrackProvider(trackProvider)
+                    .build()
+                return SonoraAudioSink(delegate, eqDataDir, trackProvider)
+            }
         }
 
         val player = ExoPlayer.Builder(this, renderersFactory)
@@ -254,6 +276,255 @@ class PlaybackService : MediaSessionService() {
             sleepRunnable?.let { mainHandler.removeCallbacks(it) }
             sleepRunnable = null
         }
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class BitPerfectAudioTrackProvider(
+    context: Context,
+) : DefaultAudioSink.AudioTrackProvider {
+    private val appContext = context.applicationContext
+    private val delegate = DefaultAudioTrackProvider()
+    @Volatile
+    var preferredDevice: AudioDeviceInfo? = null
+    private var appliedDevice: AudioDeviceInfo? = null
+    private var appliedAttrs: android.media.AudioAttributes? = null
+
+    @Synchronized
+    override fun getAudioTrack(
+        audioTrackConfig: AudioSink.AudioTrackConfig,
+        audioAttributes: AudioAttributes,
+        audioSessionId: Int,
+    ): AudioTrack {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            applyPreferredMixerAttributes(audioTrackConfig, audioAttributes)
+        }
+        return delegate.getAudioTrack(audioTrackConfig, audioAttributes, audioSessionId)
+    }
+
+    @Synchronized
+    fun clearPreferredMixer() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        val manager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val prevDev = appliedDevice
+        val prevAttrs = appliedAttrs
+        if (prevDev != null && prevAttrs != null) {
+            runCatching { manager.clearPreferredMixerAttributes(prevAttrs, prevDev) }
+        }
+        appliedDevice = null
+        appliedAttrs = null
+    }
+
+    private fun applyPreferredMixerAttributes(
+        config: AudioSink.AudioTrackConfig,
+        media3Attrs: AudioAttributes,
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        val manager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val androidAttrs = media3Attrs.audioAttributesV21.audioAttributes
+        val targetDevice = preferredDevice
+            ?: AudioRouteMonitor.activeOutputDeviceInfo()
+            ?: runCatching { manager.getAudioDevicesForAttributes(androidAttrs).firstOrNull() }.getOrNull()
+
+        if (targetDevice == null || config.offload) {
+            clearIfDifferent(manager, null, null)
+            return
+        }
+
+        val matchingAttr = runCatching {
+            manager.getSupportedMixerAttributes(targetDevice).firstOrNull { attr ->
+                attr.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT &&
+                    mixerFormatMatches(attr.format, config)
+            }
+        }.getOrNull()
+
+        if (matchingAttr != null) {
+            clearIfDifferent(manager, targetDevice, androidAttrs)
+            val setOk = runCatching {
+                manager.setPreferredMixerAttributes(androidAttrs, targetDevice, matchingAttr)
+            }.getOrDefault(false)
+            if (setOk) {
+                appliedDevice = targetDevice
+                appliedAttrs = androidAttrs
+            } else {
+                appliedDevice = null
+                appliedAttrs = null
+            }
+        } else {
+            clearIfDifferent(manager, null, null)
+        }
+    }
+
+    private fun clearIfDifferent(
+        manager: AudioManager,
+        nextDevice: AudioDeviceInfo?,
+        nextAttrs: android.media.AudioAttributes?,
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        val prevDev = appliedDevice ?: return
+        val prevAttrs = appliedAttrs ?: return
+        if (prevDev.id != nextDevice?.id || prevAttrs != nextAttrs) {
+            runCatching { manager.clearPreferredMixerAttributes(prevAttrs, prevDev) }
+            appliedDevice = null
+            appliedAttrs = null
+        }
+    }
+
+    private fun mixerFormatMatches(
+        format: android.media.AudioFormat,
+        config: AudioSink.AudioTrackConfig,
+    ): Boolean {
+        if (format.encoding != config.encoding) return false
+        if (format.sampleRate != config.sampleRate) return false
+        val configChannels = Integer.bitCount(config.channelConfig)
+        return format.channelCount == configChannels ||
+            (format.channelMask != 0 && format.channelMask == config.channelConfig)
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class SonoraAudioSink(
+    delegate: AudioSink,
+    private val eqDataDir: String,
+    private val trackProvider: BitPerfectAudioTrackProvider,
+) : ForwardingAudioSink(delegate) {
+    private var highResBypassedChain = false
+    private var configuredEncodingCode = 0
+    private var configuredChannels = 0
+    private var directScratch: ByteBuffer? = null
+    private var lastSourceBuffer: ByteBuffer? = null
+    private var lastSourcePos = -1
+    private var lastSourceLimit = -1
+    private var pendingDirectBuffer: ByteBuffer? = null
+
+    override fun setPreferredDevice(audioDeviceInfo: AudioDeviceInfo?) {
+        trackProvider.preferredDevice = audioDeviceInfo
+        super.setPreferredDevice(audioDeviceInfo)
+    }
+
+    override fun configure(
+        inputFormat: Format,
+        specifiedBufferSize: Int,
+        outputChannels: IntArray?,
+    ) {
+        super.configure(inputFormat, specifiedBufferSize, outputChannels)
+        clearPendingBuffer()
+        val isHighResPcm = inputFormat.sampleMimeType == MimeTypes.AUDIO_RAW &&
+            Util.isEncodingHighResolutionPcm(inputFormat.pcmEncoding)
+        if (!isHighResPcm) {
+            highResBypassedChain = false
+            configuredEncodingCode = 0
+            configuredChannels = 0
+            return
+        }
+        highResBypassedChain = true
+        configuredChannels = inputFormat.channelCount
+        configuredEncodingCode = when (inputFormat.pcmEncoding) {
+            C.ENCODING_PCM_FLOAT -> 2
+            C.ENCODING_PCM_24BIT -> 3
+            C.ENCODING_PCM_32BIT -> 4
+            else -> 0
+        }
+        if (configuredEncodingCode != 0 &&
+            inputFormat.sampleRate > 0 &&
+            configuredChannels > 0
+        ) {
+            eqAudioConfigure(
+                dataDir = eqDataDir,
+                sampleRate = inputFormat.sampleRate.toUInt(),
+                channels = configuredChannels.toUInt(),
+            )
+        }
+    }
+
+    override fun handleBuffer(
+        buffer: ByteBuffer,
+        presentationTimeUs: Long,
+        encodedAccessUnitCount: Int,
+    ): Boolean {
+        val code = configuredEncodingCode
+        val channels = configuredChannels
+        if (!highResBypassedChain || code == 0 || channels <= 0) {
+            return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+        }
+        val remaining = buffer.remaining()
+        if (remaining == 0) {
+            return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+        }
+        val pos = buffer.position()
+        val lim = buffer.limit()
+        val directOut = if (pendingDirectBuffer != null &&
+            buffer === lastSourceBuffer &&
+            pos == lastSourcePos &&
+            lim == lastSourceLimit
+        ) {
+            pendingDirectBuffer!!
+        } else {
+            val scratch = ensureDirectScratch(remaining)
+            scratch.clear()
+            scratch.put(buffer.duplicate())
+            scratch.flip()
+            val ptr = Pointer.nativeValue(Native.getDirectBufferPointer(scratch)).toULong()
+            eqAudioProcessPcmPtr(
+                ptr = ptr,
+                byteLen = remaining.toUInt(),
+                encoding = code.toUInt(),
+                channels = channels.toUInt(),
+            )
+            lastSourceBuffer = buffer
+            lastSourcePos = pos
+            lastSourceLimit = lim
+            pendingDirectBuffer = scratch
+            scratch
+        }
+        val consumed = super.handleBuffer(directOut, presentationTimeUs, encodedAccessUnitCount)
+        if (consumed) {
+            buffer.position(lim)
+            clearPendingBuffer()
+        }
+        return consumed
+    }
+
+    override fun flush() {
+        clearPendingBuffer()
+        if (highResBypassedChain) {
+            eqAudioReset()
+        }
+        super.flush()
+    }
+
+    override fun reset() {
+        clearPendingBuffer()
+        if (highResBypassedChain) {
+            eqAudioReset()
+        }
+        highResBypassedChain = false
+        configuredEncodingCode = 0
+        configuredChannels = 0
+        super.reset()
+    }
+
+    override fun release() {
+        clearPendingBuffer()
+        trackProvider.clearPreferredMixer()
+        super.release()
+    }
+
+    private fun ensureDirectScratch(capacity: Int): ByteBuffer {
+        val current = directScratch
+        if (current != null && current.capacity() >= capacity) {
+            return current
+        }
+        val allocated = ByteBuffer.allocateDirect(capacity).order(ByteOrder.LITTLE_ENDIAN)
+        directScratch = allocated
+        return allocated
+    }
+
+    private fun clearPendingBuffer() {
+        lastSourceBuffer = null
+        lastSourcePos = -1
+        lastSourceLimit = -1
+        pendingDirectBuffer = null
     }
 }
 

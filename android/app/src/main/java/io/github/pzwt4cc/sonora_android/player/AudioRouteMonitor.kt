@@ -145,6 +145,10 @@ internal object AudioRouteMonitor {
 
     fun audioDeviceInfoFor(id: String): AudioDeviceInfo? = rawDevicesById[id]
 
+    fun activeOutputDeviceInfo(): AudioDeviceInfo? =
+        _preferredDeviceId.value?.let(rawDevicesById::get)
+            ?: _currentDevice.value?.id?.let(rawDevicesById::get)
+
     fun setPreferredDeviceId(id: String?) {
         _preferredDeviceId.value = id
         refreshDevices()

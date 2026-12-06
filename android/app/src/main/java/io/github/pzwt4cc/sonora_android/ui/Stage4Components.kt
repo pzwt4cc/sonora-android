@@ -848,8 +848,8 @@ internal fun SmartPlaylistEditorDialog(
                         val active = matchAll == isAll
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = if (active) SonoraTextPrimary else SonoraSurface,
-                            border = BorderStroke(1.dp, if (active) SonoraTextPrimary else SonoraBorder),
+                            color = if (active) SonoraPrimary else SonoraSurface,
+                            border = BorderStroke(1.dp, if (active) SonoraPrimary else SonoraBorder),
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(6.dp))
@@ -859,7 +859,7 @@ internal fun SmartPlaylistEditorDialog(
                                 text = label,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = if (active) SonoraBg else SonoraTextSecondary,
+                                color = if (active) SonoraOnPrimary else SonoraTextSecondary,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                             )
                         }

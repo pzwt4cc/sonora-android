@@ -254,8 +254,8 @@ private fun ScrobbleServiceRow(
                     onCheckedChange = onToggleEnabled,
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = SonoraOnPrimary,
-                        checkedTrackColor = SonoraTextPrimary,
-                        checkedBorderColor = SonoraTextPrimary,
+                        checkedTrackColor = SonoraPrimary,
+                        checkedBorderColor = SonoraPrimary,
                         uncheckedThumbColor = SonoraTextSecondary,
                         uncheckedTrackColor = SonoraMuted,
                         uncheckedBorderColor = SonoraBorder,
@@ -348,7 +348,7 @@ private fun ScrobbleConnectDialog(
                     if (completingToken) {
                         LinearProgressIndicator(
                             modifier = Modifier.fillMaxWidth().height(2.dp),
-                            color = SonoraTextPrimary,
+                            color = SonoraPrimary,
                             trackColor = SonoraMuted,
                         )
                     }

@@ -980,8 +980,8 @@ internal fun EqualizerScreen(
 @Composable
 private fun eqSwitchColors() = SwitchDefaults.colors(
     checkedThumbColor = SonoraOnPrimary,
-    checkedTrackColor = SonoraTextPrimary,
-    checkedBorderColor = SonoraTextPrimary,
+    checkedTrackColor = SonoraPrimary,
+    checkedBorderColor = SonoraPrimary,
     uncheckedThumbColor = SonoraTextSecondary,
     uncheckedTrackColor = SonoraMuted,
     uncheckedBorderColor = SonoraBorder,
@@ -989,8 +989,8 @@ private fun eqSwitchColors() = SwitchDefaults.colors(
 
 @Composable
 private fun eqSliderColors() = SliderDefaults.colors(
-    thumbColor = SonoraTextPrimary,
-    activeTrackColor = SonoraTextPrimary,
+    thumbColor = SonoraPrimary,
+    activeTrackColor = SonoraPrimary,
     inactiveTrackColor = SonoraMuted,
 )
 

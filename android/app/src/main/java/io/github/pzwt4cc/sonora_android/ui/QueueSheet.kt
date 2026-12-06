@@ -137,7 +137,7 @@ internal fun QueueOverlay(
                 Icon(
                     painter = painterResource(R.drawable.ic_sonora_shuffle),
                     contentDescription = "Shuffle",
-                    tint = if (shuffleEnabled) SonoraTextPrimary else SonoraTextMuted,
+                    tint = if (shuffleEnabled) SonoraPrimary else SonoraTextMuted,
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -154,7 +154,7 @@ internal fun QueueOverlay(
                         },
                     ),
                     contentDescription = "Repeat",
-                    tint = if (repeatMode != Player.REPEAT_MODE_OFF) SonoraTextPrimary else SonoraTextMuted,
+                    tint = if (repeatMode != Player.REPEAT_MODE_OFF) SonoraPrimary else SonoraTextMuted,
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -192,8 +192,8 @@ internal fun QueueOverlay(
                 item(key = "queue_now_card") {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = SonoraSurface,
-                        border = BorderStroke(1.dp, SonoraBorder),
+                        color = SonoraTableActive,
+                        border = BorderStroke(1.dp, SonoraPrimary.copy(alpha = 0.45f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp),

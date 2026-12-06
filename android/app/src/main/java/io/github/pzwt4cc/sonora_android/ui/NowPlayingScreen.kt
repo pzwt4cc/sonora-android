@@ -763,6 +763,34 @@ internal fun NowPlayingScreen(
                 .background(SonoraBg),
         ) {
             if (ambientBackdrop) {
+                val ambientColors = remember(SonoraBg, paletteIsDark, coverTint) {
+                    resolveAmbientColors(
+                        background = SonoraBg,
+                        isDark = paletteIsDark,
+                        coverTint = coverTint,
+                    )
+                }
+                val baseWash by animateColorAsState(
+                    targetValue = ambientColors[0],
+                    animationSpec = tween(durationMillis = 480),
+                    label = "ambientBase",
+                )
+                val highlightWash by animateColorAsState(
+                    targetValue = ambientColors[1],
+                    animationSpec = tween(durationMillis = 480),
+                    label = "ambientHighlight",
+                )
+                val secondaryWash by animateColorAsState(
+                    targetValue = ambientColors[2],
+                    animationSpec = tween(durationMillis = 480),
+                    label = "ambientSecondary",
+                )
+                val shadowWash by animateColorAsState(
+                    targetValue = ambientColors[3],
+                    animationSpec = tween(durationMillis = 480),
+                    label = "ambientShadow",
+                )
+
                 Crossfade(
                     targetState = state.artworkUri,
                     animationSpec = tween(durationMillis = 480),
@@ -780,22 +808,55 @@ internal fun NowPlayingScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .blur(72.dp)
-                                .alpha(0.36f),
+                                .alpha(if (paletteIsDark) 0.32f else 0.24f),
                         )
                     }
                 }
 
-                // Deep vignette overlay matches Sonora ambient backdrop readability.
+                // Two-hue ambient field matching upstream `ambient.rs`, shaded for lyrics legibility.
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val maxDim = maxOf(size.width, size.height).coerceAtLeast(1f)
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                baseWash.copy(alpha = if (paletteIsDark) 0.72f else 0.65f),
+                                shadowWash.copy(alpha = if (paletteIsDark) 0.80f else 0.72f),
+                                SonoraBg.copy(alpha = if (paletteIsDark) 0.90f else 0.88f),
+                            ),
+                        ),
+                    )
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                highlightWash.copy(alpha = if (paletteIsDark) 0.64f else 0.55f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.18f, size.height * 0.22f),
+                            radius = maxDim * 0.78f,
+                        ),
+                    )
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                secondaryWash.copy(alpha = if (paletteIsDark) 0.58f else 0.48f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.85f, size.height * 0.62f),
+                            radius = maxDim * 0.72f,
+                        ),
+                    )
+                }
+
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    SonoraBg.copy(alpha = 0.62f),
-                                    SonoraBg.copy(alpha = 0.74f),
-                                    SonoraBg.copy(alpha = 0.90f),
-                                    SonoraBg.copy(alpha = 0.98f),
+                                    SonoraBg.copy(alpha = 0.24f),
+                                    SonoraBg.copy(alpha = 0.42f),
+                                    SonoraBg.copy(alpha = 0.72f),
+                                    SonoraBg.copy(alpha = 0.92f),
                                 ),
                             ),
                         ),
@@ -1417,8 +1478,8 @@ internal fun NowPlayingScreen(
                             modifier = Modifier
                                 .size(playButtonSize)
                                 .clip(CircleShape)
-                                .background(SonoraTextPrimary.copy(alpha = 0.08f))
-                                .border(1.dp, SonoraBorder, CircleShape)
+                                .background(accentColor.copy(alpha = 0.14f))
+                                .border(1.dp, accentColor.copy(alpha = 0.34f), CircleShape)
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,

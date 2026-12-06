@@ -46,6 +46,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateTo
@@ -448,8 +449,27 @@ private fun SonoraLibraryScreen(
         )
     }
     LaunchedEffect(resolvedPalette) {
-        SonoraThemeState.update(resolvedPalette)
         onSystemBarStyleChange(resolvedPalette.isDark)
+        val from = SonoraThemeState.palette
+        if (from == resolvedPalette) return@LaunchedEffect
+        if (from.isDark != resolvedPalette.isDark) {
+            SonoraThemeState.update(resolvedPalette)
+            return@LaunchedEffect
+        }
+        val progress = Animatable(0f)
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(
+                durationMillis = 320,
+                easing = Easing { t ->
+                    val inv = 1f - t
+                    1f - inv * inv * inv
+                },
+            ),
+        ) {
+            SonoraThemeState.update(lerpPalette(from, resolvedPalette, value))
+        }
+        SonoraThemeState.update(resolvedPalette)
     }
 
     LaunchedEffect(settings.lyricsEnabled) {
@@ -483,9 +503,14 @@ private fun SonoraLibraryScreen(
         SonoraMediaCache.configure(settings.keepTracks, settings.cacheGb)
     }
 
-    LaunchedEffect(nowPlaying?.artworkUri, settings.adaptiveTheme, settings.dynamicAccent) {
+    LaunchedEffect(
+        nowPlaying?.artworkUri,
+        settings.adaptiveTheme,
+        settings.dynamicAccent,
+        settings.ambientBackdrop,
+    ) {
         val uri = nowPlaying?.artworkUri
-        if (uri == null || (!settings.adaptiveTheme && !settings.dynamicAccent)) {
+        if (uri == null || (!settings.adaptiveTheme && !settings.dynamicAccent && !settings.ambientBackdrop)) {
             activeCoverTint = null
             return@LaunchedEffect
         }
@@ -493,7 +518,7 @@ private fun SonoraLibraryScreen(
             runCatching {
                 val request = ImageRequest.Builder(context)
                     .data(uri)
-                    .size(64)
+                    .size(128)
                     .allowHardware(false)
                     .build()
                 val result = Coil.imageLoader(context).execute(request) as? SuccessResult

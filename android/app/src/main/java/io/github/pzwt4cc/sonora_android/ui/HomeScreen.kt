@@ -108,14 +108,19 @@ internal fun SonoraBottomBar(
             ).forEach { (section, iconRes, label) ->
                 val selected = section == selectedSection
                 val pillColor by animateColorAsState(
-                    targetValue = if (selected) SonoraMuted else Color.Transparent,
+                    targetValue = if (selected) SonoraTableActive else Color.Transparent,
                     animationSpec = tween(durationMillis = 180),
                     label = "bottom_nav_bg",
                 )
                 val borderColor by animateColorAsState(
-                    targetValue = if (selected) SonoraBorder else Color.Transparent,
+                    targetValue = if (selected) SonoraPrimary.copy(alpha = 0.45f) else Color.Transparent,
                     animationSpec = tween(durationMillis = 180),
                     label = "bottom_nav_border",
+                )
+                val iconColor by animateColorAsState(
+                    targetValue = if (selected) SonoraPrimary else SonoraTextSecondary,
+                    animationSpec = tween(durationMillis = 180),
+                    label = "bottom_nav_icon",
                 )
                 val contentColor by animateColorAsState(
                     targetValue = if (selected) SonoraTextPrimary else SonoraTextSecondary,
@@ -144,7 +149,7 @@ internal fun SonoraBottomBar(
                         Icon(
                             painter = painterResource(iconRes),
                             contentDescription = null,
-                            tint = contentColor,
+                            tint = iconColor,
                             modifier = Modifier.size(15.dp),
                         )
                         Text(
@@ -233,7 +238,7 @@ internal fun HomeScreenContent(
                     CircularProgressIndicator(
                         modifier = Modifier.size(22.dp),
                         strokeWidth = 2.dp,
-                        color = SonoraTextPrimary,
+                        color = SonoraPrimary,
                     )
                     Text(
                         text = strings.remoteLoading,
@@ -999,7 +1004,7 @@ private fun QuickPicksSection(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(if (isCurrent) SonoraSurface else Color.Transparent)
+                                    .background(if (isCurrent) SonoraTableActive else Color.Transparent)
                                     .clickable { onItemClick(flatIndex) }
                                     .padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1036,14 +1041,14 @@ private fun QuickPicksSection(
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(14.dp),
                                         strokeWidth = 1.5.dp,
-                                        color = SonoraTextPrimary,
+                                        color = SonoraPrimary,
                                     )
                                 } else if (isCurrent && isPlaying) {
                                     Box(
                                         modifier = Modifier
                                             .size(6.dp)
                                             .clip(CircleShape)
-                                            .background(SonoraTextPrimary),
+                                            .background(SonoraPrimary),
                                     )
                                 }
                             }
