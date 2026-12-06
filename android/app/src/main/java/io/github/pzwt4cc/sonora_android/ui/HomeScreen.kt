@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -952,7 +951,7 @@ private fun QuickPicksSection(
     title: String? = null,
 ) {
     val strings = LocalAppStrings.current
-    val columns = remember(items) { items.chunked(4) }
+    val visibleItems = remember(items) { items.take(6) }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -966,13 +965,13 @@ private fun QuickPicksSection(
                 {
                     IconButton(
                         onClick = onShuffleClick,
-                        modifier = Modifier.size(28.dp),
+                        modifier = Modifier.size(32.dp),
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_sonora_refresh),
                             contentDescription = strings.shuffleMixDesc,
                             tint = SonoraTextSecondary,
-                            modifier = Modifier.size(15.dp),
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
@@ -981,85 +980,76 @@ private fun QuickPicksSection(
             },
         )
 
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = SonoraPopover,
+            border = BorderStroke(1.dp, SonoraBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp),
         ) {
-            itemsIndexed(columns) { colIndex, columnItems ->
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = SonoraPopover,
-                    border = BorderStroke(1.dp, SonoraBorder),
-                    modifier = if (columns.size == 1) {
-                        Modifier.fillParentMaxWidth()
-                    } else {
-                        Modifier.width(296.dp)
-                    },
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        columnItems.forEachIndexed { rowIndex, item ->
-                            val flatIndex = colIndex * 4 + rowIndex
-                            val isCurrent = nowPlayingId == item.id
-                            val isResolving = resolvingTrackId == item.id
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(if (isCurrent) SonoraTableActive else Color.Transparent)
-                                    .clickable { onItemClick(flatIndex) }
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                AlbumArt(
-                                    uri = item.artworkUri,
-                                    modifier = Modifier.size(40.dp),
-                                    cornerRadius = 6.dp,
-                                    iconSize = 18.dp,
-                                    isActive = isCurrent,
-                                )
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(1.dp),
-                                ) {
-                                    Text(
-                                        text = item.title,
-                                        fontSize = 13.sp,
-                                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = SonoraTextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = item.subtitle,
-                                        fontSize = 11.sp,
-                                        color = SonoraTextSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                if (isResolving) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(14.dp),
-                                        strokeWidth = 1.5.dp,
-                                        color = SonoraPrimary,
-                                    )
-                                } else if (isCurrent && isPlaying) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(SonoraPrimary),
-                                    )
-                                }
-                            }
-                            if (rowIndex < columnItems.lastIndex) {
-                                HorizontalDivider(
-                                    color = SonoraRowDivider,
-                                    thickness = 0.5.dp,
-                                    modifier = Modifier.padding(horizontal = 10.dp),
-                                )
-                            }
+            Column(modifier = Modifier.fillMaxWidth()) {
+                visibleItems.forEachIndexed { index, item ->
+                    val isCurrent = nowPlayingId == item.id
+                    val isResolving = resolvingTrackId == item.id
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .background(if (isCurrent) SonoraTableActive else Color.Transparent)
+                            .clickable { onItemClick(index) }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        AlbumArt(
+                            uri = item.artworkUri,
+                            modifier = Modifier.size(44.dp),
+                            cornerRadius = 6.dp,
+                            iconSize = 18.dp,
+                            isActive = isCurrent,
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = item.title,
+                                fontSize = 14.sp,
+                                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                                color = SonoraTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = item.subtitle,
+                                fontSize = 12.sp,
+                                color = SonoraTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
+                        if (isResolving) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 1.5.dp,
+                                color = SonoraPrimary,
+                            )
+                        } else if (isCurrent && isPlaying) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(SonoraPrimary),
+                            )
+                        }
+                    }
+                    if (index < visibleItems.lastIndex) {
+                        HorizontalDivider(
+                            color = SonoraRowDivider,
+                            thickness = 0.5.dp,
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                        )
                     }
                 }
             }
