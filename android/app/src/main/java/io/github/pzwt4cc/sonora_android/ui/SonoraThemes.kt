@@ -90,7 +90,7 @@ internal val SonoraDarkPalette = SonoraPalette(
     primary = Color(0xFFFAFAFA),
     onPrimary = Color(0xFF171717),
     progressBar = Color(0xFFF5F5F5),
-    tableActive = Color(0x331E40AF),
+    tableActive = Color(0x24FAFAFA),
     danger = Color(0xFF7F1D1D),
     isDark = true,
 )
@@ -108,7 +108,7 @@ internal val SonoraLightPalette = SonoraPalette(
     primary = Color(0xFF171717),
     onPrimary = Color(0xFFFAFAFA),
     progressBar = Color(0xFF262626),
-    tableActive = Color(0x1F2563EB),
+    tableActive = Color(0x14171717),
     danger = Color(0xFFB91C1C),
     isDark = false,
 )
@@ -500,7 +500,7 @@ internal fun isNeutralThemeId(themeId: String): Boolean =
         themeId == ThemeKindOption.Light.id
 
 internal fun normalizeThemeId(raw: String?): String = when {
-    raw == null -> ThemeKindOption.System.id
+    raw == null -> ThemeKindOption.Dark.id
     isNeutralThemeId(raw) -> raw
     BUNDLED_THEME_VARIANTS.any { it.id == raw } -> raw
     else -> ThemeKindOption.Dark.id

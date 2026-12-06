@@ -179,12 +179,16 @@ internal fun LibraryTabStrip(
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
-    val animatedIndex by animateFloatAsState(
-        targetValue = selectedTab.ordinal.toFloat(),
-        animationSpec = SonoraTabSpring,
-        label = "library_tab_indicator",
-    )
-    val currentProgress by rememberUpdatedState(pageProgressProvider ?: { animatedIndex })
+    val currentProgress by if (pageProgressProvider != null) {
+        rememberUpdatedState(pageProgressProvider)
+    } else {
+        val animatedIndex by animateFloatAsState(
+            targetValue = selectedTab.ordinal.toFloat(),
+            animationSpec = SonoraTabSpring,
+            label = "library_tab_indicator",
+        )
+        rememberUpdatedState { animatedIndex }
+    }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -625,7 +629,9 @@ internal fun PlaylistsTab(
             }
         } else {
             itemsIndexed(playlists, key = { _, item -> item.id }) { index, playlist ->
-                val resolved = resolvePlaylistTracks(playlist, trackByUri, trackById)
+                val resolved = remember(playlist.id, playlist.trackIds, trackByUri, trackById) {
+                    resolvePlaylistTracks(playlist, trackByUri, trackById)
+                }
                 val coverUri = resolved.firstOrNull()?.albumArtUri
                 Row(
                     modifier = Modifier

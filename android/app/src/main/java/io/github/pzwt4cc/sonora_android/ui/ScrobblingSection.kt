@@ -220,28 +220,31 @@ private fun ScrobbleServiceRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 38.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(
                     text = title,
-                    fontSize = 14.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Medium,
                     color = SonoraTextPrimary,
                 )
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
                         color = if (keyRefused) SonoraDanger else SonoraTextSecondary,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
@@ -264,15 +267,17 @@ private fun ScrobbleServiceRow(
             } else {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
+                        .heightIn(min = 38.dp)
+                        .clip(RoundedCornerShape(8.dp))
                         .background(SonoraSurface)
-                        .border(1.dp, SonoraBorder, RoundedCornerShape(6.dp))
+                        .border(1.dp, SonoraBorder, RoundedCornerShape(8.dp))
                         .clickable(onClick = onConnect)
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = connectLabel,
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                         color = SonoraTextPrimary,
                     )
@@ -284,16 +289,21 @@ private fun ScrobbleServiceRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
             ) {
-                Text(
-                    text = disconnectLabel,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = SonoraDanger,
+                Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
+                        .heightIn(min = 36.dp)
+                        .clip(RoundedCornerShape(6.dp))
                         .clickable(onClick = onDisconnect)
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                )
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = disconnectLabel,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = SonoraDanger,
+                    )
+                }
             }
         }
     }
@@ -638,15 +648,15 @@ private fun ScrobbleConnectDialog(
                 },
             ) {
                 Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = SonoraTextPrimary,
+                    shape = RoundedCornerShape(8.dp),
+                    color = SonoraPrimary,
                 ) {
                     Text(
                         text = s4.scrobbleConnect,
-                        fontSize = 13.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = SonoraBg,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        color = SonoraOnPrimary,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                     )
                 }
             }

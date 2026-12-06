@@ -11,6 +11,8 @@ import android.net.Uri
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -51,6 +53,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -122,6 +125,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import uniffi.sonora_ffi.RemoteAlbum
@@ -543,6 +549,174 @@ internal val SonoraTabSpring = spring<Float>(
     stiffness = Spring.StiffnessMediumLow,
 )
 
+internal class SmoothPagerTabSync(
+    val progressProvider: () -> Float,
+    val contentModifier: Modifier,
+)
+
+@Composable
+internal fun rememberSmoothPagerTabSync(
+    pagerState: PagerState,
+    selectedIndex: Int,
+    attached: Boolean,
+    onSettledIndex: (Int) -> Unit,
+    adjacentAnimationSpec: AnimationSpec<Float> = SonoraTabSpring,
+    farJumpDurationMillis: Int = 240,
+): SmoothPagerTabSync {
+    val density = LocalDensity.current
+    val farSlidePx = remember(density) { with(density) { 20.dp.toPx() } }
+    var wasAttached by remember { mutableStateOf(attached) }
+    var programmaticTarget by remember { mutableStateOf<Int?>(null) }
+    var isSnappingFarPage by remember { mutableStateOf(false) }
+    var overrideProgress by remember { mutableStateOf<Float?>(null) }
+    val contentAlpha = remember { Animatable(1f) }
+    val contentOffsetX = remember { Animatable(0f) }
+
+    val currentAttached by rememberUpdatedState(attached)
+    val currentSelectedIndex by rememberUpdatedState(selectedIndex)
+    val currentOnSettledIndex by rememberUpdatedState(onSettledIndex)
+
+    LaunchedEffect(selectedIndex, attached) {
+        val justAttached = attached && !wasAttached
+        wasAttached = attached
+        if (!attached) {
+            overrideProgress = null
+            contentAlpha.snapTo(1f)
+            contentOffsetX.snapTo(0f)
+            return@LaunchedEffect
+        }
+        if (justAttached) {
+            overrideProgress = null
+            contentAlpha.snapTo(1f)
+            contentOffsetX.snapTo(0f)
+            if (pagerState.currentPage != selectedIndex) {
+                programmaticTarget = selectedIndex
+                try {
+                    pagerState.scrollToPage(selectedIndex)
+                } finally {
+                    programmaticTarget = null
+                }
+            }
+            return@LaunchedEffect
+        }
+        val currentPage = pagerState.currentPage
+        if (pagerState.targetPage == selectedIndex && overrideProgress == null) {
+            return@LaunchedEffect
+        }
+        val distance = abs(selectedIndex - currentPage)
+        programmaticTarget = selectedIndex
+        try {
+            if (distance <= 1) {
+                overrideProgress = null
+                contentAlpha.snapTo(1f)
+                contentOffsetX.snapTo(0f)
+                pagerState.animateScrollToPage(
+                    page = selectedIndex,
+                    animationSpec = adjacentAnimationSpec,
+                )
+            } else {
+                val fromPos = overrideProgress
+                    ?: (currentPage + pagerState.currentPageOffsetFraction)
+                        .coerceIn(0f, (pagerState.pageCount - 1).coerceAtLeast(0).toFloat())
+                val dir = if (selectedIndex > currentPage) 1f else -1f
+                val indicatorAnim = Animatable(fromPos)
+                overrideProgress = fromPos
+                contentAlpha.snapTo(0.35f)
+                contentOffsetX.snapTo(dir * farSlidePx)
+                isSnappingFarPage = true
+                try {
+                    pagerState.scrollToPage(selectedIndex)
+                } finally {
+                    isSnappingFarPage = false
+                }
+                coroutineScope {
+                    launch {
+                        indicatorAnim.animateTo(
+                            targetValue = selectedIndex.toFloat(),
+                            animationSpec = tween(
+                                durationMillis = farJumpDurationMillis,
+                                easing = FastOutSlowInEasing,
+                            ),
+                        ) {
+                            overrideProgress = value
+                        }
+                    }
+                    launch {
+                        contentAlpha.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(
+                                durationMillis = 190,
+                                easing = FastOutSlowInEasing,
+                            ),
+                        )
+                    }
+                    launch {
+                        contentOffsetX.animateTo(
+                            targetValue = 0f,
+                            animationSpec = tween(
+                                durationMillis = 220,
+                                easing = FastOutSlowInEasing,
+                            ),
+                        )
+                    }
+                }
+                overrideProgress = null
+            }
+        } finally {
+            isSnappingFarPage = false
+            programmaticTarget = null
+            if (!currentAttached) {
+                overrideProgress = null
+                contentAlpha.snapTo(1f)
+                contentOffsetX.snapTo(0f)
+            }
+        }
+    }
+
+    LaunchedEffect(pagerState, attached) {
+        if (!attached) return@LaunchedEffect
+        snapshotFlow {
+            if (pagerState.isScrollInProgress) null else pagerState.settledPage
+        }
+            .distinctUntilChanged()
+            .drop(1)
+            .collect { settled ->
+                if (settled != null &&
+                    programmaticTarget == null &&
+                    settled != currentSelectedIndex
+                ) {
+                    currentOnSettledIndex(settled)
+                }
+            }
+    }
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collect { scrolling ->
+                if (scrolling && !isSnappingFarPage && overrideProgress != null) {
+                    overrideProgress = null
+                    contentAlpha.snapTo(1f)
+                    contentOffsetX.snapTo(0f)
+                }
+            }
+    }
+
+    val progressProvider = remember(pagerState) {
+        {
+            overrideProgress ?: (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+        }
+    }
+    val contentModifier = Modifier.graphicsLayer {
+        alpha = contentAlpha.value
+        translationX = contentOffsetX.value
+    }
+    return SmoothPagerTabSync(
+        progressProvider = progressProvider,
+        contentModifier = contentModifier,
+    )
+}
+
 internal fun Modifier.slidingTabIndicator(
     tabCount: Int,
     progressProvider: () -> Float,
@@ -576,12 +750,16 @@ private fun RemoteSearchFilterStrip(
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
-    val animatedIndex by animateFloatAsState(
-        targetValue = selectedTab.ordinal.toFloat(),
-        animationSpec = SonoraTabSpring,
-        label = "remote_search_tab_indicator",
-    )
-    val currentProgress by rememberUpdatedState(pageProgressProvider ?: { animatedIndex })
+    val currentProgress by if (pageProgressProvider != null) {
+        rememberUpdatedState(pageProgressProvider)
+    } else {
+        val animatedIndex by animateFloatAsState(
+            targetValue = selectedTab.ordinal.toFloat(),
+            animationSpec = SonoraTabSpring,
+            label = "remote_search_tab_indicator",
+        )
+        rememberUpdatedState { animatedIndex }
+    }
 
     Surface(
         modifier = modifier
@@ -686,46 +864,21 @@ internal fun RemoteLibraryContent(
         initialPage = selectedSearchTab.ordinal,
         pageCount = { RemoteSearchTab.entries.size },
     )
-    var wasPagerAttached by remember { mutableStateOf(pagerAttached) }
-    val currentSelectedSearchTab by rememberUpdatedState(selectedSearchTab)
-    val currentOnSelectSearchTab by rememberUpdatedState(onSelectSearchTab)
-
-    LaunchedEffect(selectedSearchTab, pagerAttached) {
-        val justAttached = pagerAttached && !wasPagerAttached
-        wasPagerAttached = pagerAttached
-        if (pagerAttached) {
-            if (justAttached) {
-                if (pagerState.currentPage != selectedSearchTab.ordinal) {
-                    pagerState.scrollToPage(selectedSearchTab.ordinal)
-                }
-            } else if (pagerState.targetPage != selectedSearchTab.ordinal) {
-                pagerState.animateScrollToPage(
-                    selectedSearchTab.ordinal,
-                    animationSpec = SonoraTabSpring,
-                )
-            }
-        }
-    }
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.targetPage }
-            .collect { target ->
-                val targetTab = RemoteSearchTab.entries.getOrNull(target) ?: return@collect
-                if (targetTab != currentSelectedSearchTab) {
-                    currentOnSelectSearchTab(targetTab)
-                }
-            }
-    }
-
-    val pagerProgressProvider = remember(pagerState) {
-        { pagerState.currentPage + pagerState.currentPageOffsetFraction }
-    }
+    val pagerSync = rememberSmoothPagerTabSync(
+        pagerState = pagerState,
+        selectedIndex = selectedSearchTab.ordinal,
+        attached = pagerAttached,
+        onSettledIndex = { idx ->
+            RemoteSearchTab.entries.getOrNull(idx)?.let(onSelectSearchTab)
+        },
+    )
 
     Column(modifier = Modifier.fillMaxSize()) {
         if (isSearchActive) {
             RemoteSearchFilterStrip(
                 selectedTab = selectedSearchTab,
                 onSelectTab = onSelectSearchTab,
-                pageProgressProvider = if (pagerAttached) pagerProgressProvider else null,
+                pageProgressProvider = if (pagerAttached) pagerSync.progressProvider else null,
                 modifier = Modifier.padding(top = topPadding),
             )
             HorizontalDivider(color = SonoraRowDivider, thickness = 0.5.dp)
@@ -799,8 +952,10 @@ internal fun RemoteLibraryContent(
             isSearchActive -> {
                 HorizontalPager(
                     state = pagerState,
-                    beyondViewportPageCount = RemoteSearchTab.entries.size - 1,
-                    modifier = Modifier.fillMaxSize(),
+                    beyondViewportPageCount = 1,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(pagerSync.contentModifier),
                 ) { page ->
                     when (RemoteSearchTab.entries[page]) {
                         RemoteSearchTab.Tracks -> {
@@ -1836,11 +1991,14 @@ internal fun AlbumArt(
             modifier = Modifier.size(iconSize),
         )
         if (uri != null) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
+            val request = remember(context, uri, crossfade) {
+                ImageRequest.Builder(context)
                     .data(uri)
                     .crossfade(crossfade)
-                    .build(),
+                    .build()
+            }
+            AsyncImage(
+                model = request,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
