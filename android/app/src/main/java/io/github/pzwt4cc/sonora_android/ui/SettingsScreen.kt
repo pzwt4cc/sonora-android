@@ -109,6 +109,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -554,11 +557,14 @@ internal fun SettingsScreen(
         onSettledIndex = { selectedTabIndex = it },
         adjacentAnimationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
     )
+    val density = LocalDensity.current
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val tabRowHorizontalPaddingPx = remember(density) { with(density) { 14.dp.toPx() } }
     val tabScrollState = rememberScrollState()
     var tabViewportWidthPx by remember { mutableIntStateOf(0) }
     val tabBounds = remember { mutableStateMapOf<Int, Pair<Int, Int>>() }
 
-    LaunchedEffect(pagerState, tabScrollState) {
+    LaunchedEffect(pagerState, tabScrollState, isRtl) {
         snapshotFlow {
             val pos = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
                 .coerceIn(0f, (SettingsTabItem.entries.size - 1).toFloat())
@@ -575,7 +581,12 @@ internal fun SettingsScreen(
                     val c0 = b0.first + b0.second / 2f
                     val c1 = b1.first + b1.second / 2f
                     val center = c0 + (c1 - c0) * (pos - i0)
-                    (center - viewport / 2f).roundToInt().coerceIn(0, maxScroll) to pagerState.isScrollInProgress
+                    val target = if (isRtl) {
+                        maxScroll + viewport / 2f - tabRowHorizontalPaddingPx - center
+                    } else {
+                        tabRowHorizontalPaddingPx + center - viewport / 2f
+                    }
+                    target.roundToInt().coerceIn(0, maxScroll) to pagerState.isScrollInProgress
                 } else {
                     null
                 }

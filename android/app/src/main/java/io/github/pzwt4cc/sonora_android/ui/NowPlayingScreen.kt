@@ -486,6 +486,7 @@ internal fun NowPlayingScreen(
     val dragYHolder = remember { FloatHolder() }
     val snapBackAnim = remember { Animatable(0f) }
     val coverFlightShape = remember { RoundedCornerShape(12.dp) }
+    val coverFlightCornerHolder = remember { FloatHolder() }
     LaunchedEffect(isOpen) {
         if (isOpen) {
             dismissStartDragY = 0f
@@ -1039,7 +1040,21 @@ internal fun NowPlayingScreen(
                                                 val s = flightScale * effectivePauseScale
                                                 scaleX = s
                                                 scaleY = s
-                                                shape = coverFlightShape
+                                                val miniCornerPx = 6.dp.toPx()
+                                                val fullCornerPx = 12.dp.toPx()
+                                                val unscaledCornerPx = if (canFly && p < 0.999f) {
+                                                    val visualCornerPx = miniCornerPx + (fullCornerPx - miniCornerPx) * p
+                                                    (visualCornerPx / flightScale.coerceAtLeast(0.05f))
+                                                        .coerceAtMost(size.minDimension * 0.5f)
+                                                } else {
+                                                    fullCornerPx
+                                                }
+                                                coverFlightCornerHolder.value = unscaledCornerPx
+                                                shape = if (canFly && p < 0.999f) {
+                                                    RoundedCornerShape(unscaledCornerPx)
+                                                } else {
+                                                    coverFlightShape
+                                                }
                                                 clip = true
                                                 if (canFly && p < 0.999f) {
                                                     val inv = 1f - p
@@ -1059,7 +1074,7 @@ internal fun NowPlayingScreen(
                                                 drawContent()
                                                 val p = expandProgressProvider().coerceIn(0f, 1f)
                                                 if (p > 0.02f) {
-                                                    val cornerPx = 12.dp.toPx()
+                                                    val cornerPx = coverFlightCornerHolder.value.takeIf { it > 0f } ?: 12.dp.toPx()
                                                     drawRoundRect(
                                                         color = SonoraTextPrimary.copy(alpha = 0.10f * p),
                                                         cornerRadius = CornerRadius(cornerPx, cornerPx),

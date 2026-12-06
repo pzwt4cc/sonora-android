@@ -107,6 +107,7 @@ import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import kotlin.math.abs
@@ -565,6 +566,7 @@ internal fun rememberSmoothPagerTabSync(
     farJumpDurationMillis: Int = 240,
 ): SmoothPagerTabSync {
     val density = LocalDensity.current
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val farSlidePx = remember(density) { with(density) { 20.dp.toPx() } }
     var wasAttached by remember { mutableStateOf(attached) }
     var programmaticTarget by remember { mutableStateOf<Int?>(null) }
@@ -619,7 +621,7 @@ internal fun rememberSmoothPagerTabSync(
                 val fromPos = overrideProgress
                     ?: (currentPage + pagerState.currentPageOffsetFraction)
                         .coerceIn(0f, (pagerState.pageCount - 1).coerceAtLeast(0).toFloat())
-                val dir = if (selectedIndex > currentPage) 1f else -1f
+                val dir = (if (selectedIndex > currentPage) 1f else -1f) * if (isRtl) -1f else 1f
                 val indicatorAnim = Animatable(fromPos)
                 overrideProgress = fromPos
                 contentAlpha.snapTo(0f)
