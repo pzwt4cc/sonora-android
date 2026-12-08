@@ -150,6 +150,7 @@ private const val KEY_PAUSE_ON_NOISY = "pause_on_noisy"
 private const val KEY_MUSIC_PROVIDER = "music_provider"
 private const val KEY_APP_LANGUAGE = "app_language"
 private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
+private const val KEY_PERMISSIONS_PROMPTED = "permissions_prompted"
 private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
 private const val KEY_LIKE_DEST_ID_PREFIX = "like_dest_id_"
 private const val KEY_LIKE_DEST_TITLE_PREFIX = "like_dest_title_"
@@ -485,6 +486,17 @@ internal object SonoraPrefs {
             editor.putString("$KEY_LIKE_DEST_TITLE_PREFIX$provider", playlistTitle ?: playlistId)
         }
         editor.apply()
+    }
+
+    fun hasPromptedPermissions(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_PERMISSIONS_PROMPTED, false)
+
+    fun markPermissionsPrompted(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_PERMISSIONS_PROMPTED, true)
+            .apply()
     }
 }
 

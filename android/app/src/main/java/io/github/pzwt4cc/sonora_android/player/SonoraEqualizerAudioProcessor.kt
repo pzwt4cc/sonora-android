@@ -1,5 +1,6 @@
 package io.github.pzwt4cc.sonora_android.player
 
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -35,11 +36,16 @@ internal class SonoraEqualizerAudioProcessor(
             else -> throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
         }
         encodingCode = code
-        eqAudioConfigure(
-            dataDir = dataDir,
-            sampleRate = inputAudioFormat.sampleRate.toUInt(),
-            channels = inputAudioFormat.channelCount.toUInt(),
-        )
+        runCatching {
+            eqAudioConfigure(
+                dataDir = dataDir,
+                sampleRate = inputAudioFormat.sampleRate.toUInt(),
+                channels = inputAudioFormat.channelCount.toUInt(),
+            )
+        }.onFailure { err ->
+            Log.e("SonoraEqProcessor", "eqAudioConfigure failed", err)
+            encodingCode = 0
+        }
         return inputAudioFormat
     }
 
@@ -53,23 +59,30 @@ internal class SonoraEqualizerAudioProcessor(
         out.flip()
         val code = encodingCode
         val channels = outputAudioFormat.channelCount
-        if (code != 0 && channels > 0 && out.isDirect && !eqAudioIsPassthrough()) {
-            val ptr = Pointer.nativeValue(Native.getDirectBufferPointer(out)).toULong()
-            eqAudioProcessPcmPtr(
-                ptr = ptr,
-                byteLen = remaining.toUInt(),
-                encoding = code.toUInt(),
-                channels = channels.toUInt(),
-            )
+        if (code != 0 && channels > 0 && out.isDirect) {
+            runCatching {
+                if (!eqAudioIsPassthrough()) {
+                    val ptr = Pointer.nativeValue(Native.getDirectBufferPointer(out)).toULong()
+                    eqAudioProcessPcmPtr(
+                        ptr = ptr,
+                        byteLen = remaining.toUInt(),
+                        encoding = code.toUInt(),
+                        channels = channels.toUInt(),
+                    )
+                }
+            }.onFailure { err ->
+                Log.e("SonoraEqProcessor", "eqAudioProcessPcmPtr failed", err)
+                encodingCode = 0
+            }
         }
     }
 
     override fun onFlush() {
-        eqAudioReset()
+        runCatching { eqAudioReset() }
     }
 
     override fun onReset() {
         encodingCode = 0
-        eqAudioReset()
+        runCatching { eqAudioReset() }
     }
 }

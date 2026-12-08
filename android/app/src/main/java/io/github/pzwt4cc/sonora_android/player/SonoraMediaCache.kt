@@ -39,7 +39,7 @@ private class DynamicLruCacheEvictor(initialMaxBytes: Long) : CacheEvictor {
     fun setMaxBytes(limitBytes: Long, cache: Cache?) {
         maxBytes.set(limitBytes.coerceAtLeast(1L))
         if (cache != null) {
-            evictCache(cache, 0L)
+            runCatching { evictCache(cache, 0L) }
         }
     }
 
@@ -49,35 +49,43 @@ private class DynamicLruCacheEvictor(initialMaxBytes: Long) : CacheEvictor {
 
     override fun onStartFile(cache: Cache, key: String, position: Long, length: Long) {
         if (length != -1L) {
-            evictCache(cache, length)
+            runCatching { evictCache(cache, length) }
         }
     }
 
     override fun onSpanAdded(cache: Cache, span: CacheSpan) {
-        synchronized(evictorLock) {
-            leastRecentlyUsed.add(span)
-            currentSize += span.length
+        runCatching {
+            synchronized(evictorLock) {
+                if (leastRecentlyUsed.add(span)) {
+                    currentSize += span.length
+                }
+            }
+            evictCache(cache, 0L)
         }
-        evictCache(cache, 0L)
     }
 
     override fun onSpanRemoved(cache: Cache, span: CacheSpan) {
-        synchronized(evictorLock) {
-            if (leastRecentlyUsed.remove(span)) {
-                currentSize = (currentSize - span.length).coerceAtLeast(0L)
+        runCatching {
+            synchronized(evictorLock) {
+                if (leastRecentlyUsed.remove(span)) {
+                    currentSize = (currentSize - span.length).coerceAtLeast(0L)
+                }
             }
         }
     }
 
     override fun onSpanTouched(cache: Cache, oldSpan: CacheSpan, newSpan: CacheSpan) {
-        synchronized(evictorLock) {
-            if (leastRecentlyUsed.remove(oldSpan)) {
-                currentSize = (currentSize - oldSpan.length).coerceAtLeast(0L)
+        runCatching {
+            synchronized(evictorLock) {
+                if (leastRecentlyUsed.remove(oldSpan)) {
+                    currentSize = (currentSize - oldSpan.length).coerceAtLeast(0L)
+                }
+                if (leastRecentlyUsed.add(newSpan)) {
+                    currentSize += newSpan.length
+                }
             }
-            leastRecentlyUsed.add(newSpan)
-            currentSize += newSpan.length
+            evictCache(cache, 0L)
         }
-        evictCache(cache, 0L)
     }
 
     private fun evictCache(cache: Cache, requiredSpace: Long) {
@@ -147,7 +155,8 @@ internal object SonoraMediaCache {
         initialCacheGb: Int,
     ): DataSource.Factory {
         keepTracks.set(initialKeepTracks)
-        val cache = getOrCreateCache(context, initialCacheGb)
+        val cache = runCatching { getOrCreateCache(context, initialCacheGb) }.getOrNull()
+            ?: return upstreamHttpFactory
         val cacheFactory = CacheDataSource.Factory()
             .setCache(cache)
             .setUpstreamDataSourceFactory(upstreamHttpFactory)

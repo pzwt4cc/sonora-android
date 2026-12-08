@@ -1,3 +1,4 @@
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
 -keep class uniffi.sonora_ffi.** { *; }
 -keep class com.sun.jna.** { *; }
 -keep class * implements com.sun.jna.Structure { *; }

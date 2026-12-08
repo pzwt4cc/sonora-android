@@ -30,6 +30,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -280,6 +281,13 @@ private fun audioPermission(): String =
         Manifest.permission.READ_MEDIA_AUDIO
     } else {
         Manifest.permission.READ_EXTERNAL_STORAGE
+    }
+
+private fun requiredPlayerPermissions(): Array<String> =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        arrayOf(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.READ_MEDIA_AUDIO)
+    } else {
+        arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
     }
 
 private fun LocalTrack.toMediaItem(): MediaItem =
@@ -801,26 +809,20 @@ private fun SonoraLibraryScreen(
         sortLocalPlaylists(matching, playlistSortOption)
     }
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        hasAudioPermission = granted
+    val permissionsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { _ ->
+        hasAudioPermission = ContextCompat.checkSelfPermission(context, permission) ==
+            PackageManager.PERMISSION_GRANTED
     }
 
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { _ -> }
-    var notificationPermissionRequested by remember { mutableStateOf(false) }
-
-    LaunchedEffect(isPlaying) {
-        if (isPlaying &&
-            !notificationPermissionRequested &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            notificationPermissionRequested = true
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    fun requestAllPlayerPermissionsNow() {
+        SonoraPrefs.markPermissionsPrompted(context)
+        val missing = requiredPlayerPermissions().filter { perm ->
+            ContextCompat.checkSelfPermission(context, perm) != PackageManager.PERMISSION_GRANTED
+        }.toTypedArray()
+        if (missing.isNotEmpty()) {
+            permissionsLauncher.launch(missing)
         }
     }
 
@@ -895,9 +897,9 @@ private fun SonoraLibraryScreen(
         }
     }
 
-    LaunchedEffect(settings.onboardingCompleted, settings.musicProvider) {
-        if (settings.onboardingCompleted && settings.musicProvider == PROVIDER_OFFLINE && !hasAudioPermission) {
-            permissionLauncher.launch(permission)
+    LaunchedEffect(settings.onboardingCompleted) {
+        if (settings.onboardingCompleted && !SonoraPrefs.hasPromptedPermissions(context)) {
+            requestAllPlayerPermissionsNow()
         }
     }
 
@@ -1634,8 +1636,9 @@ private fun SonoraLibraryScreen(
                                 runCatching { eqSetTrackLoudness(dataDir, loudness?.first, loudness?.second) }
                             }
                             attachedController?.let { mc ->
-                                if (mc.currentMediaItemIndex > 0) {
-                                    mc.removeMediaItems(0, mc.currentMediaItemIndex)
+                                val curIdx = mc.currentMediaItemIndex
+                                if (curIdx > 0 && curIdx <= mc.mediaItemCount) {
+                                    runCatching { mc.removeMediaItems(0, curIdx) }
                                 }
                             }
                             val cacheKey = "remote:${track.provider}:${track.id}"
@@ -1698,20 +1701,29 @@ private fun SonoraLibraryScreen(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                Log.e("SonoraPlayer", "Playback error: ${error.errorCodeName} (${error.errorCode})", error)
                 val track = activeRemoteQueue.getOrNull(activeRemoteIndex)
                 val retryKey = track?.let { "${it.provider}:${it.id}:$activeRemoteIndex" }
-                val isNetworkError = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+                val isRetryableError = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
                     error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                     error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
-                    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
-                if (retryKey != null && isNetworkError && lastAutoRetriedRemoteKey != retryKey) {
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_UNSPECIFIED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_REMOTE_ERROR ||
+                    error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT ||
+                    error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED
+                if (retryKey != null && isRetryableError && lastAutoRetriedRemoteKey != retryKey) {
                     lastAutoRetriedRemoteKey = retryKey
                     remoteRetryNonce++
                     return
                 }
+                val detail = error.cause?.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: error.localizedMessage
+                    ?: "Playback failed"
                 Toast.makeText(
                     context,
-                    error.localizedMessage ?: "Playback failed",
+                    detail,
                     Toast.LENGTH_SHORT,
                 ).show()
             }
@@ -2387,8 +2399,8 @@ private fun SonoraLibraryScreen(
         if (activeRemoteQueue.isEmpty()) return@LaunchedEffect
         val expectedCount = mc.currentMediaItemIndex + 1
         if (repeatMode == Player.REPEAT_MODE_ONE) {
-            if (mc.mediaItemCount > expectedCount) {
-                mc.removeMediaItems(expectedCount, mc.mediaItemCount)
+            if (expectedCount >= 0 && mc.mediaItemCount > expectedCount) {
+                runCatching { mc.removeMediaItems(expectedCount, mc.mediaItemCount) }
             }
             return@LaunchedEffect
         }
@@ -2396,24 +2408,36 @@ private fun SonoraLibraryScreen(
             activeRemoteIndex + 1 in activeRemoteQueue.indices -> activeRemoteIndex + 1
             repeatMode == Player.REPEAT_MODE_ALL && activeRemoteQueue.size > 1 -> 0
             else -> {
-                if (mc.mediaItemCount > expectedCount) {
-                    mc.removeMediaItems(expectedCount, mc.mediaItemCount)
+                if (expectedCount >= 0 && mc.mediaItemCount > expectedCount) {
+                    runCatching { mc.removeMediaItems(expectedCount, mc.mediaItemCount) }
                 }
                 return@LaunchedEffect
             }
         }
         val nextTrack = activeRemoteQueue[nextIdx]
-        if (mc.mediaItemCount > expectedCount) {
-            if (mc.getMediaItemAt(expectedCount).mediaId == nextTrack.id) {
+        if (expectedCount >= 0 && mc.mediaItemCount > expectedCount) {
+            val queuedNext = runCatching { mc.getMediaItemAt(expectedCount).mediaId }.getOrNull()
+            if (queuedNext == nextTrack.id) {
                 return@LaunchedEffect
             }
-            mc.removeMediaItems(expectedCount, mc.mediaItemCount)
+            runCatching { mc.removeMediaItems(expectedCount, mc.mediaItemCount) }
         }
         if (!isPlaying || resolvingRemoteTrackId != null) return@LaunchedEffect
         delay(1_500L)
         val built = runCatching { buildRemoteMediaItem(nextTrack) }.getOrNull() ?: return@LaunchedEffect
+        if (!isPlaying ||
+            resolvingRemoteTrackId != null ||
+            repeatMode == Player.REPEAT_MODE_ONE ||
+            activeRemoteQueue.getOrNull(nextIdx)?.id != nextTrack.id
+        ) {
+            return@LaunchedEffect
+        }
+        val currentExpected = mc.currentMediaItemIndex + 1
+        if (currentExpected <= 0 || mc.mediaItemCount != currentExpected) {
+            return@LaunchedEffect
+        }
         preloadedRemoteLoudness[nextTrack.id] = built.second to built.third
-        mc.addMediaItem(built.first)
+        runCatching { mc.addMediaItem(built.first) }
     }
 
     LaunchedEffect(remoteEndedNonce) {
@@ -2858,6 +2882,7 @@ private fun SonoraLibraryScreen(
         WelcomeScreen(
             dataDir = dataDir,
             onSelectOffline = {
+                requestAllPlayerPermissionsNow()
                 val updated = settings.copy(
                     musicProvider = PROVIDER_OFFLINE,
                     onboardingCompleted = true,
@@ -2866,6 +2891,7 @@ private fun SonoraLibraryScreen(
                 scope.launch(Dispatchers.IO) { SonoraPrefs.save(context, updated) }
             },
             onAuthenticated = { provider ->
+                requestAllPlayerPermissionsNow()
                 signedInProviders = signedInProviders + provider.slug
                 val updated = settings.copy(
                     musicProvider = provider.slug,
@@ -3212,7 +3238,7 @@ private fun SonoraLibraryScreen(
                                 HomeScreenContent(
                                     showingOnlineLibrary = isRemoteMode,
                                     hasAudioPermission = hasAudioPermission,
-                                    onGrantPermission = { permissionLauncher.launch(permission) },
+                                    onGrantPermission = { permissionsLauncher.launch(arrayOf(permission)) },
                                     recentLocalTracks = homeRecentLocalTracks,
                                     visibleLocalTracks = visibleTracks,
                                     localAlbums = albums,
@@ -3352,7 +3378,7 @@ private fun SonoraLibraryScreen(
                             } else if (isSearchFiltering && section == MainSection.Home) {
                                 if (!hasAudioPermission) {
                                     PermissionCard(
-                                        onGrantClick = { permissionLauncher.launch(permission) },
+                                        onGrantClick = { permissionsLauncher.launch(arrayOf(permission)) },
                                         modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = topBarHeightDp + 12.dp, bottom = 12.dp),
                                     )
                                 } else if (filteredTracks.isEmpty()) {
@@ -3411,7 +3437,7 @@ private fun SonoraLibraryScreen(
                                                 if (!hasAudioPermission) {
                                                     Box(modifier = Modifier.fillMaxSize()) {
                                                         PermissionCard(
-                                                            onGrantClick = { permissionLauncher.launch(permission) },
+                                                            onGrantClick = { permissionsLauncher.launch(arrayOf(permission)) },
                                                             modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = libraryTopPadding + 12.dp, bottom = 12.dp),
                                                         )
                                                     }
@@ -3504,7 +3530,7 @@ private fun SonoraLibraryScreen(
                                                 if (!hasAudioPermission) {
                                                     Box(modifier = Modifier.fillMaxSize()) {
                                                         PermissionCard(
-                                                            onGrantClick = { permissionLauncher.launch(permission) },
+                                                            onGrantClick = { permissionsLauncher.launch(arrayOf(permission)) },
                                                             modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = libraryTopPadding + 12.dp, bottom = 12.dp),
                                                         )
                                                     }
@@ -3539,7 +3565,7 @@ private fun SonoraLibraryScreen(
                                                 if (!hasAudioPermission) {
                                                     Box(modifier = Modifier.fillMaxSize()) {
                                                         PermissionCard(
-                                                            onGrantClick = { permissionLauncher.launch(permission) },
+                                                            onGrantClick = { permissionsLauncher.launch(arrayOf(permission)) },
                                                             modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = libraryTopPadding + 12.dp, bottom = 12.dp),
                                                         )
                                                     }
@@ -3734,7 +3760,7 @@ private fun SonoraLibraryScreen(
                                     if (hasAudioPermission) {
                                         localRefreshNonce++
                                     } else {
-                                        permissionLauncher.launch(permission)
+                                        permissionsLauncher.launch(arrayOf(permission))
                                     }
                                 }
                             },
@@ -3855,7 +3881,7 @@ private fun SonoraLibraryScreen(
                     if (hasAudioPermission) {
                         localRefreshNonce++
                     } else {
-                        permissionLauncher.launch(permission)
+                        permissionsLauncher.launch(arrayOf(permission))
                     }
                 },
                 onBack = { showSettings = false },

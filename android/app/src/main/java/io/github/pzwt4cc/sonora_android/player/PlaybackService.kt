@@ -18,6 +18,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -429,7 +430,17 @@ private class BitPerfectAudioTrackProvider(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             applyPreferredMixerAttributes(audioTrackConfig, audioAttributes)
         }
-        return delegate.getAudioTrack(audioTrackConfig, audioAttributes, audioSessionId)
+        return try {
+            delegate.getAudioTrack(audioTrackConfig, audioAttributes, audioSessionId)
+        } catch (err: RuntimeException) {
+            if (appliedDevice != null) {
+                Log.w("SonoraPlayback", "AudioTrack failed with bit-perfect mixer; falling back", err)
+                clearPreferredMixer()
+                delegate.getAudioTrack(audioTrackConfig, audioAttributes, audioSessionId)
+            } else {
+                throw err
+            }
+        }
     }
 
     @Synchronized
@@ -559,11 +570,17 @@ private class SonoraAudioSink(
             inputFormat.sampleRate > 0 &&
             configuredChannels > 0
         ) {
-            eqAudioConfigure(
-                dataDir = eqDataDir,
-                sampleRate = inputFormat.sampleRate.toUInt(),
-                channels = configuredChannels.toUInt(),
-            )
+            runCatching {
+                eqAudioConfigure(
+                    dataDir = eqDataDir,
+                    sampleRate = inputFormat.sampleRate.toUInt(),
+                    channels = configuredChannels.toUInt(),
+                )
+            }.onFailure { err ->
+                Log.e("SonoraPlayback", "eqAudioConfigure failed", err)
+                highResBypassedChain = false
+                configuredEncodingCode = 0
+            }
         }
     }
 
@@ -574,7 +591,11 @@ private class SonoraAudioSink(
     ): Boolean {
         val code = configuredEncodingCode
         val channels = configuredChannels
-        if (!highResBypassedChain || code == 0 || channels <= 0 || eqAudioIsPassthrough()) {
+        val isPassthrough = !highResBypassedChain ||
+            code == 0 ||
+            channels <= 0 ||
+            runCatching { eqAudioIsPassthrough() }.getOrDefault(true)
+        if (isPassthrough) {
             clearPendingBuffer()
             return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
         }
@@ -595,13 +616,23 @@ private class SonoraAudioSink(
             scratch.clear()
             scratch.put(buffer.duplicate())
             scratch.flip()
-            val ptr = Pointer.nativeValue(Native.getDirectBufferPointer(scratch)).toULong()
-            eqAudioProcessPcmPtr(
-                ptr = ptr,
-                byteLen = remaining.toUInt(),
-                encoding = code.toUInt(),
-                channels = channels.toUInt(),
-            )
+            val processed = runCatching {
+                val ptr = Pointer.nativeValue(Native.getDirectBufferPointer(scratch)).toULong()
+                eqAudioProcessPcmPtr(
+                    ptr = ptr,
+                    byteLen = remaining.toUInt(),
+                    encoding = code.toUInt(),
+                    channels = channels.toUInt(),
+                )
+            }.onFailure { err ->
+                Log.e("SonoraPlayback", "eqAudioProcessPcmPtr failed", err)
+                highResBypassedChain = false
+                configuredEncodingCode = 0
+                clearPendingBuffer()
+            }.isSuccess
+            if (!processed) {
+                return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+            }
             lastSourceBuffer = buffer
             lastSourcePos = pos
             lastSourceLimit = lim
@@ -619,7 +650,7 @@ private class SonoraAudioSink(
     override fun flush() {
         clearPendingBuffer()
         if (highResBypassedChain) {
-            eqAudioReset()
+            runCatching { eqAudioReset() }
         }
         super.flush()
     }
@@ -627,7 +658,7 @@ private class SonoraAudioSink(
     override fun reset() {
         clearPendingBuffer()
         if (highResBypassedChain) {
-            eqAudioReset()
+            runCatching { eqAudioReset() }
         }
         highResBypassedChain = false
         configuredEncodingCode = 0
@@ -713,6 +744,10 @@ private class HeaderAwareHttpDataSource(
     }
 
     override fun open(dataSpec: DataSpec): Long {
+        if (active != null) {
+            runCatching { active?.close() }
+            active = null
+        }
         val headers = headersForUri(dataSpec.uri)
         val userAgent = headers.entries
             .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
