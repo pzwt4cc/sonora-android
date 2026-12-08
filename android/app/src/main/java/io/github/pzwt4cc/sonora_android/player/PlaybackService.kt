@@ -533,10 +533,8 @@ private class SonoraAudioSink(
     private var configuredEncodingCode = 0
     private var configuredChannels = 0
     private var directScratch: ByteBuffer? = null
-    private var lastSourceBuffer: ByteBuffer? = null
-    private var lastSourcePos = -1
-    private var lastSourceLimit = -1
     private var pendingDirectBuffer: ByteBuffer? = null
+    private var pendingPassthrough = false
 
     override fun setPreferredDevice(audioDeviceInfo: AudioDeviceInfo?) {
         trackProvider.preferredDevice = audioDeviceInfo
@@ -589,6 +587,25 @@ private class SonoraAudioSink(
         presentationTimeUs: Long,
         encodedAccessUnitCount: Int,
     ): Boolean {
+        pendingDirectBuffer?.let { directOut ->
+            val consumed = super.handleBuffer(directOut, presentationTimeUs, encodedAccessUnitCount)
+            if (consumed) {
+                buffer.position(buffer.limit())
+                clearPendingBuffer()
+            }
+            return consumed
+        }
+        if (pendingPassthrough) {
+            val consumed = super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+            if (consumed) {
+                pendingPassthrough = false
+            }
+            return consumed
+        }
+        val remaining = buffer.remaining()
+        if (remaining == 0) {
+            return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+        }
         val code = configuredEncodingCode
         val channels = configuredChannels
         val isPassthrough = !highResBypassedChain ||
@@ -596,52 +613,42 @@ private class SonoraAudioSink(
             channels <= 0 ||
             runCatching { eqAudioIsPassthrough() }.getOrDefault(true)
         if (isPassthrough) {
-            clearPendingBuffer()
-            return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
-        }
-        val remaining = buffer.remaining()
-        if (remaining == 0) {
-            return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
-        }
-        val pos = buffer.position()
-        val lim = buffer.limit()
-        val directOut = if (pendingDirectBuffer != null &&
-            buffer === lastSourceBuffer &&
-            pos == lastSourcePos &&
-            lim == lastSourceLimit
-        ) {
-            pendingDirectBuffer!!
-        } else {
-            val scratch = ensureDirectScratch(remaining)
-            scratch.clear()
-            scratch.put(buffer.duplicate())
-            scratch.flip()
-            val processed = runCatching {
-                val ptr = Pointer.nativeValue(Native.getDirectBufferPointer(scratch)).toULong()
-                eqAudioProcessPcmPtr(
-                    ptr = ptr,
-                    byteLen = remaining.toUInt(),
-                    encoding = code.toUInt(),
-                    channels = channels.toUInt(),
-                )
-            }.onFailure { err ->
-                Log.e("SonoraPlayback", "eqAudioProcessPcmPtr failed", err)
-                highResBypassedChain = false
-                configuredEncodingCode = 0
-                clearPendingBuffer()
-            }.isSuccess
-            if (!processed) {
-                return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+            pendingPassthrough = true
+            val consumed = super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+            if (consumed) {
+                pendingPassthrough = false
             }
-            lastSourceBuffer = buffer
-            lastSourcePos = pos
-            lastSourceLimit = lim
-            pendingDirectBuffer = scratch
-            scratch
+            return consumed
         }
-        val consumed = super.handleBuffer(directOut, presentationTimeUs, encodedAccessUnitCount)
+        val scratch = ensureDirectScratch(remaining)
+        scratch.clear()
+        scratch.put(buffer.duplicate())
+        scratch.flip()
+        val processed = runCatching {
+            val ptr = Pointer.nativeValue(Native.getDirectBufferPointer(scratch)).toULong()
+            eqAudioProcessPcmPtr(
+                ptr = ptr,
+                byteLen = remaining.toUInt(),
+                encoding = code.toUInt(),
+                channels = channels.toUInt(),
+            )
+        }.onFailure { err ->
+            Log.e("SonoraPlayback", "eqAudioProcessPcmPtr failed", err)
+            highResBypassedChain = false
+            configuredEncodingCode = 0
+        }.isSuccess
+        if (!processed) {
+            pendingPassthrough = true
+            val consumed = super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+            if (consumed) {
+                pendingPassthrough = false
+            }
+            return consumed
+        }
+        pendingDirectBuffer = scratch
+        val consumed = super.handleBuffer(scratch, presentationTimeUs, encodedAccessUnitCount)
         if (consumed) {
-            buffer.position(lim)
+            buffer.position(buffer.limit())
             clearPendingBuffer()
         }
         return consumed
@@ -683,10 +690,8 @@ private class SonoraAudioSink(
     }
 
     private fun clearPendingBuffer() {
-        lastSourceBuffer = null
-        lastSourcePos = -1
-        lastSourceLimit = -1
         pendingDirectBuffer = null
+        pendingPassthrough = false
     }
 }
 
