@@ -20,7 +20,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -434,6 +437,10 @@ private fun ScrobbleConnectDialog(
                                 loadUrl(authWebUrl.orEmpty())
                             }
                         },
+                        onRelease = { view ->
+                            view.stopLoading()
+                            view.destroy()
+                        },
                     )
                 }
             },
@@ -464,7 +471,9 @@ private fun ScrobbleConnectDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 380.dp),
+                    .imePadding()
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 when (serviceId) {

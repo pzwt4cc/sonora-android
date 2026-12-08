@@ -830,12 +830,15 @@ fn listenbrainz_api(acc: &StoredScrobbleAccount) -> &str {
     }
 }
 
+const LB_LOOKUP_BUDGET: Duration = Duration::from_secs(10);
+
 fn listenbrainz_now_playing(
     client: &reqwest::blocking::Client,
     acc: &StoredScrobbleAccount,
     play: &PlayRecord,
 ) -> Result<(), SendError> {
-    let payload = json!([listenbrainz_entry(play, false)]);
+    let identity = mb_identify(client, play);
+    let payload = json!([listenbrainz_entry(play, false, identity.as_ref())]);
     listenbrainz_submit(client, acc, "playing_now", payload)
 }
 
@@ -844,12 +847,23 @@ fn listenbrainz_scrobble(
     acc: &StoredScrobbleAccount,
     plays: &[PlayRecord],
 ) -> Result<(), SendError> {
+    let deadline = Instant::now() + LB_LOOKUP_BUDGET;
     let kind = if plays.len() == 1 { "single" } else { "import" };
-    let payload: Vec<Value> = plays.iter().map(|p| listenbrainz_entry(p, true)).collect();
+    let payload: Vec<Value> = plays
+        .iter()
+        .map(|p| {
+            let identity = if Instant::now() < deadline {
+                mb_identify(client, p)
+            } else {
+                mb_known(p)
+            };
+            listenbrainz_entry(p, true, identity.as_ref())
+        })
+        .collect();
     listenbrainz_submit(client, acc, kind, Value::Array(payload))
 }
 
-fn listenbrainz_entry(play: &PlayRecord, timed: bool) -> Value {
+fn listenbrainz_entry(play: &PlayRecord, timed: bool, identity: Option<&MbIdentity>) -> Value {
     let version = env!("CARGO_PKG_VERSION");
     let mut info = json!({
         "media_player": "Sonora",
@@ -859,6 +873,21 @@ fn listenbrainz_entry(play: &PlayRecord, timed: bool) -> Value {
     });
     if play.duration_secs > 0 {
         info["duration_ms"] = json!(play.duration_secs.saturating_mul(1000));
+    }
+    if let Some(isrc) = identity
+        .and_then(|id| id.isrc.as_deref())
+        .or_else(|| play.isrc.as_deref().filter(|s| !s.is_empty()))
+    {
+        info["isrc"] = json!(isrc);
+    }
+    if let Some(id) = identity {
+        info["recording_mbid"] = json!(id.recording);
+        if let Some(rel) = id.release.as_deref() {
+            info["release_mbid"] = json!(rel);
+        }
+        if let Some(artist) = id.artist.as_deref() {
+            info["artist_mbids"] = json!([artist]);
+        }
     }
     let mut metadata = json!({
         "artist_name": play.artist,
@@ -1318,6 +1347,22 @@ struct MbIdentity {
     release: Option<String>,
     artist: Option<String>,
     isrc: Option<String>,
+}
+
+fn mb_known(play: &PlayRecord) -> Option<MbIdentity> {
+    let key = MbKey {
+        artist: play.artist.clone(),
+        title: play.title.clone(),
+        album: play.album.clone(),
+        isrc: play.isrc.clone(),
+        seconds: play.duration_secs,
+    };
+    if let Ok(cache) = MB_CACHE.get_or_init(|| Mutex::new(VecDeque::new())).lock()
+        && let Some((_, known)) = cache.iter().find(|(k, _)| k == &key)
+    {
+        return known.clone();
+    }
+    None
 }
 
 fn mb_identify(client: &reqwest::blocking::Client, play: &PlayRecord) -> Option<MbIdentity> {

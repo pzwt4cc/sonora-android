@@ -9,6 +9,7 @@ import androidx.media3.common.util.UnstableApi
 import com.sun.jna.Native
 import com.sun.jna.Pointer
 import uniffi.sonora_ffi.eqAudioConfigure
+import uniffi.sonora_ffi.eqAudioIsPassthrough
 import uniffi.sonora_ffi.eqAudioProcessPcmPtr
 import uniffi.sonora_ffi.eqAudioReset
 import java.nio.ByteBuffer
@@ -52,7 +53,7 @@ internal class SonoraEqualizerAudioProcessor(
         out.flip()
         val code = encodingCode
         val channels = outputAudioFormat.channelCount
-        if (code != 0 && channels > 0 && out.isDirect) {
+        if (code != 0 && channels > 0 && out.isDirect && !eqAudioIsPassthrough()) {
             val ptr = Pointer.nativeValue(Native.getDirectBufferPointer(out)).toULong()
             eqAudioProcessPcmPtr(
                 ptr = ptr,

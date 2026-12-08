@@ -3,7 +3,8 @@ use std::fs::File;
 use std::io::{BufReader, Read as _, Seek as _, SeekFrom};
 use std::ops::Range;
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
@@ -228,6 +229,23 @@ struct Query<'a> {
 }
 
 static HTTP_CLIENT: OnceLock<Option<reqwest::blocking::Client>> = OnceLock::new();
+static LYRICS_CACHE: OnceLock<Mutex<Option<(PathBuf, Cache)>>> = OnceLock::new();
+
+fn open_lyrics_cache(dir: &Path) -> Cache {
+    let path = dir.join("cache.sqlite");
+    let cell = LYRICS_CACHE.get_or_init(|| Mutex::new(None));
+    let mut guard = cell
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match guard.as_ref() {
+        Some((cached_path, cached)) if *cached_path == path => cached.clone(),
+        _ => {
+            let created = Cache::at(path.clone());
+            *guard = Some((path, created.clone()));
+            created
+        }
+    }
+}
 
 fn http_client() -> Option<&'static reqwest::blocking::Client> {
     HTTP_CLIENT
@@ -350,7 +368,7 @@ pub fn fetch_lyrics_with_options(
         &online_providers,
         request.word_synced_first,
     );
-    let cache = cache_dir.map(|dir| Cache::at(dir.join("cache.sqlite")));
+    let cache = cache_dir.map(open_lyrics_cache);
 
     let cached_online = if let Some(cache) = &cache
         && let Ok(Some(json)) = cache.lyrics(&key, LYRICS_CACHE_VERSION)
@@ -2260,13 +2278,15 @@ fn parse_ttml(xml: &str) -> Option<(Vec<LyricsLine>, bool, bool)> {
         Some((secs.max(0.0) * 1000.0).round() as u64)
     }
 
-    fn joined_words(words: &[LyricsWord]) -> String {
-        words
-            .iter()
-            .map(|w| w.text.as_str())
-            .collect::<String>()
-            .trim()
-            .to_owned()
+    fn joined_words(words: &mut [LyricsWord]) -> String {
+        if let Some(first) = words.first_mut() {
+            first.text = first.text.trim_start().to_owned();
+        }
+        if let Some(last) = words.last_mut() {
+            let kept = last.text.trim_end().len();
+            last.text.truncate(kept);
+        }
+        words.iter().map(|w| w.text.as_str()).collect()
     }
 
     fn parse_word(span: Node<'_, '_>) -> Option<LyricsWord> {
@@ -2277,7 +2297,7 @@ fn parse_ttml(xml: &str) -> Option<(Vec<LyricsLine>, bool, bool)> {
             .filter(Node::is_text)
             .filter_map(|n| n.text())
             .collect();
-        (!text.trim().is_empty()).then_some(LyricsWord {
+        Some(LyricsWord {
             start_ms,
             end_ms,
             text,
@@ -2285,8 +2305,8 @@ fn parse_ttml(xml: &str) -> Option<(Vec<LyricsLine>, bool, bool)> {
     }
 
     fn parse_lane(span: Node<'_, '_>) -> Option<LyricsLane> {
-        let (words, _) = parse_sung(span);
-        let text = joined_words(&words);
+        let (mut words, _) = parse_sung(span);
+        let text = joined_words(&mut words);
         if text.is_empty() {
             return None;
         }
@@ -2318,7 +2338,16 @@ fn parse_ttml(xml: &str) -> Option<(Vec<LyricsLine>, bool, bool)> {
             match role(child) {
                 Some(BACKGROUND) => lanes.extend(parse_lane(child)),
                 Some(r) if ASIDES.contains(&r) => {}
-                _ if child.has_attribute("begin") => words.extend(parse_word(child)),
+                _ if child.has_attribute("begin") => {
+                    let Some(word) = parse_word(child) else {
+                        continue;
+                    };
+                    match (word.text.trim().is_empty(), words.last_mut()) {
+                        (false, _) => words.push(word),
+                        (true, Some(previous)) => previous.text.push_str(&word.text),
+                        (true, None) => {}
+                    }
+                }
                 _ => {
                     let (inner, mut nested) = parse_sung(child);
                     words.extend(inner);
@@ -2364,11 +2393,11 @@ fn parse_ttml(xml: &str) -> Option<(Vec<LyricsLine>, bool, bool)> {
         .descendants()
         .filter(|n| named(*n, "p"))
         .filter_map(|p| {
-            let (words, secondary_lines) = parse_sung(p);
+            let (mut words, secondary_lines) = parse_sung(p);
             let text = if words.is_empty() {
                 parse_spoken(p)
             } else {
-                joined_words(&words)
+                joined_words(&mut words)
             };
             if text.is_empty() && secondary_lines.is_empty() {
                 return None;

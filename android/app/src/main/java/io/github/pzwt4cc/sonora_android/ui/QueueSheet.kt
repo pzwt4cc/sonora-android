@@ -31,14 +31,22 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -103,7 +111,8 @@ internal fun QueueOverlay(
             .fillMaxSize()
             .background(SonoraBg)
             .statusBarsPadding()
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
     ) {
         Row(
             modifier = Modifier
@@ -273,6 +282,7 @@ internal fun QueueOverlay(
                 itemsIndexed(
                     upcomingItems,
                     key = { idx, item -> "upcoming_${item.queueIndex}_${item.id}_$idx" },
+                    contentType = { _, _ -> "queue_upcoming_row" },
                 ) { idx, item ->
                     val canMoveUp = idx > 0
                     val canMoveDown = idx < upcomingItems.lastIndex
@@ -413,6 +423,7 @@ internal fun QueueOverlay(
                         itemsIndexed(
                             upNextTracks,
                             key = { idx, tr -> "similar_${tr.provider}_${tr.id}_$idx" },
+                            contentType = { _, _ -> "queue_similar_row" },
                         ) { idx, track ->
                             val artworkUri = remember(track.artworkUrl) {
                                 track.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse)
@@ -519,7 +530,10 @@ internal fun RemoteTrackActionsDialog(
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 DialogActionRow(
@@ -749,7 +763,10 @@ internal fun AudioOutputDialog(
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutputDeviceChoiceRow(
@@ -923,7 +940,8 @@ internal fun DownloadsOverlay(
             .fillMaxSize()
             .background(SonoraBg)
             .statusBarsPadding()
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
     ) {
         Row(
             modifier = Modifier

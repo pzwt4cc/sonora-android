@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
+use std::ops::RangeInclusive;
 
 use lofty::config::WriteOptions;
 use lofty::file::{AudioFile as _, FileType, TaggedFileExt as _};
@@ -83,7 +84,7 @@ pub(crate) fn read_audio_tags_fd_impl(fd: i32) -> Result<AudioTags, SonoraError>
         year: tag
             .date()
             .filter(|date| date.year > 0)
-            .map(|date| date.year.to_string())
+            .map(|date| date.to_string())
             .unwrap_or_default(),
         genre: text(tag.genre()),
         composer: held(tag, ItemKey::Composer),
@@ -118,9 +119,17 @@ pub(crate) fn write_audio_tags_fd_impl(fd: i32, tags: AudioTags) -> Result<(), S
             reason: "this file format does not support tags".to_string(),
         });
     }
+    let prev_date = tagged
+        .primary_tag()
+        .or_else(|| tagged.first_tag())
+        .and_then(|tag| tag.date())
+        .filter(|date| date.year > 0)
+        .map(|date| date.to_string())
+        .unwrap_or_default();
+    let date_changed = prev_date != tags.year;
     for kind in kinds {
         if let Some(tag) = tagged.tag_mut(kind) {
-            apply_tags(tag, &tags);
+            apply_tags(tag, &tags, date_changed);
         }
     }
     let stacked = matches!(tagged.file_type(), FileType::Mpeg | FileType::Aac);
@@ -142,7 +151,7 @@ pub(crate) fn write_audio_tags_fd_impl(fd: i32, tags: AudioTags) -> Result<(), S
     Ok(())
 }
 
-fn apply_tags(tag: &mut Tag, tags: &AudioTags) {
+fn apply_tags(tag: &mut Tag, tags: &AudioTags, date_changed: bool) {
     set(tag, ItemKey::TrackTitle, &tags.title);
     set_artists(tag, &tags.artists);
     set(tag, ItemKey::AlbumTitle, &tags.album);
@@ -157,7 +166,9 @@ fn apply_tags(tag: &mut Tag, tags: &AudioTags) {
     counted(tag, ItemKey::TrackTotal, &tags.track_total);
     counted(tag, ItemKey::DiscNumber, &tags.disc_number);
     counted(tag, ItemKey::DiscTotal, &tags.disc_total);
-    set_year(tag, &tags.year);
+    if date_changed {
+        set_date(tag, &tags.year);
+    }
 }
 
 fn leads_with_id3v23(file: &mut File) -> bool {
@@ -216,26 +227,37 @@ fn id3v2_len(bytes: &[u8]) -> Option<usize> {
     Some(10 + size + footer).filter(|len| *len <= bytes.len())
 }
 
-fn set_year(tag: &mut Tag, value: &str) {
-    let wanted = parse_year(value);
-    if wanted == tag.date().map(|date| date.year) {
+fn set_date(tag: &mut Tag, value: &str) {
+    let wanted = match value.trim().is_empty() {
+        true => None,
+        false => match parse_date(value) {
+            Some(date) => Some(date),
+            None => return,
+        },
+    };
+    if wanted == tag.date().filter(|date| date.year > 0) {
         return;
     }
     match wanted {
-        Some(year) => tag.set_date(Timestamp {
-            year,
-            month: None,
-            day: None,
-            hour: None,
-            minute: None,
-            second: None,
-        }),
+        Some(date) => tag.set_date(date),
         None => tag.remove_date(),
     }
 }
 
-fn parse_year(value: &str) -> Option<u16> {
-    value.trim().parse().ok().filter(|year| *year > 0)
+fn parse_date(value: &str) -> Option<Timestamp> {
+    let value = value.trim();
+    let date = value.parse::<Timestamp>().ok()?;
+    let fits = |field: Option<u8>, range: RangeInclusive<u8>| {
+        field.is_none_or(|field| range.contains(&field))
+    };
+    (date.year > 0
+        && date.to_string() == value
+        && fits(date.month, 1..=12)
+        && fits(date.day, 1..=31)
+        && fits(date.hour, 0..=23)
+        && fits(date.minute, 0..=59)
+        && fits(date.second, 0..=59))
+    .then_some(date)
 }
 
 fn text(value: Option<Cow<'_, str>>) -> String {
@@ -377,7 +399,7 @@ mod tests {
         let mut tags = read_audio_tags_fd_impl(ro_fd).unwrap();
         assert_eq!(tags.title, "Old Title");
         assert_eq!(tags.artists, vec!["Old Artist"]);
-        assert_eq!(tags.year, "2020");
+        assert_eq!(tags.year, "2020-01-02");
 
         tags.title = "New Title".to_string();
         tags.artists = vec!["Artist A".to_string(), "Artist B".to_string()];
@@ -397,7 +419,7 @@ mod tests {
         assert_eq!(reread.artists, vec!["Artist A", "Artist B"]);
         assert_eq!(reread.album, "New Album");
         assert_eq!(reread.genre, "Electronic");
-        assert_eq!(reread.year, "2020");
+        assert_eq!(reread.year, "2020-01-02");
 
         let _ = std::fs::remove_file(&path);
     }

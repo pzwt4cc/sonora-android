@@ -384,16 +384,19 @@ internal fun HomeScreenContent(
             }
 
             if (quickPicks.isNotEmpty()) {
-                item(key = "home_remote_picks") {
-                    QuickPicksSection(
-                        items = quickPicks.map { tr ->
+                item(key = "home_remote_picks", contentType = "home_picks") {
+                    val quickPickItems = remember(quickPicks) {
+                        quickPicks.map { tr ->
                             HomePickItem(
                                 id = tr.id,
                                 title = tr.title,
                                 subtitle = if (tr.album.isNotBlank()) "${tr.artist} · ${tr.album}" else tr.artist,
                                 artworkUri = tr.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse),
                             )
-                        },
+                        }
+                    }
+                    QuickPicksSection(
+                        items = quickPickItems,
                         nowPlayingId = nowPlayingId,
                         isPlaying = isPlaying,
                         resolvingTrackId = resolvingTrackId,
@@ -474,17 +477,20 @@ internal fun HomeScreenContent(
         }
 
         if (downloadedRemoteTracks.isNotEmpty()) {
-            item(key = "home_local_downloaded_remote") {
-                QuickPicksSection(
-                    title = s2.groupDownloads,
-                    items = downloadedRemoteTracks.map { tr ->
+            item(key = "home_local_downloaded_remote", contentType = "home_picks") {
+                val downloadedPickItems = remember(downloadedRemoteTracks) {
+                    downloadedRemoteTracks.map { tr ->
                         HomePickItem(
                             id = tr.id,
                             title = tr.title,
                             subtitle = if (tr.album.isNotBlank()) "${tr.artist} · ${tr.album}" else tr.artist,
                             artworkUri = tr.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse),
                         )
-                    },
+                    }
+                }
+                QuickPicksSection(
+                    title = s2.groupDownloads,
+                    items = downloadedPickItems,
                     nowPlayingId = nowPlayingId,
                     isPlaying = isPlaying,
                     resolvingTrackId = resolvingTrackId,
@@ -635,7 +641,7 @@ private fun PinnedRemoteShelf(
             contentPadding = PaddingValues(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(playlists, key = { "pin_pl:${it.provider}:${it.id}" }) { playlist ->
+            items(playlists, key = { "pin_pl:${it.provider}:${it.id}" }, contentType = { "shelf_card" }) { playlist ->
                 val artworkUri = remember(playlist.artworkUrl) {
                     playlist.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse)
                 }
@@ -652,7 +658,7 @@ private fun PinnedRemoteShelf(
                     onUnpinClick = { onUnpinPlaylist(playlist) },
                 )
             }
-            items(albums, key = { "pin_al:${it.provider}:${it.id}" }) { album ->
+            items(albums, key = { "pin_al:${it.provider}:${it.id}" }, contentType = { "shelf_card" }) { album ->
                 val artworkUri = remember(album.artworkUrl) {
                     album.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse)
                 }
@@ -697,7 +703,7 @@ private fun PinnedLocalShelf(
             contentPadding = PaddingValues(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(playlists, key = { "pin_local_pl:${it.id}" }) { playlist ->
+            items(playlists, key = { "pin_local_pl:${it.id}" }, contentType = { "shelf_card" }) { playlist ->
                 val resolved = resolvePlaylistTracks(playlist, trackByUri, trackById)
                 ShelfSquareCard(
                     title = playlist.name,
@@ -707,7 +713,7 @@ private fun PinnedLocalShelf(
                     onUnpinClick = { onUnpinPlaylist(playlist) },
                 )
             }
-            items(albums, key = { "pin_local_al:${it.key}" }) { album ->
+            items(albums, key = { "pin_local_al:${it.key}" }, contentType = { "shelf_card" }) { album ->
                 ShelfSquareCard(
                     title = album.title,
                     subtitle = album.artist.ifBlank { strings.albumDetailTitle },
@@ -752,7 +758,7 @@ private fun RemotePlaylistsShelf(
             contentPadding = PaddingValues(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(playlists, key = { "${it.provider}:${it.id}" }) { playlist ->
+            items(playlists, key = { "${it.provider}:${it.id}" }, contentType = { "shelf_card" }) { playlist ->
                 val artworkUri = remember(playlist.artworkUrl) {
                     playlist.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse)
                 }
@@ -796,7 +802,7 @@ private fun LocalPlaylistsShelf(
             contentPadding = PaddingValues(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(playlists, key = { it.id }) { playlist ->
+            items(playlists, key = { it.id }, contentType = { "shelf_card" }) { playlist ->
                 val resolved = resolvePlaylistTracks(playlist, trackByUri, trackById)
                 ShelfSquareCard(
                     title = playlist.name,
@@ -845,6 +851,7 @@ private fun ShelfSquareCard(
                     cornerRadius = 8.dp,
                     iconSize = 28.dp,
                     isActive = false,
+                    imageSizePx = 512,
                 )
                 if (onUnpinClick != null) {
                     Box(
@@ -1077,7 +1084,7 @@ private fun LocalAlbumsShelf(
             contentPadding = PaddingValues(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(albums, key = { it.key }) { album ->
+            items(albums, key = { it.key }, contentType = { "shelf_card" }) { album ->
                 ShelfSquareCard(
                     title = album.title,
                     subtitle = album.artist,
@@ -1104,7 +1111,7 @@ private fun RemoteAlbumsShelf(
             contentPadding = PaddingValues(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(albums, key = { it.key }) { album ->
+            items(albums, key = { it.key }, contentType = { "shelf_card" }) { album ->
                 ShelfSquareCard(
                     title = album.title,
                     subtitle = album.artist,

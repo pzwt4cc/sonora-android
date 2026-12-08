@@ -28,15 +28,21 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -98,12 +104,21 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 import uniffi.sonora_ffi.EqFilterRecord
 import uniffi.sonora_ffi.EqPresetItem
 import uniffi.sonora_ffi.EqResponsePoint
@@ -161,6 +176,18 @@ private const val METER_RANGE_MIN = -48f
 private const val METER_RANGE_MAX = 6f
 private const val SLIGHT_OVERLOAD_DB = 0.05
 
+private val EqFfiDispatcher = Executors.newSingleThreadExecutor { runnable ->
+    Thread(runnable, "sonora-eq-ffi").apply { isDaemon = true }
+}.asCoroutineDispatcher()
+private val EqWatchScope = CoroutineScope(SupervisorJob() + EqFfiDispatcher)
+
+private data class PendingGraphMove(
+    val index: Int,
+    val frequencyHz: Double,
+    val targetDb: Double,
+    val firstStep: Boolean,
+)
+
 private val FILTER_KIND_IDS = listOf(
     "peak",
     "low-shelf",
@@ -189,6 +216,7 @@ internal fun EqualizerScreen(
     dataDir: String,
     onBack: () -> Unit,
     onStateUpdated: ((Boolean) -> Unit)? = null,
+    isPlaying: Boolean = true,
 ) {
     val context = LocalContext.current
     val appStrings = LocalAppStrings.current
@@ -246,14 +274,34 @@ internal fun EqualizerScreen(
         selectedNodeIndex = null
     }
 
-    DisposableEffect(dataDir) {
-        eqSetAnalyzerWatching(dataDir, true)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isLifecycleStarted by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            isLifecycleStarted = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val analyzerActive = isPlaying && isLifecycleStarted
+
+    DisposableEffect(dataDir, analyzerActive) {
+        if (analyzerActive) {
+            EqWatchScope.launch { runCatching { eqSetAnalyzerWatching(dataDir, true) } }
+        }
         onDispose {
-            eqSetAnalyzerWatching(dataDir, false)
+            EqWatchScope.launch { runCatching { eqSetAnalyzerWatching(dataDir, false) } }
         }
     }
 
-    LaunchedEffect(dataDir) {
+    LaunchedEffect(dataDir, analyzerActive) {
+        if (!analyzerActive) {
+            analyzerHolder.pushSample(emptyList(), 0L)
+            meter = EqMeterSnapshot(-120f, -120f, null, false)
+            return@LaunchedEffect
+        }
         while (isActive) {
             val polled = withContext(Dispatchers.IO) {
                 eqGetAnalyzerLevels(dataDir) to eqPollMeter(dataDir)
@@ -304,7 +352,8 @@ internal fun EqualizerScreen(
                 onClick = {},
             )
             .statusBarsPadding()
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
@@ -369,6 +418,12 @@ internal fun EqualizerScreen(
             HorizontalDivider(color = SonoraRowDivider, thickness = 1.dp)
 
             if (current != null) {
+                val pendingGraphMove = remember { AtomicReference<PendingGraphMove?>(null) }
+                var graphDragJob by remember { mutableStateOf<Job?>(null) }
+                val pendingToneGlide = remember { AtomicReference<Pair<Double, Double>?>(null) }
+                var toneDragJob by remember { mutableStateOf<Job?>(null) }
+                val pendingPreampDrag = remember { AtomicReference<Double?>(null) }
+                var preampDragJob by remember { mutableStateOf<Job?>(null) }
                 val activeSpan = if (isDraggingGraph) lockedGraphSpan else current.recommendedSpan
                 Column(
                     modifier = Modifier
@@ -537,6 +592,7 @@ internal fun EqualizerScreen(
                                 enabled = current.enabled,
                                 eqStrings = eqStrings,
                                 analyzerHolder = analyzerHolder,
+                                analyzerActive = analyzerActive,
                                 onSelectNode = { idx ->
                                     selectedNodeIndex = idx
                                 },
@@ -546,32 +602,61 @@ internal fun EqualizerScreen(
                                     isDraggingGraph = true
                                 },
                                 onDragMove = { idx, freqHz, targetDb, firstStep ->
-                                    val updated = eqMoveGraphNode(
-                                        dataDir = dataDir,
-                                        index = idx.toUInt(),
-                                        frequencyHz = freqHz,
-                                        targetDb = targetDb,
-                                        span = lockedGraphSpan,
-                                        recordHistory = firstStep,
-                                        persist = false,
+                                    val prev = pendingGraphMove.getAndSet(
+                                        PendingGraphMove(idx, freqHz, targetDb, firstStep),
                                     )
-                                    applyState(updated)
+                                    if (firstStep && prev != null && !prev.firstStep) {
+                                        // Preserve recordHistory=true if coalescing skipped the first frame.
+                                        pendingGraphMove.compareAndSet(
+                                            PendingGraphMove(idx, freqHz, targetDb, false),
+                                            PendingGraphMove(idx, freqHz, targetDb, true),
+                                        )
+                                    }
+                                    if (graphDragJob?.isActive != true) {
+                                        graphDragJob = scope.launch {
+                                            while (true) {
+                                                val req = pendingGraphMove.getAndSet(null) ?: break
+                                                val updated = withContext(EqFfiDispatcher) {
+                                                    runCatching {
+                                                        eqMoveGraphNode(
+                                                            dataDir = dataDir,
+                                                            index = req.index.toUInt(),
+                                                            frequencyHz = req.frequencyHz,
+                                                            targetDb = req.targetDb,
+                                                            span = lockedGraphSpan,
+                                                            recordHistory = req.firstStep,
+                                                            persist = false,
+                                                        )
+                                                    }.getOrNull()
+                                                }
+                                                if (updated != null) {
+                                                    applyState(updated)
+                                                }
+                                            }
+                                        }
+                                    }
                                 },
                                 onDragEnd = { idx, lastFreqHz, lastTargetDb ->
                                     isDraggingGraph = false
+                                    pendingGraphMove.set(null)
                                     scope.launch {
-                                        val updated = withContext(Dispatchers.IO) {
-                                            eqMoveGraphNode(
-                                                dataDir = dataDir,
-                                                index = idx.toUInt(),
-                                                frequencyHz = lastFreqHz,
-                                                targetDb = lastTargetDb,
-                                                span = lockedGraphSpan,
-                                                recordHistory = false,
-                                                persist = true,
-                                            )
+                                        graphDragJob?.join()
+                                        val updated = withContext(EqFfiDispatcher) {
+                                            runCatching {
+                                                eqMoveGraphNode(
+                                                    dataDir = dataDir,
+                                                    index = idx.toUInt(),
+                                                    frequencyHz = lastFreqHz,
+                                                    targetDb = lastTargetDb,
+                                                    span = lockedGraphSpan,
+                                                    recordHistory = false,
+                                                    persist = true,
+                                                )
+                                            }.getOrNull()
                                         }
-                                        applyState(updated)
+                                        if (updated != null) {
+                                            applyState(updated)
+                                        }
                                     }
                                 },
                                 modifier = Modifier
@@ -591,24 +676,47 @@ internal fun EqualizerScreen(
                             state = current,
                             eqStrings = eqStrings,
                             onGlideTone = { b, t ->
-                                val next = eqSetTone(
-                                    dataDir = dataDir,
-                                    bass = b,
-                                    treble = t,
-                                    glide = true,
-                                    persist = false,
-                                )
-                                applyState(next)
+                                pendingToneGlide.set(b to t)
+                                if (toneDragJob?.isActive != true) {
+                                    toneDragJob = scope.launch {
+                                        while (true) {
+                                            val req = pendingToneGlide.getAndSet(null) ?: break
+                                            val next = withContext(EqFfiDispatcher) {
+                                                runCatching {
+                                                    eqSetTone(
+                                                        dataDir = dataDir,
+                                                        bass = req.first,
+                                                        treble = req.second,
+                                                        glide = true,
+                                                        persist = false,
+                                                    )
+                                                }.getOrNull()
+                                            }
+                                            if (next != null) {
+                                                applyState(next)
+                                            }
+                                        }
+                                    }
+                                }
                             },
                             onCommitTone = { b, t ->
-                                runAsync {
-                                    eqSetTone(
-                                        dataDir = dataDir,
-                                        bass = b,
-                                        treble = t,
-                                        glide = false,
-                                        persist = true,
-                                    )
+                                pendingToneGlide.set(null)
+                                scope.launch {
+                                    toneDragJob?.join()
+                                    val next = withContext(EqFfiDispatcher) {
+                                        runCatching {
+                                            eqSetTone(
+                                                dataDir = dataDir,
+                                                bass = b,
+                                                treble = t,
+                                                glide = false,
+                                                persist = true,
+                                            )
+                                        }.getOrNull()
+                                    }
+                                    if (next != null) {
+                                        applyState(next)
+                                    }
                                 }
                             },
                         )
@@ -617,8 +725,10 @@ internal fun EqualizerScreen(
                             state = current,
                             eqStrings = eqStrings,
                             onSetAuto = { auto ->
+                                pendingPreampDrag.set(null)
                                 scope.launch {
-                                    val result = withContext(Dispatchers.IO) {
+                                    preampDragJob?.join()
+                                    val result = withContext(EqFfiDispatcher) {
                                         runCatching {
                                             eqSetPreamp(dataDir, auto, current.manualPreampDb)
                                         }
@@ -627,11 +737,21 @@ internal fun EqualizerScreen(
                                 }
                             },
                             onDragManual = { db ->
-                                val next = runCatching {
-                                    eqSetPreamp(dataDir, false, db)
-                                }.getOrNull()
-                                if (next != null) {
-                                    applyState(next)
+                                pendingPreampDrag.set(db)
+                                if (preampDragJob?.isActive != true) {
+                                    preampDragJob = scope.launch {
+                                        while (true) {
+                                            val targetDb = pendingPreampDrag.getAndSet(null) ?: break
+                                            val next = withContext(EqFfiDispatcher) {
+                                                runCatching {
+                                                    eqSetPreamp(dataDir, false, targetDb)
+                                                }.getOrNull()
+                                            }
+                                            if (next != null) {
+                                                applyState(next)
+                                            }
+                                        }
+                                    }
                                 }
                             },
                             onEditManualNumber = {
@@ -1061,6 +1181,7 @@ private fun EqualizerResponseCanvas(
     enabled: Boolean,
     eqStrings: EqStrings,
     analyzerHolder: AnalyzerRenderHolder,
+    analyzerActive: Boolean,
     onSelectNode: (Int?) -> Unit,
     onDragStart: (Int) -> Unit,
     onDragMove: (Int, Double, Double, Boolean) -> Unit,
@@ -1069,15 +1190,30 @@ private fun EqualizerResponseCanvas(
 ) {
     var analyzerTick by remember { mutableLongStateOf(0L) }
     val spectrumPath = remember { Path() }
+    val linePath = remember { Path() }
+    val fillPath = remember { Path() }
+    val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f) }
+    val freqTicks = remember {
+        doubleArrayOf(31.25, 62.5, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0)
+    }
+    val labelFreqs = remember {
+        listOf(20.0 to "20", 100.0 to "100", 1000.0 to "1k", 10000.0 to "10k", 20000.0 to "20k")
+    }
 
-    LaunchedEffect(analyzerHolder) {
+    LaunchedEffect(analyzerHolder, analyzerActive) {
+        if (!analyzerActive) {
+            analyzerTick++
+            return@LaunchedEffect
+        }
         while (isActive) {
+            var changed = false
             withFrameNanos { nowNanos ->
-                if (analyzerHolder.step(nowNanos)) {
+                changed = analyzerHolder.step(nowNanos)
+                if (changed) {
                     analyzerTick = nowNanos
                 }
             }
-            if (!analyzerHolder.hasData()) {
+            if (!changed) {
                 delay(48L)
             }
         }
@@ -1209,7 +1345,6 @@ private fun EqualizerResponseCanvas(
                 return topPad + plotH * 0.5f - t * (plotH * 0.5f)
             }
 
-            val freqTicks = listOf(31.25, 62.5, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0)
             for (f in freqTicks) {
                 val x = freqToX(f)
                 drawLine(
@@ -1242,7 +1377,6 @@ private fun EqualizerResponseCanvas(
                 }
             }
 
-            val labelFreqs = listOf(20.0 to "20", 100.0 to "100", 1000.0 to "1k", 10000.0 to "10k", 20000.0 to "20k")
             for ((f, label) in labelFreqs) {
                 val x = freqToX(f)
                 labelPaint.textAlign = when (f) {
@@ -1306,7 +1440,7 @@ private fun EqualizerResponseCanvas(
                 start = Offset(leftPad, preampY),
                 end = Offset(leftPad + plotW, preampY),
                 strokeWidth = 1.dp.toPx(),
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f),
+                pathEffect = dashEffect,
             )
             drawContext.canvas.nativeCanvas.drawText(
                 formatSignedDb(state.resolvedPreampDb, eqStrings.unitDb),
@@ -1318,8 +1452,8 @@ private fun EqualizerResponseCanvas(
             val points = state.responsePoints
             if (points.size >= 2) {
                 val strokeColor = if (enabled) SonoraTextPrimary else SonoraTextMuted
-                val linePath = Path()
-                val fillPath = Path()
+                linePath.reset()
+                fillPath.reset()
                 val zeroY = dbToY(0.0)
                 points.forEachIndexed { idx, pt ->
                     val x = freqToX(pt.frequency)
@@ -2345,7 +2479,9 @@ private fun ProfileNameDialog(
                 shape = RoundedCornerShape(8.dp),
                 color = SonoraSurface,
                 border = BorderStroke(1.dp, SonoraBorder),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .imePadding(),
             ) {
                 Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                     if (text.isEmpty()) {
@@ -2406,7 +2542,13 @@ private fun FilterKindDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 for (kindId in FILTER_KIND_IDS) {
                     val selected = kindId == selectedKindId
                     Surface(
@@ -2481,7 +2623,9 @@ private fun NumberInputDialog(
                 shape = RoundedCornerShape(8.dp),
                 color = SonoraSurface,
                 border = BorderStroke(1.dp, SonoraBorder),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .imePadding(),
             ) {
                 Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                     BasicTextField(
@@ -2491,7 +2635,7 @@ private fun NumberInputDialog(
                         textStyle = TextStyle(color = SonoraTextPrimary, fontSize = 15.sp),
                         cursorBrush = SolidColor(SonoraTextPrimary),
                         keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Decimal,
+                            keyboardType = KeyboardType.Text,
                             imeAction = ImeAction.Done,
                         ),
                         keyboardActions = KeyboardActions(onDone = { submit() }),

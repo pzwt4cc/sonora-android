@@ -43,6 +43,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -50,10 +52,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -126,13 +131,18 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicReference
 import uniffi.sonora_ffi.LyricsData
 import uniffi.sonora_ffi.LyricsQueryRequest
 import uniffi.sonora_ffi.LyricsWord
@@ -417,6 +427,7 @@ internal fun NowPlayingScreen(
     lyricsProviderOrder: List<String> = DEFAULT_LYRICS_PROVIDERS,
     enabledLyricsProviders: Set<String> = DEFAULT_LYRICS_PROVIDERS.toSet(),
     isOpen: Boolean = true,
+    isObscured: Boolean = false,
     expandProgressProvider: () -> Float = { 1f },
     miniArtBounds: Rect? = null,
     showLyrics: Boolean = false,
@@ -496,9 +507,9 @@ internal fun NowPlayingScreen(
         }
     }
 
-    DisposableEffect(view, keepScreenOn, isOpen) {
+    DisposableEffect(view, keepScreenOn, isOpen, isObscured) {
         val previous = view.keepScreenOn
-        if (keepScreenOn && isOpen) {
+        if (keepScreenOn && isOpen && !isObscured) {
             view.keepScreenOn = true
         }
         onDispose {
@@ -742,7 +753,7 @@ internal fun NowPlayingScreen(
                         AsyncImage(
                             model = ImageRequest.Builder(context)
                                 .data(artworkUri)
-                                .size(128)
+                                .size(64)
                                 .build(),
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
@@ -811,7 +822,7 @@ internal fun NowPlayingScreen(
                 NowPlayingVisualizer(
                     dataDir = dataDir,
                     style = resolvedVisualizerStyle,
-                    isOpen = isOpen,
+                    isOpen = isOpen && !isObscured,
                     isPlaying = isPlaying,
                     accentColor = accentColor,
                     modifier = Modifier
@@ -839,6 +850,7 @@ internal fun NowPlayingScreen(
                 }
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                 .padding(horizontal = 24.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -1090,6 +1102,7 @@ internal fun NowPlayingScreen(
                                             iconSize = 84.dp,
                                             isActive = true,
                                             crossfade = false,
+                                            imageSizePx = 1024,
                                         )
                                     }
                                 }
@@ -2266,19 +2279,47 @@ private fun NowPlayingVisualizer(
     val linePath = remember { Path() }
     val fillPath = remember { Path() }
     val wavePoints = remember { ArrayList<Offset>(36) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isLifecycleStarted by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            isLifecycleStarted = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val listenActive = active && isPlaying && isLifecycleStarted
+    val latestBandsRef = remember { AtomicReference<uniffi.sonora_ffi.EqSpectrumFrame?>(null) }
 
-    DisposableEffect(dataDir, active) {
-        if (active) {
+    DisposableEffect(dataDir, listenActive) {
+        if (listenActive) {
             AudioRouteMonitor.syncVolume()
             runCatching { eqSetSpectrumListening(dataDir, true) }
         }
         onDispose {
+            latestBandsRef.set(null)
             runCatching { eqSetSpectrumListening(dataDir, false) }
         }
     }
 
-    LaunchedEffect(dataDir, active, isPlaying) {
-        val showNow = active && isPlaying
+    LaunchedEffect(dataDir, listenActive) {
+        if (!listenActive) {
+            latestBandsRef.set(null)
+            return@LaunchedEffect
+        }
+        while (true) {
+            val fetched = withContext(Dispatchers.IO) {
+                runCatching { eqGetSpectrumBands(dataDir) }.getOrNull()
+            }
+            latestBandsRef.set(fetched)
+            delay(32L)
+        }
+    }
+
+    LaunchedEffect(dataDir, active, isPlaying, isLifecycleStarted) {
+        val showNow = active && isPlaying && isLifecycleStarted
         if (!showNow && presence <= 0.002f) {
             leftBands.fill(0f)
             rightBands.fill(0f)
@@ -2306,7 +2347,7 @@ private fun NowPlayingVisualizer(
                 } else {
                     presence + presDiff * ratePresence
                 }
-                val raw = if (active) runCatching { eqGetSpectrumBands(dataDir) }.getOrNull() else null
+                val raw = if (showNow) latestBandsRef.get() else null
                 var maxShown = 0f
                 for (i in 0 until 32) {
                     val rawL = ((raw?.left?.getOrNull(i) ?: 0f) * 0.92f).coerceIn(0f, 0.94f)

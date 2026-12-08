@@ -22,6 +22,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
@@ -52,15 +53,17 @@ import com.sun.jna.Native
 import com.sun.jna.Pointer
 import uniffi.sonora_ffi.deezerDecryptStripes
 import uniffi.sonora_ffi.eqAudioConfigure
+import uniffi.sonora_ffi.eqAudioIsPassthrough
 import uniffi.sonora_ffi.eqAudioProcessPcmPtr
 import uniffi.sonora_ffi.eqAudioReset
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Collections
 import java.util.concurrent.Callable
+import java.util.concurrent.CopyOnWriteArraySet
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -70,9 +73,101 @@ internal sealed interface SleepTimerMode {
     data object EndOfTrack : SleepTimerMode
 }
 
+internal interface RemoteTransportDelegate {
+    fun hasRemoteQueue(): Boolean
+    fun canSkipNext(): Boolean
+    fun canSkipPrevious(): Boolean
+    fun isRemoteShuffleEnabled(): Boolean
+    fun onSkipNext()
+    fun onSkipPrevious()
+    fun onToggleShuffle()
+}
+
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
+    private var exoPlayer: ExoPlayer? = null
+    private var sessionPlayer: SonoraSessionPlayer? = null
     private var mediaSession: MediaSession? = null
+    private var bitmapLoader: SonoraBitmapLoader? = null
+
+    private inner class SonoraSessionPlayer(delegate: Player) : ForwardingPlayer(delegate) {
+        private val sessionListeners = CopyOnWriteArraySet<Player.Listener>()
+
+        override fun addListener(listener: Player.Listener) {
+            sessionListeners.add(listener)
+            super.addListener(listener)
+        }
+
+        override fun removeListener(listener: Player.Listener) {
+            sessionListeners.remove(listener)
+            super.removeListener(listener)
+        }
+
+        override fun getAvailableCommands(): Player.Commands {
+            val base = super.getAvailableCommands()
+            val remote = remoteTransportDelegate?.takeIf { it.hasRemoteQueue() } ?: return base
+            val builder = base.buildUpon()
+            if (remote.canSkipNext()) {
+                builder.add(COMMAND_SEEK_TO_NEXT).add(COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+            } else {
+                builder.remove(COMMAND_SEEK_TO_NEXT).remove(COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+            }
+            if (remote.canSkipPrevious()) {
+                builder.add(COMMAND_SEEK_TO_PREVIOUS).add(COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+            }
+            builder.add(COMMAND_SET_SHUFFLE_MODE)
+            return builder.build()
+        }
+
+        override fun isCommandAvailable(command: Int): Boolean =
+            availableCommands.contains(command)
+
+        override fun hasNextMediaItem(): Boolean =
+            remoteTransportDelegate?.takeIf { it.hasRemoteQueue() }?.canSkipNext()
+                ?: super.hasNextMediaItem()
+
+        override fun hasPreviousMediaItem(): Boolean =
+            remoteTransportDelegate?.takeIf { it.hasRemoteQueue() }?.canSkipPrevious()
+                ?: super.hasPreviousMediaItem()
+
+        override fun seekToNext() {
+            val remote = remoteTransportDelegate?.takeIf { it.hasRemoteQueue() }
+            if (remote != null) remote.onSkipNext() else super.seekToNext()
+        }
+
+        override fun seekToNextMediaItem() {
+            val remote = remoteTransportDelegate?.takeIf { it.hasRemoteQueue() }
+            if (remote != null) remote.onSkipNext() else super.seekToNextMediaItem()
+        }
+
+        override fun seekToPrevious() {
+            val remote = remoteTransportDelegate?.takeIf { it.hasRemoteQueue() }
+            if (remote != null) remote.onSkipPrevious() else super.seekToPrevious()
+        }
+
+        override fun seekToPreviousMediaItem() {
+            val remote = remoteTransportDelegate?.takeIf { it.hasRemoteQueue() }
+            if (remote != null) remote.onSkipPrevious() else super.seekToPreviousMediaItem()
+        }
+
+        override fun getShuffleModeEnabled(): Boolean =
+            remoteTransportDelegate?.takeIf { it.hasRemoteQueue() }?.isRemoteShuffleEnabled()
+                ?: super.getShuffleModeEnabled()
+
+        override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) {
+            val remote = remoteTransportDelegate?.takeIf { it.hasRemoteQueue() }
+            if (remote != null) remote.onToggleShuffle() else super.setShuffleModeEnabled(shuffleModeEnabled)
+        }
+
+        fun notifyRemoteStateChanged() {
+            val cmds = availableCommands
+            val shuf = shuffleModeEnabled
+            sessionListeners.forEach { listener ->
+                listener.onAvailableCommandsChanged(cmds)
+                listener.onShuffleModeEnabledChanged(shuf)
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -117,7 +212,8 @@ class PlaybackService : MediaSessionService() {
         val player = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setAudioAttributes(audioAttributes, true)
-            .setHandleAudioBecomingNoisy(true)
+            .setHandleAudioBecomingNoisy(prefs.pauseOnNoisy)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
 
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
@@ -173,14 +269,19 @@ class PlaybackService : MediaSessionService() {
             },
         )
 
-        mediaSession = MediaSession.Builder(this, player)
+        val loader = SonoraBitmapLoader(this)
+        bitmapLoader = loader
+        exoPlayer = player
+        val wrappedPlayer = SonoraSessionPlayer(player)
+        sessionPlayer = wrappedPlayer
+        mediaSession = MediaSession.Builder(this, wrappedPlayer)
             .setSessionActivity(sessionActivity)
-            .setBitmapLoader(SonoraBitmapLoader(this))
+            .setBitmapLoader(loader)
             .build()
         activeInstance = this
         AudioRouteMonitor.onPreferredDeviceLost = {
             mainHandler.post {
-                (activeInstance?.mediaSession?.player as? ExoPlayer)?.setPreferredAudioDevice(null)
+                activeInstance?.exoPlayer?.setPreferredAudioDevice(null)
             }
         }
         AudioRouteMonitor.preferredDeviceId.value?.let { id ->
@@ -206,30 +307,59 @@ class PlaybackService : MediaSessionService() {
             AudioRouteMonitor.onPreferredDeviceLost = null
         }
         cancelSleepTimer()
-        AudioRouteMonitor.stop()
         mediaSession?.run {
             player.release()
             release()
         }
         mediaSession = null
+        sessionPlayer = null
+        exoPlayer = null
+        bitmapLoader?.shutdown()
+        bitmapLoader = null
         super.onDestroy()
     }
 
     companion object {
-        private val streamHeaders = ConcurrentHashMap<String, Map<String, String>>()
+        private val streamHeaders: MutableMap<String, Map<String, String>> =
+            Collections.synchronizedMap(
+                object : LinkedHashMap<String, Map<String, String>>(128, 0.75f, true) {
+                    override fun removeEldestEntry(
+                        eldest: MutableMap.MutableEntry<String, Map<String, String>>?,
+                    ): Boolean = size > 128
+                },
+            )
         private val mainHandler = Handler(Looper.getMainLooper())
         private val _sleepTimerMode = MutableStateFlow<SleepTimerMode>(SleepTimerMode.Off)
         internal val sleepTimerMode: StateFlow<SleepTimerMode> = _sleepTimerMode.asStateFlow()
         private val sleepStoppedByEndOfTrack = AtomicBoolean(false)
         @Volatile
         private var activeInstance: PlaybackService? = null
+        @Volatile
+        private var remoteTransportDelegate: RemoteTransportDelegate? = null
         private var sleepRunnable: Runnable? = null
+
+        internal fun setRemoteTransportDelegate(delegate: RemoteTransportDelegate?) {
+            remoteTransportDelegate = delegate
+            notifyRemoteTransportChanged()
+        }
+
+        fun notifyRemoteTransportChanged() {
+            mainHandler.post {
+                activeInstance?.sessionPlayer?.notifyRemoteStateChanged()
+            }
+        }
 
         fun registerStreamHeaders(url: String, headers: Map<String, String>) {
             if (headers.isEmpty()) {
                 streamHeaders.remove(url)
             } else {
                 streamHeaders[url] = headers.toMap()
+            }
+        }
+
+        fun setHandleAudioBecomingNoisy(enabled: Boolean) {
+            mainHandler.post {
+                activeInstance?.exoPlayer?.setHandleAudioBecomingNoisy(enabled)
             }
         }
 
@@ -268,7 +398,7 @@ class PlaybackService : MediaSessionService() {
             val effectiveId = if (info != null) deviceId else null
             AudioRouteMonitor.setPreferredDeviceId(effectiveId)
             mainHandler.post {
-                (activeInstance?.mediaSession?.player as? ExoPlayer)?.setPreferredAudioDevice(info)
+                activeInstance?.exoPlayer?.setPreferredAudioDevice(info)
             }
         }
 
@@ -444,7 +574,8 @@ private class SonoraAudioSink(
     ): Boolean {
         val code = configuredEncodingCode
         val channels = configuredChannels
-        if (!highResBypassedChain || code == 0 || channels <= 0) {
+        if (!highResBypassedChain || code == 0 || channels <= 0 || eqAudioIsPassthrough()) {
+            clearPendingBuffer()
             return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
         }
         val remaining = buffer.remaining()
@@ -553,6 +684,10 @@ private class SonoraBitmapLoader(
         }
         return delegate.loadBitmap(uri)
     }
+
+    fun shutdown() {
+        executor.shutdown()
+    }
 }
 
 @OptIn(UnstableApi::class)
@@ -564,7 +699,7 @@ private class HeaderAwareHttpDataSource(
     private var deezerKey: String? = null
     private var deezerOffset: Long = 0L
     private var deezerSkipBytes: Int = 0
-    private val rawBuf = ByteArray(DEEZER_BLOCK * 16)
+    private var rawBuf: ByteArray? = null
     private var rawBufLen: Int = 0
     private var clearQueue = ByteArray(0)
     private var clearPos: Int = 0
@@ -592,20 +727,23 @@ private class HeaderAwareHttpDataSource(
                 !it.equals(DEEZER_KEY_HEADER, ignoreCase = true)
         }
 
-        val factory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(15_000)
-            .apply {
-                if (userAgent != null) {
-                    setUserAgent(userAgent)
+        val dataSource = if (userAgent == null && extraProperties.isEmpty()) {
+            defaultHttpFactory.createDataSource()
+        } else {
+            DefaultHttpDataSource.Factory()
+                .setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(15_000)
+                .setReadTimeoutMs(15_000)
+                .apply {
+                    if (userAgent != null) {
+                        setUserAgent(userAgent)
+                    }
+                    if (extraProperties.isNotEmpty()) {
+                        setDefaultRequestProperties(extraProperties)
+                    }
                 }
-                if (extraProperties.isNotEmpty()) {
-                    setDefaultRequestProperties(extraProperties)
-                }
-            }
-
-        val dataSource = factory.createDataSource()
+                .createDataSource()
+        }
         listeners.forEach { dataSource.addTransferListener(it) }
         active = dataSource
 
@@ -623,6 +761,9 @@ private class HeaderAwareHttpDataSource(
             return dataSource.open(dataSpec)
         }
 
+        if (rawBuf == null) {
+            rawBuf = ByteArray(DEEZER_BLOCK * 16)
+        }
         val alignedPos = (dataSpec.position / DEEZER_BLOCK.toLong()) * DEEZER_BLOCK.toLong()
         val skip = (dataSpec.position - alignedPos).toInt()
         val upstreamLen = if (dataSpec.length == C.LENGTH_UNSET.toLong()) {
@@ -653,15 +794,16 @@ private class HeaderAwareHttpDataSource(
         val key = deezerKey ?: return ds.read(buffer, offset, length)
         if (length == 0) return 0
         if (remainingLength == 0L) return C.RESULT_END_OF_INPUT
+        val buf = rawBuf ?: ByteArray(DEEZER_BLOCK * 16).also { rawBuf = it }
 
         while (clearPos >= clearEnd) {
             if (eofReached) return C.RESULT_END_OF_INPUT
-            val space = rawBuf.size - rawBufLen
-            val n = ds.read(rawBuf, rawBufLen, space)
+            val space = buf.size - rawBufLen
+            val n = ds.read(buf, rawBufLen, space)
             if (n == C.RESULT_END_OF_INPUT) {
                 eofReached = true
                 if (rawBufLen > 0) {
-                    val tail = rawBuf.copyOf(rawBufLen)
+                    val tail = buf.copyOf(rawBufLen)
                     val decrypted = deezerDecryptStripes(
                         key,
                         (deezerOffset / DEEZER_BLOCK.toLong()).toULong(),
@@ -684,7 +826,7 @@ private class HeaderAwareHttpDataSource(
                 rawBufLen += n
                 val completeBytes = (rawBufLen / DEEZER_BLOCK) * DEEZER_BLOCK
                 if (completeBytes > 0) {
-                    val chunk = rawBuf.copyOfRange(0, completeBytes)
+                    val chunk = buf.copyOfRange(0, completeBytes)
                     val decrypted = deezerDecryptStripes(
                         key,
                         (deezerOffset / DEEZER_BLOCK.toLong()).toULong(),
@@ -692,7 +834,7 @@ private class HeaderAwareHttpDataSource(
                     )
                     val leftover = rawBufLen - completeBytes
                     if (leftover > 0) {
-                        System.arraycopy(rawBuf, completeBytes, rawBuf, 0, leftover)
+                        System.arraycopy(buf, completeBytes, buf, 0, leftover)
                     }
                     rawBufLen = leftover
                     deezerOffset += completeBytes.toLong()
@@ -739,5 +881,9 @@ private class HeaderAwareHttpDataSource(
     companion object {
         private const val DEEZER_BLOCK = 2048
         private const val DEEZER_KEY_HEADER = "X-Sonora-Deezer-Key"
+        private val defaultHttpFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(15_000)
     }
 }

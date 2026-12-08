@@ -1,0 +1,8 @@
+-keep class uniffi.sonora_ffi.** { *; }
+-keep class com.sun.jna.** { *; }
+-keep class * implements com.sun.jna.Structure { *; }
+-keep class * implements com.sun.jna.Callback { *; }
+-keepclassmembers class * extends com.sun.jna.Structure { public *; }
+-dontwarn com.sun.jna.**
+-dontwarn java.awt.**
+-dontwarn javax.naming.**

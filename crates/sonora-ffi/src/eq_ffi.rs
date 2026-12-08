@@ -33,6 +33,7 @@ const RAMP_SECS: f64 = 0.025;
 const METER_FLOOR: f32 = -60.0;
 const METER_FALL: f32 = 24.0;
 const METER_PEAK_HOLD: Duration = Duration::from_millis(1500);
+const METER_HOLD: Duration = Duration::from_secs(2);
 const METER_STEP: f32 = 0.5;
 const OVERLOAD_HOLD: Duration = Duration::from_secs(2);
 const OVERLOAD_REFRESH: Duration = Duration::from_secs(1);
@@ -1272,6 +1273,21 @@ struct AudioPipeline {
     probe: Probe,
     tap: Tap,
     meter: Arc<AtomicU32>,
+    meter_reads: Arc<AtomicU32>,
+    last_meter_reads: u32,
+    meter_left: u32,
+    meter_hold: u32,
+    metering: bool,
+    analyzer_watching: Arc<AtomicBool>,
+    spectrum_listening: Arc<AtomicBool>,
+    eq_enabled: Arc<AtomicBool>,
+    audio_active: Arc<AtomicBool>,
+    active_lock: Arc<Mutex<()>>,
+    probing: bool,
+    tapping: bool,
+    unscaled: bool,
+    prev_eq_enabled: bool,
+    eq_cooldown_frames: u32,
     loudness: Arc<LoudnessControl>,
     spectrum_volume: Arc<AtomicU32>,
     norm_current: f32,
@@ -1296,6 +1312,8 @@ impl AudioPipeline {
             self.ramp_frames = (RAMP_SECS * f64::from(sample_rate)).round().max(1.0) as u32;
             self.norm_frames_left = self.norm_frames_left.min(self.ramp_frames);
             self.vol_frames_left = self.vol_frames_left.min(self.ramp_frames);
+            self.meter_hold = (METER_HOLD.as_secs_f64() * f64::from(sample_rate)) as u32;
+            self.meter_left = self.meter_left.min(self.meter_hold);
             self.configured = true;
         }
     }
@@ -1306,12 +1324,26 @@ impl AudioPipeline {
         self.norm_frames_left = 0;
         self.vol_current = self.vol_target;
         self.vol_frames_left = 0;
+        self.meter_left = 0;
+        self.metering = false;
+        self.eq_cooldown_frames = 0;
         self.meter.store(0, Ordering::Relaxed);
     }
 
     #[inline]
-    fn begin_frame(&mut self) {
-        self.stage.begin();
+    fn metered(&mut self) -> bool {
+        let reads = self.meter_reads.load(Ordering::Relaxed);
+        if reads != self.last_meter_reads {
+            self.last_meter_reads = reads;
+            self.meter_left = self.meter_hold;
+        }
+        let active = self.meter_left > 0;
+        self.meter_left = self.meter_left.saturating_sub(1);
+        active
+    }
+
+    #[inline]
+    fn sync_norm(&mut self) {
         let generation = self.loudness.generation.load(Ordering::Acquire);
         if generation != self.norm_gen {
             self.norm_gen = generation;
@@ -1328,6 +1360,49 @@ impl AudioPipeline {
                 }
             }
         }
+    }
+
+    #[inline]
+    fn needs_processing(&self) -> bool {
+        self.eq_enabled.load(Ordering::Acquire)
+            || self.prev_eq_enabled
+            || self.eq_cooldown_frames > 0
+            || self.loudness.normalised.load(Ordering::Acquire)
+            || self.norm_frames_left > 0
+            || (self.norm_current - 1.0).abs() > 1e-6
+            || self.analyzer_watching.load(Ordering::Acquire)
+            || self.spectrum_listening.load(Ordering::Acquire)
+            || self.meter_left > 0
+            || self.meter_reads.load(Ordering::Acquire) != self.last_meter_reads
+    }
+
+    fn clear_audio_active_if_idle(&self) {
+        if self.audio_active.load(Ordering::Acquire) {
+            let _guard = self
+                .active_lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !self.needs_processing() {
+                self.audio_active.store(false, Ordering::Release);
+            }
+        }
+    }
+
+    #[inline]
+    fn begin_frame(&mut self) {
+        let eq_on = self.eq_enabled.load(Ordering::Relaxed);
+        if !eq_on && self.prev_eq_enabled {
+            self.eq_cooldown_frames = self.ramp_frames.max(2048);
+        } else if eq_on {
+            self.eq_cooldown_frames = 0;
+        }
+        self.prev_eq_enabled = eq_on;
+        if self.eq_cooldown_frames > 0 {
+            self.eq_cooldown_frames -= 1;
+        }
+
+        self.stage.begin();
+        self.sync_norm();
         if self.norm_frames_left > 0 {
             self.norm_current += self.norm_step;
             self.norm_frames_left -= 1;
@@ -1336,35 +1411,58 @@ impl AudioPipeline {
             }
         }
 
-        let requested_vol =
-            f32::from_bits(self.spectrum_volume.load(Ordering::Relaxed)).clamp(0.0, 1.0);
-        if requested_vol.to_bits() != self.vol_target.to_bits() {
-            self.vol_target = requested_vol;
-            if self.configured {
-                self.vol_frames_left = self.ramp_frames;
-                self.vol_step = (self.vol_target - self.vol_current) / self.ramp_frames as f32;
-            } else {
-                self.vol_current = self.vol_target;
-                self.vol_frames_left = 0;
+        self.probing = self.analyzer_watching.load(Ordering::Relaxed);
+        self.unscaled = self.tap.begin();
+        self.tapping = self.spectrum_listening.load(Ordering::Relaxed);
+        if self.tapping {
+            let requested_vol =
+                f32::from_bits(self.spectrum_volume.load(Ordering::Relaxed)).clamp(0.0, 1.0);
+            if requested_vol.to_bits() != self.vol_target.to_bits() {
+                self.vol_target = requested_vol;
+                if self.configured {
+                    self.vol_frames_left = self.ramp_frames;
+                    self.vol_step = (self.vol_target - self.vol_current) / self.ramp_frames as f32;
+                } else {
+                    self.vol_current = self.vol_target;
+                    self.vol_frames_left = 0;
+                }
+            }
+            if self.vol_frames_left > 0 {
+                self.vol_current += self.vol_step;
+                self.vol_frames_left -= 1;
+                if self.vol_frames_left == 0 {
+                    self.vol_current = self.vol_target;
+                }
             }
         }
-        if self.vol_frames_left > 0 {
-            self.vol_current += self.vol_step;
-            self.vol_frames_left -= 1;
-            if self.vol_frames_left == 0 {
-                self.vol_current = self.vol_target;
-            }
-        }
+        self.metering = self.metered();
     }
 
     #[inline]
     fn process_sample(&mut self, channel: usize, raw: f32) -> f32 {
         let ch = channel as u16;
-        let normalized = raw * self.norm_current;
-        self.probe.hear(ch, normalized);
+        let normalized = if (self.norm_current - 1.0).abs() > 1e-6 {
+            raw * self.norm_current
+        } else {
+            raw
+        };
+        if self.probing {
+            self.probe.hear(ch, normalized);
+        }
         let out = self.stage.process(channel, normalized);
-        record_meter(&self.meter, out);
-        self.tap.push(ch, out * self.vol_current);
+        if self.metering {
+            record_meter(&self.meter, out);
+        }
+        if self.tapping {
+            let heard = if self.unscaled {
+                normalized
+            } else if (self.vol_current - 1.0).abs() > 1e-6 {
+                out * self.vol_current
+            } else {
+                out
+            };
+            self.tap.push(ch, heard);
+        }
         out
     }
 }
@@ -1377,12 +1475,35 @@ struct EqRuntime {
     loudness: Arc<LoudnessControl>,
     spectrum_volume: Arc<AtomicU32>,
     meter: Arc<AtomicU32>,
+    meter_reads: Arc<AtomicU32>,
+    data_dir_ready: AtomicBool,
+    configured_sample_rate: AtomicU32,
+    eq_enabled: Arc<AtomicBool>,
+    analyzer_watching: Arc<AtomicBool>,
+    spectrum_listening: Arc<AtomicBool>,
+    audio_active: Arc<AtomicBool>,
+    active_lock: Arc<Mutex<()>>,
     monitor: Mutex<MonitorState>,
     watch: Mutex<Option<Watch>>,
     listening: Mutex<Option<Listening>>,
 }
 
 static EQ_RUNTIME: OnceLock<EqRuntime> = OnceLock::new();
+
+fn refresh_audio_active(rt: &EqRuntime, eq_enabled: bool) {
+    let _guard = rt
+        .active_lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    rt.eq_enabled.store(eq_enabled, Ordering::Release);
+    let active = eq_enabled
+        || rt.loudness.normalised.load(Ordering::Acquire)
+        || rt.analyzer_watching.load(Ordering::Acquire)
+        || rt.spectrum_listening.load(Ordering::Acquire);
+    if active {
+        rt.audio_active.store(true, Ordering::Release);
+    }
+}
 
 fn runtime(data_dir: &str) -> &'static EqRuntime {
     let rt = EQ_RUNTIME.get_or_init(|| {
@@ -1392,18 +1513,43 @@ fn runtime(data_dir: &str) -> &'static EqRuntime {
             Some(data_dir)
         });
         let reader = store.writer.reader();
+        let initial_eq = store.writer.enabled();
+        let initial_norm = store.normalised;
+        let initial_rate = store.sample_rate;
+        let initial_dir_ready = !data_dir.is_empty();
         let analyzer = Analyzer::default();
         let spectrum = Spectrum::new();
-        let loudness = Arc::new(LoudnessControl::new(store.normalised));
+        let loudness = Arc::new(LoudnessControl::new(initial_norm));
         let norm = loudness.gain();
         let norm_gen = loudness.generation.load(Ordering::Acquire);
         let spectrum_volume = Arc::new(AtomicU32::new(1.0f32.to_bits()));
         let meter = Arc::new(AtomicU32::new(0));
+        let meter_reads = Arc::new(AtomicU32::new(0));
+        let analyzer_watching = Arc::new(AtomicBool::new(false));
+        let spectrum_listening = Arc::new(AtomicBool::new(false));
+        let eq_enabled = Arc::new(AtomicBool::new(initial_eq));
+        let audio_active = Arc::new(AtomicBool::new(initial_eq || initial_norm));
+        let active_lock = Arc::new(Mutex::new(()));
         let pipeline = AudioPipeline {
             stage: FilterStage::new(reader),
             probe: analyzer.probe(),
             tap: spectrum.attach(),
             meter: meter.clone(),
+            meter_reads: meter_reads.clone(),
+            last_meter_reads: 0,
+            meter_left: 0,
+            meter_hold: (METER_HOLD.as_secs_f64() * f64::from(DEFAULT_RATE)) as u32,
+            metering: false,
+            analyzer_watching: analyzer_watching.clone(),
+            spectrum_listening: spectrum_listening.clone(),
+            eq_enabled: eq_enabled.clone(),
+            audio_active: audio_active.clone(),
+            active_lock: active_lock.clone(),
+            probing: false,
+            tapping: false,
+            unscaled: false,
+            prev_eq_enabled: initial_eq,
+            eq_cooldown_frames: 0,
             loudness: loudness.clone(),
             spectrum_volume: spectrum_volume.clone(),
             norm_current: norm,
@@ -1426,19 +1572,33 @@ fn runtime(data_dir: &str) -> &'static EqRuntime {
             loudness,
             spectrum_volume,
             meter,
+            meter_reads,
+            data_dir_ready: AtomicBool::new(initial_dir_ready),
+            configured_sample_rate: AtomicU32::new(initial_rate),
+            eq_enabled,
+            analyzer_watching,
+            spectrum_listening,
+            audio_active,
+            active_lock,
             monitor: Mutex::new(MonitorState::default()),
             watch: Mutex::new(None),
             listening: Mutex::new(None),
         }
     });
-    if !data_dir.is_empty() {
-        let mut store = rt
-            .store
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(loaded_norm) = store.ensure_data_dir(data_dir) {
-            rt.loudness.set_normalised(loaded_norm);
+    if !data_dir.is_empty() && !rt.data_dir_ready.load(Ordering::Acquire) {
+        let (loaded_norm, eq_on) = {
+            let mut store = rt
+                .store
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let loaded_norm = store.ensure_data_dir(data_dir);
+            (loaded_norm, store.writer.enabled())
+        };
+        if let Some(norm) = loaded_norm {
+            rt.loudness.set_normalised(norm);
         }
+        refresh_audio_active(rt, eq_on);
+        rt.data_dir_ready.store(true, Ordering::Release);
     }
     rt
 }
@@ -1552,6 +1712,11 @@ fn process_pcm_bytes(
     if channels == 0 || bytes.is_empty() {
         return;
     }
+    pipeline.sync_norm();
+    if !pipeline.needs_processing() {
+        pipeline.clear_audio_active_if_idle();
+        return;
+    }
     match encoding {
         PCM_16BIT => {
             let frame_bytes = channels * 2;
@@ -1639,6 +1804,9 @@ fn process_pcm_bytes(
         }
         _ => {}
     }
+    if !pipeline.needs_processing() {
+        pipeline.clear_audio_active_if_idle();
+    }
 }
 
 fn parse_rg_db(value: &str) -> Option<f32> {
@@ -1707,6 +1875,7 @@ pub(crate) fn eq_set_enabled_impl(data_dir: &str, enabled: bool) -> EqStateSnaps
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         store.set_enabled(enabled)
     };
+    refresh_audio_active(rt, snap.enabled);
     settle_monitor(rt);
     snap
 }
@@ -1748,6 +1917,7 @@ pub(crate) fn eq_select_preset_impl(data_dir: &str, preset_id: &str) -> EqStateS
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         store.select_preset(preset_id)
     };
+    refresh_audio_active(rt, snap.enabled);
     settle_monitor(rt);
     snap
 }
@@ -1761,6 +1931,7 @@ pub(crate) fn eq_select_profile_impl(data_dir: &str, index: u32) -> EqStateSnaps
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         store.select_profile(index as usize)
     };
+    refresh_audio_active(rt, snap.enabled);
     settle_monitor(rt);
     snap
 }
@@ -1950,6 +2121,7 @@ pub(crate) fn eq_import_apo_impl(
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         store.import_apo(name, text)?
     };
+    refresh_audio_active(rt, result.state.enabled);
     settle_monitor(rt);
     Ok(result)
 }
@@ -1995,6 +2167,14 @@ pub(crate) fn eq_lower_preamp_impl(data_dir: &str) -> EqStateSnapshot {
 
 pub(crate) fn eq_poll_meter_impl(data_dir: &str) -> EqMeterSnapshot {
     let rt = runtime(data_dir);
+    {
+        let _active_guard = rt
+            .active_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        rt.meter_reads.fetch_add(1, Ordering::Release);
+        rt.audio_active.store(true, Ordering::Release);
+    }
     let (enabled, resolved_preamp_db) = {
         let store = rt
             .store
@@ -2035,6 +2215,16 @@ pub(crate) fn eq_set_analyzer_watching_impl(data_dir: &str, watching: bool) {
         .watch
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    {
+        let _active_guard = rt
+            .active_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        rt.analyzer_watching.store(watching, Ordering::Release);
+        if watching {
+            rt.audio_active.store(true, Ordering::Release);
+        }
+    }
     if watching {
         if guard.is_none() {
             *guard = Some(rt.analyzer.watch());
@@ -2070,6 +2260,16 @@ pub(crate) fn eq_set_spectrum_listening_impl(data_dir: &str, listening: bool) {
         .listening
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    {
+        let _active_guard = rt
+            .active_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        rt.spectrum_listening.store(listening, Ordering::Release);
+        if listening {
+            rt.audio_active.store(true, Ordering::Release);
+        }
+    }
     if listening {
         if guard.is_none() {
             *guard = Some(rt.spectrum.listen());
@@ -2100,7 +2300,14 @@ pub(crate) fn eq_set_spectrum_volume_impl(data_dir: &str, gain: f32) {
 
 pub(crate) fn eq_set_normalisation_impl(data_dir: &str, enabled: bool) -> EqStateSnapshot {
     let rt = runtime(data_dir);
-    rt.loudness.set_normalised(enabled);
+    {
+        let _active_guard = rt
+            .active_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        rt.loudness.set_normalised(enabled);
+        rt.audio_active.store(true, Ordering::Release);
+    }
     let snap = {
         let mut store = rt
             .store
@@ -2108,6 +2315,7 @@ pub(crate) fn eq_set_normalisation_impl(data_dir: &str, enabled: bool) -> EqStat
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         store.set_normalised(enabled)
     };
+    refresh_audio_active(rt, snap.enabled);
     settle_monitor(rt);
     snap
 }
@@ -2118,7 +2326,16 @@ pub(crate) fn eq_set_track_loudness_impl(
     peak: Option<f32>,
 ) {
     let rt = runtime(data_dir);
-    rt.loudness.set_track(lufs, peak);
+    {
+        let _active_guard = rt
+            .active_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        rt.loudness.set_track(lufs, peak);
+        if rt.loudness.normalised.load(Ordering::Acquire) {
+            rt.audio_active.store(true, Ordering::Release);
+        }
+    }
     settle_monitor(rt);
 }
 
@@ -2197,7 +2414,8 @@ pub(crate) fn eq_on_output_device_changed_impl(
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         store.on_output_device_changed(device_id)
     };
-    if snap.is_some() {
+    if let Some(ref s) = snap {
+        refresh_audio_active(rt, s.enabled);
         settle_monitor(rt);
     }
     snap
@@ -2205,7 +2423,7 @@ pub(crate) fn eq_on_output_device_changed_impl(
 
 pub(crate) fn eq_audio_configure_impl(data_dir: &str, sample_rate: u32, channels: u32) {
     let rt = runtime(data_dir);
-    if sample_rate > 0 {
+    if sample_rate > 0 && rt.configured_sample_rate.swap(sample_rate, Ordering::Relaxed) != sample_rate {
         let mut store = rt
             .store
             .lock()
@@ -2218,6 +2436,12 @@ pub(crate) fn eq_audio_configure_impl(data_dir: &str, sample_rate: u32, channels
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     pipeline.configure(sample_rate, ch);
+}
+
+pub(crate) fn eq_audio_is_passthrough_impl() -> bool {
+    !EQ_RUNTIME
+        .get()
+        .is_some_and(|rt| rt.audio_active.load(Ordering::Acquire))
 }
 
 pub(crate) fn eq_audio_reset_impl() {
@@ -2285,12 +2509,28 @@ mod tests {
         let analyzer = Analyzer::default();
         let spectrum = Spectrum::new();
         let meter = Arc::new(AtomicU32::new(0));
+        let eq_on = store.writer.enabled();
         let norm = loudness.gain();
         let mut pipeline = AudioPipeline {
             stage: FilterStage::new(store.writer.reader()),
             probe: analyzer.probe(),
             tap: spectrum.attach(),
             meter,
+            meter_reads: Arc::new(AtomicU32::new(1)),
+            last_meter_reads: 0,
+            meter_left: 0,
+            meter_hold: 96_000,
+            metering: false,
+            analyzer_watching: Arc::new(AtomicBool::new(false)),
+            spectrum_listening: Arc::new(AtomicBool::new(false)),
+            eq_enabled: Arc::new(AtomicBool::new(eq_on)),
+            audio_active: Arc::new(AtomicBool::new(true)),
+            active_lock: Arc::new(Mutex::new(())),
+            probing: false,
+            tapping: false,
+            unscaled: false,
+            prev_eq_enabled: eq_on,
+            eq_cooldown_frames: 0,
             loudness: loudness.clone(),
             spectrum_volume,
             norm_current: norm,
@@ -2560,6 +2800,21 @@ mod tests {
             probe: analyzer.probe(),
             tap: spectrum.attach(),
             meter: meter.clone(),
+            meter_reads: Arc::new(AtomicU32::new(1)),
+            last_meter_reads: 0,
+            meter_left: 0,
+            meter_hold: 96_000,
+            metering: false,
+            analyzer_watching: Arc::new(AtomicBool::new(false)),
+            spectrum_listening: Arc::new(AtomicBool::new(true)),
+            eq_enabled: Arc::new(AtomicBool::new(false)),
+            audio_active: Arc::new(AtomicBool::new(true)),
+            active_lock: Arc::new(Mutex::new(())),
+            probing: false,
+            tapping: false,
+            unscaled: false,
+            prev_eq_enabled: false,
+            eq_cooldown_frames: 0,
             loudness,
             spectrum_volume: spectrum_volume.clone(),
             norm_current: 1.0,
@@ -2605,5 +2860,47 @@ mod tests {
             .into_iter()
             .fold(0.0f32, f32::max);
         assert!(loud_max > 0.1, "unmuted spectrum stayed empty: {loud_max}");
+    }
+
+    #[test]
+    fn passthrough_clears_audio_active_when_all_features_idle() {
+        let store = EqStore::new(None);
+        let loudness = Arc::new(LoudnessControl::new(false));
+        let spectrum_volume = Arc::new(AtomicU32::new(1.0f32.to_bits()));
+        let mut pipeline = make_test_pipeline(&store, loudness, spectrum_volume);
+        // Simulate no active meter read pending.
+        pipeline.last_meter_reads = 1;
+        pipeline.meter_left = 0;
+
+        let mut buf = vec![0u8; 64];
+        process_pcm_bytes(&mut pipeline, &mut buf, PCM_16BIT, 2);
+        assert!(!pipeline.audio_active.load(Ordering::Acquire));
+
+        pipeline.eq_enabled.store(true, Ordering::Release);
+        pipeline.audio_active.store(true, Ordering::Release);
+        process_pcm_bytes(&mut pipeline, &mut buf, PCM_16BIT, 2);
+        assert!(pipeline.audio_active.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn clear_audio_active_if_idle_keeps_active_when_enabled_under_lock() {
+        let store = EqStore::new(None);
+        let loudness = Arc::new(LoudnessControl::new(false));
+        let spectrum_volume = Arc::new(AtomicU32::new(1.0f32.to_bits()));
+        let mut pipeline = make_test_pipeline(&store, loudness, spectrum_volume);
+        pipeline.last_meter_reads = 1;
+        pipeline.meter_left = 0;
+
+        let active_lock = pipeline.active_lock.clone();
+        let eq_enabled = pipeline.eq_enabled.clone();
+        let audio_active = pipeline.audio_active.clone();
+
+        {
+            let _guard = active_lock.lock().unwrap();
+            eq_enabled.store(true, Ordering::Release);
+            audio_active.store(true, Ordering::Release);
+        }
+        pipeline.clear_audio_active_if_idle();
+        assert!(pipeline.audio_active.load(Ordering::Acquire));
     }
 }

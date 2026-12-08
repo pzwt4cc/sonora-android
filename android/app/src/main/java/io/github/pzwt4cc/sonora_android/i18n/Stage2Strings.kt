@@ -126,10 +126,10 @@ private val s2_ca = Stage2Strings(
     cancelAllAction = "Cancel·la-ho tot",
     downloadsEmpty = "Cap baixada ni pista en memòria cau",
     cachedTracksTitle = "Pistes en memòria cau",
-    likedSongsDefault = "Liked Songs",
-    changeAction = "Change",
-    likeDestinationTitle = "Save likes to",
-    likeDestinationSubtitle = "Default playlist for ❤️",
+    likedSongsDefault = "Cançons que t'agraden",
+    changeAction = "Canvia",
+    likeDestinationTitle = "Desa els m'agrada a",
+    likeDestinationSubtitle = "Llista predeterminada per a ❤️",
 )
 
 private val s2_cs = Stage2Strings(
@@ -185,10 +185,10 @@ private val s2_cs = Stage2Strings(
     cancelAllAction = "Zrušit vše",
     downloadsEmpty = "Žádné stažené ani uložené skladby",
     cachedTracksTitle = "Uložené přehrávání",
-    likedSongsDefault = "Liked Songs",
-    changeAction = "Change",
-    likeDestinationTitle = "Save likes to",
-    likeDestinationSubtitle = "Default playlist for ❤️",
+    likedSongsDefault = "Oblíbené skladby",
+    changeAction = "Změnit",
+    likeDestinationTitle = "Ukládat oblíbené do",
+    likeDestinationSubtitle = "Výchozí playlist pro ❤️",
 )
 
 private val s2_de = Stage2Strings(
@@ -421,10 +421,10 @@ private val s2_fa = Stage2Strings(
     cancelAllAction = "لغو همه",
     downloadsEmpty = "هنوز دانلود یا حافظه نهانی نیست",
     cachedTracksTitle = "پخش ذخیره‌شده",
-    likedSongsDefault = "Liked Songs",
-    changeAction = "Change",
-    likeDestinationTitle = "Save likes to",
-    likeDestinationSubtitle = "Default playlist for ❤️",
+    likedSongsDefault = "آهنگ‌های پسندیده",
+    changeAction = "تغییر",
+    likeDestinationTitle = "ذخیره پسندیده‌ها در",
+    likeDestinationSubtitle = "فهرست پخش پیش‌فرض برای ❤️",
 )
 
 private val s2_fr = Stage2Strings(
@@ -539,10 +539,10 @@ private val s2_id = Stage2Strings(
     cancelAllAction = "Batalkan semua",
     downloadsEmpty = "Belum ada unduhan atau cache",
     cachedTracksTitle = "Cache pemutaran",
-    likedSongsDefault = "Liked Songs",
-    changeAction = "Change",
-    likeDestinationTitle = "Save likes to",
-    likeDestinationSubtitle = "Default playlist for ❤️",
+    likedSongsDefault = "Lagu yang disukai",
+    changeAction = "Ubah",
+    likeDestinationTitle = "Simpan suka ke",
+    likeDestinationSubtitle = "Playlist bawaan untuk ❤️",
 )
 
 private val s2_it = Stage2Strings(
@@ -1011,10 +1011,10 @@ private val s2_sq = Stage2Strings(
     cancelAllAction = "Anulo të gjitha",
     downloadsEmpty = "Nuk ka shkarkime ose cache",
     cachedTracksTitle = "Cache e luajtjes",
-    likedSongsDefault = "Liked Songs",
-    changeAction = "Change",
-    likeDestinationTitle = "Save likes to",
-    likeDestinationSubtitle = "Default playlist for ❤️",
+    likedSongsDefault = "Këngët e pëlqyera",
+    changeAction = "Ndrysho",
+    likeDestinationTitle = "Ruaj pëlqimet te",
+    likeDestinationSubtitle = "Lista e parazgjedhur për ❤️",
 )
 
 private val s2_tr = Stage2Strings(
@@ -1188,10 +1188,10 @@ private val s2_vi = Stage2Strings(
     cancelAllAction = "Hủy tất cả",
     downloadsEmpty = "Chưa có tải xuống hoặc bộ nhớ đệm",
     cachedTracksTitle = "Bộ nhớ đệm phát lại",
-    likedSongsDefault = "Liked Songs",
-    changeAction = "Change",
-    likeDestinationTitle = "Save likes to",
-    likeDestinationSubtitle = "Default playlist for ❤️",
+    likedSongsDefault = "Bài hát đã thích",
+    changeAction = "Đổi",
+    likeDestinationTitle = "Lưu lượt thích vào",
+    likeDestinationSubtitle = "Danh sách phát mặc định cho ❤️",
 )
 
 private val s2_zh_CN = Stage2Strings(

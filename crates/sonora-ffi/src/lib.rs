@@ -664,6 +664,11 @@ pub fn eq_audio_configure(data_dir: String, sample_rate: u32, channels: u32) {
 }
 
 #[uniffi::export]
+pub fn eq_audio_is_passthrough() -> bool {
+    eq_ffi::eq_audio_is_passthrough_impl()
+}
+
+#[uniffi::export]
 pub fn eq_audio_reset() {
     eq_ffi::eq_audio_reset_impl();
 }

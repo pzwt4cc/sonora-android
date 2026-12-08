@@ -393,7 +393,13 @@ internal object OfflineDownloadsStore {
         }
         val arr = JSONArray()
         map.values.forEach { arr.put(it.toJson()) }
-        File(dir, MANIFEST_NAME).writeText(arr.toString())
+        val target = File(dir, MANIFEST_NAME)
+        val tmp = File(dir, "$MANIFEST_NAME.tmp")
+        tmp.writeText(arr.toString())
+        if (!tmp.renameTo(target)) {
+            tmp.copyTo(target, overwrite = true)
+            tmp.delete()
+        }
         _entries.value = map
         loaded = true
     }

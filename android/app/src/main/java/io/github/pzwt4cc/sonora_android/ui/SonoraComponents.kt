@@ -1441,11 +1441,16 @@ internal fun RemoteArtistAvatar(
             color = SonoraTextPrimary,
         )
         if (artworkUri != null) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
+            val sizePx = with(LocalDensity.current) { size.roundToPx().coerceIn(96, 512) }
+            val request = remember(context, artworkUri, sizePx) {
+                ImageRequest.Builder(context)
                     .data(artworkUri)
+                    .size(sizePx)
                     .crossfade(true)
-                    .build(),
+                    .build()
+            }
+            AsyncImage(
+                model = request,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -1981,6 +1986,7 @@ internal fun AlbumArt(
     iconSize: Dp,
     isActive: Boolean,
     crossfade: Boolean = true,
+    imageSizePx: Int = 256,
 ) {
     val context = LocalContext.current
     val shape = RoundedCornerShape(cornerRadius)
@@ -1997,9 +2003,10 @@ internal fun AlbumArt(
             modifier = Modifier.size(iconSize),
         )
         if (uri != null) {
-            val request = remember(context, uri, crossfade) {
+            val request = remember(context, uri, crossfade, imageSizePx) {
                 ImageRequest.Builder(context)
                     .data(uri)
+                    .size(imageSizePx)
                     .crossfade(crossfade)
                     .build()
             }

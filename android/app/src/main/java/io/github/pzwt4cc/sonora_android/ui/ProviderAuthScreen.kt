@@ -23,15 +23,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -115,14 +121,52 @@ private val YOUTUBE_COOKIE_SPEC = WebCookieSpec(
     userAgent = null,
 )
 
-internal fun clearSonoraWebViewData(webView: WebView? = null) {
+internal fun clearSonoraWebViewData(webView: WebView? = null, providerSlug: String? = null) {
     runCatching {
         val cm = CookieManager.getInstance()
-        cm.removeAllCookies(null)
+        if (providerSlug == null) {
+            cm.removeAllCookies(null)
+        } else {
+            val urls = when (providerSlug) {
+                "deezer" -> listOf(
+                    "https://www.deezer.com/",
+                    "https://deezer.com/",
+                    "https://connect.deezer.com/",
+                    "https://login.deezer.com/",
+                )
+                "youtube" -> listOf(
+                    "https://music.youtube.com/",
+                    "https://www.youtube.com/",
+                    "https://youtube.com/",
+                    "https://accounts.google.com/",
+                    "https://accounts.youtube.com/",
+                    "https://myaccount.google.com/",
+                    "https://consent.google.com/",
+                    "https://google.com/",
+                )
+                else -> emptyList()
+            }
+            for (url in urls) {
+                val raw = cm.getCookie(url) ?: continue
+                val host = Uri.parse(url).host.orEmpty()
+                val rootDomain = host.split('.').takeLast(2).joinToString(".")
+                for (pair in raw.split(';')) {
+                    val name = pair.substringBefore('=').trim()
+                    if (name.isEmpty()) continue
+                    cm.setCookie(url, "$name=; Max-Age=0; path=/; Secure")
+                    if (rootDomain.isNotBlank() && !name.startsWith("__Host-")) {
+                        cm.setCookie(url, "$name=; Max-Age=0; path=/; domain=.$rootDomain; Secure")
+                    }
+                }
+            }
+        }
         cm.flush()
     }
-    runCatching { WebStorage.getInstance().deleteAllData() }
+    if (providerSlug == null) {
+        runCatching { WebStorage.getInstance().deleteAllData() }
+    }
     runCatching {
+        webView?.evaluateJavascript("try{localStorage.clear();sessionStorage.clear();}catch(e){}", null)
         webView?.clearCache(true)
         webView?.clearHistory()
         webView?.clearFormData()
@@ -225,7 +269,8 @@ internal fun ProviderAuthScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding(),
+                .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
         ) {
             Row(
                 modifier = Modifier
@@ -347,7 +392,7 @@ private fun DeezerWebSignInContent(
                 saveCookieProviderSession(dataDir, "deezer", raw.trim())
             }
             if (res.ok) {
-                clearSonoraWebViewData(webViewRef)
+                clearSonoraWebViewData(webViewRef, "deezer")
                 onSuccess()
             } else {
                 captured.set(false)
@@ -357,8 +402,20 @@ private fun DeezerWebSignInContent(
         }
     }
 
-    LaunchedEffect(manualMode) {
-        if (manualMode) return@LaunchedEffect
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isLifecycleStarted by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            isLifecycleStarted = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(manualMode, isLifecycleStarted) {
+        if (manualMode || !isLifecycleStarted) return@LaunchedEffect
         while (isActive && !captured.get()) {
             delay(500L)
             findArlCookies(webViewRef?.url)?.let { submitArl(it) }
@@ -367,7 +424,9 @@ private fun DeezerWebSignInContent(
 
     DisposableEffect(Unit) {
         onDispose {
-            clearSonoraWebViewData(webViewRef)
+            val view = webViewRef
+            webViewRef = null
+            clearSonoraWebViewData(view, "deezer")
         }
     }
 
@@ -438,6 +497,8 @@ private fun DeezerWebSignInContent(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -484,7 +545,7 @@ private fun DeezerWebSignInContent(
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
-                    clearSonoraWebViewData()
+                    clearSonoraWebViewData(providerSlug = "deezer")
                     WebView(ctx).apply {
                         layoutParams = ViewGroup.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -509,6 +570,11 @@ private fun DeezerWebSignInContent(
                         webViewRef = this
                         loadUrl("https://www.deezer.com/login")
                     }
+                },
+                onRelease = { view ->
+                    if (webViewRef === view) webViewRef = null
+                    view.stopLoading()
+                    view.destroy()
                 },
             )
         }
@@ -565,7 +631,7 @@ private fun YoutubeWebSignInContent(
                 saveYoutubeSession(dataDir, cookies, authuser, pageId, accountName)
             }
             if (res.ok) {
-                clearSonoraWebViewData(webViewRef)
+                clearSonoraWebViewData(webViewRef, "youtube")
                 onSuccess()
             } else {
                 captured.set(false)
@@ -619,7 +685,20 @@ private fun YoutubeWebSignInContent(
         onDoneStateChanged(hasSignedInCookies && !isSaving) { finishYouTubeSignIn() }
     }
 
-    LaunchedEffect(Unit) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isLifecycleStarted by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            isLifecycleStarted = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(isLifecycleStarted) {
+        if (!isLifecycleStarted) return@LaunchedEffect
         while (isActive && !captured.get()) {
             delay(500L)
             hasSignedInCookies = findProofCookies(webViewRef?.url) != null
@@ -629,7 +708,9 @@ private fun YoutubeWebSignInContent(
     DisposableEffect(Unit) {
         onDispose {
             onDoneStateChanged(false, null)
-            clearSonoraWebViewData(webViewRef)
+            val view = webViewRef
+            webViewRef = null
+            clearSonoraWebViewData(view, "youtube")
         }
     }
 
@@ -705,7 +786,7 @@ private fun YoutubeWebSignInContent(
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
-                clearSonoraWebViewData()
+                clearSonoraWebViewData(providerSlug = "youtube")
                 WebView(ctx).apply {
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -749,6 +830,11 @@ private fun YoutubeWebSignInContent(
                     webViewRef = this
                     loadUrl(spec.loginUrl)
                 }
+            },
+            onRelease = { view ->
+                if (webViewRef === view) webViewRef = null
+                view.stopLoading()
+                view.destroy()
             },
         )
     }
@@ -944,6 +1030,8 @@ private fun ChallengeBrowserSignInContent(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(20.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -1061,6 +1149,7 @@ private fun ServerCredentialsContent(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),

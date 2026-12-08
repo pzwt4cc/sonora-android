@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicLong
 @OptIn(UnstableApi::class)
 private class DynamicLruCacheEvictor(initialMaxBytes: Long) : CacheEvictor {
     private val maxBytes = AtomicLong(initialMaxBytes.coerceAtLeast(1L))
+    private val evictorLock = Any()
     private val leastRecentlyUsed = TreeSet<CacheSpan> { a, b ->
         val delta = a.lastTouchTimestamp - b.lastTouchTimestamp
         if (delta == 0L) {
@@ -52,40 +53,50 @@ private class DynamicLruCacheEvictor(initialMaxBytes: Long) : CacheEvictor {
         }
     }
 
-    @Synchronized
     override fun onSpanAdded(cache: Cache, span: CacheSpan) {
-        leastRecentlyUsed.add(span)
-        currentSize += span.length
+        synchronized(evictorLock) {
+            leastRecentlyUsed.add(span)
+            currentSize += span.length
+        }
         evictCache(cache, 0L)
     }
 
-    @Synchronized
     override fun onSpanRemoved(cache: Cache, span: CacheSpan) {
-        if (leastRecentlyUsed.remove(span)) {
-            currentSize = (currentSize - span.length).coerceAtLeast(0L)
+        synchronized(evictorLock) {
+            if (leastRecentlyUsed.remove(span)) {
+                currentSize = (currentSize - span.length).coerceAtLeast(0L)
+            }
         }
     }
 
-    @Synchronized
     override fun onSpanTouched(cache: Cache, oldSpan: CacheSpan, newSpan: CacheSpan) {
-        onSpanRemoved(cache, oldSpan)
-        onSpanAdded(cache, newSpan)
+        synchronized(evictorLock) {
+            if (leastRecentlyUsed.remove(oldSpan)) {
+                currentSize = (currentSize - oldSpan.length).coerceAtLeast(0L)
+            }
+            leastRecentlyUsed.add(newSpan)
+            currentSize += newSpan.length
+        }
+        evictCache(cache, 0L)
     }
 
-    @Synchronized
     private fun evictCache(cache: Cache, requiredSpace: Long) {
-        val limit = maxBytes.get()
-        while (currentSize + requiredSpace > limit && leastRecentlyUsed.isNotEmpty()) {
-            val sizeBefore = leastRecentlyUsed.size
-            val oldest = leastRecentlyUsed.first()
-            try {
-                cache.removeSpan(oldest)
-            } catch (_: Throwable) {
-                leastRecentlyUsed.remove(oldest)
-            }
-            if (leastRecentlyUsed.size == sizeBefore) {
-                leastRecentlyUsed.remove(oldest)
-                break
+        val skipped = HashSet<CacheSpan>()
+        while (true) {
+            val oldest = synchronized(evictorLock) {
+                val limit = maxBytes.get()
+                if (currentSize + requiredSpace <= limit) {
+                    null
+                } else {
+                    leastRecentlyUsed.firstOrNull { it !in skipped }
+                }
+            } ?: break
+            // Release evictorLock before SimpleCache calls to keep SimpleCache -> evictorLock ordering.
+            runCatching { cache.removeSpan(oldest) }
+            synchronized(evictorLock) {
+                if (oldest in leastRecentlyUsed) {
+                    skipped.add(oldest)
+                }
             }
         }
     }

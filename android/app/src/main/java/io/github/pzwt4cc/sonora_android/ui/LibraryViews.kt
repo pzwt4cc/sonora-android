@@ -24,7 +24,11 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -127,6 +131,25 @@ internal data class LibraryArtist(
     val tracks: List<LocalTrack>,
 )
 
+private val FILENAME_NUMBER_SEPS = arrayOf(".", " - ", " – ", " — ", " － ")
+
+private fun trackNumberFromFilename(filePath: String): Int {
+    if (filePath.isBlank()) return 0
+    val name = filePath.substringAfterLast('/').substringAfterLast('\\')
+    val stem = name.substringBeforeLast('.').trim()
+    for (sep in FILENAME_NUMBER_SEPS) {
+        val idx = stem.indexOf(sep)
+        if (idx in 1..3) {
+            val digits = stem.substring(0, idx)
+            val rest = stem.substring(idx + sep.length).trim()
+            if (digits.all { it.isDigit() } && rest.isNotEmpty()) {
+                return digits.toIntOrNull() ?: 0
+            }
+        }
+    }
+    return 0
+}
+
 internal fun buildAlbums(tracks: List<LocalTrack>): List<LibraryAlbum> =
     tracks
         .groupBy { it.albumKey }
@@ -138,12 +161,21 @@ internal fun buildAlbums(tracks: List<LocalTrack>): List<LibraryAlbum> =
                 .maxByOrNull { it.value }
                 ?.key
                 ?: first.artist
+            val orderedTracks = group.sortedWith(
+                compareBy<LocalTrack>(
+                    { tr ->
+                        val n = if (tr.trackNumber > 0) tr.trackNumber else trackNumberFromFilename(tr.filePath)
+                        if (n > 0) n else Int.MAX_VALUE
+                    },
+                    { it.title.lowercase() },
+                ),
+            )
             LibraryAlbum(
                 key = key,
                 title = first.album,
                 artist = primaryArtist,
                 artworkUri = if (first.hasNamedAlbum) first.albumArtUri else null,
-                tracks = group,
+                tracks = orderedTracks,
             )
         }
         .sortedBy { it.title.lowercase() }
@@ -287,7 +319,7 @@ internal fun AlbumsGrid(
                 header()
             }
         }
-        items(albums, key = { it.key }) { album ->
+        items(albums, key = { it.key }, contentType = { "album_grid_card" }) { album ->
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -308,6 +340,7 @@ internal fun AlbumsGrid(
                         cornerRadius = 8.dp,
                         iconSize = 36.dp,
                         isActive = false,
+                        imageSizePx = 512,
                     )
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -364,7 +397,7 @@ internal fun ArtistsList(
                 header()
             }
         }
-        itemsIndexed(artists, key = { _, artist -> artist.key }) { index, artist ->
+        itemsIndexed(artists, key = { _, artist -> artist.key }, contentType = { _, _ -> "artist_row" }) { index, artist ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -449,6 +482,9 @@ internal fun PlaylistsTab(
 ) {
     val strings = LocalAppStrings.current
     val s4 = remember(strings.localeTag) { stage4StringsFor(strings.localeTag) }
+    val smartEvaluated = remember(smartPlaylists, allTracks, playCounts) {
+        smartPlaylists.associate { it.id to SmartPlaylistsStore.evaluate(it, allTracks, playCounts) }
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = topPadding + if (header != null) 0.dp else 12.dp, bottom = bottomPadding),
@@ -532,10 +568,8 @@ internal fun PlaylistsTab(
         }
 
         if (smartPlaylists.isNotEmpty()) {
-            itemsIndexed(smartPlaylists, key = { _, item -> "smart_${item.id}" }) { index, smart ->
-                val resolved = remember(smart, allTracks, playCounts) {
-                    SmartPlaylistsStore.evaluate(smart, allTracks, playCounts)
-                }
+            itemsIndexed(smartPlaylists, key = { _, item -> "smart_${item.id}" }, contentType = { _, _ -> "smart_playlist_row" }) { index, smart ->
+                val resolved = smartEvaluated[smart.id].orEmpty()
                 val coverUri = resolved.firstOrNull()?.albumArtUri
                 Row(
                     modifier = Modifier
@@ -761,6 +795,7 @@ internal fun AlbumDetailView(
                             cornerRadius = 8.dp,
                             iconSize = 36.dp,
                             isActive = false,
+                            imageSizePx = 512,
                         )
                     }
                     Column(
@@ -825,7 +860,7 @@ internal fun AlbumDetailView(
                 HorizontalDivider(color = SonoraRowDivider, thickness = 0.5.dp)
             }
 
-            itemsIndexed(album.tracks, key = { _, track -> track.id }) { index, track ->
+            itemsIndexed(album.tracks, key = { _, track -> track.id }, contentType = { _, _ -> "track_row" }) { index, track ->
                 val isCurrent = nowPlayingId == track.id.toString()
                 TrackRow(
                     index = index + 1,
@@ -1051,7 +1086,7 @@ internal fun PlaylistDetailView(
                     }
                 }
             } else {
-                itemsIndexed(tracks, key = { idx, track -> "${track.id}_$idx" }) { index, track ->
+                itemsIndexed(tracks, key = { idx, track -> "${track.id}_$idx" }, contentType = { _, _ -> "track_row" }) { index, track ->
                     val isCurrent = nowPlayingId == track.id.toString()
                     TrackRow(
                         index = index + 1,
@@ -1200,6 +1235,7 @@ internal fun RemotePlaylistDetailView(
                             cornerRadius = 8.dp,
                             iconSize = 30.dp,
                             isActive = false,
+                            imageSizePx = 512,
                         )
                     }
                     Column(
@@ -1302,7 +1338,7 @@ internal fun RemotePlaylistDetailView(
                 }
 
                 else -> {
-                    itemsIndexed(tracks, key = { idx, tr -> "${tr.id}_$idx" }) { index, track ->
+                    itemsIndexed(tracks, key = { idx, tr -> "${tr.id}_$idx" }, contentType = { _, _ -> "remote_track_row" }) { index, track ->
                         val isCurrent = nowPlayingId == track.id
                         val trackKey = "${track.provider}:${track.id}"
                         RemoteTrackRow(
@@ -1463,6 +1499,7 @@ internal fun RemoteAlbumDetailView(
                             cornerRadius = 8.dp,
                             iconSize = 36.dp,
                             isActive = false,
+                            imageSizePx = 512,
                         )
                     }
                     Column(
@@ -1606,7 +1643,7 @@ internal fun RemoteAlbumDetailView(
                 }
 
                 else -> {
-                    itemsIndexed(tracks, key = { idx, tr -> "${tr.id}_$idx" }) { index, track ->
+                    itemsIndexed(tracks, key = { idx, tr -> "${tr.id}_$idx" }, contentType = { _, _ -> "remote_track_row" }) { index, track ->
                         val isCurrent = nowPlayingId == track.id
                         val trackKey = "${track.provider}:${track.id}"
                         RemoteTrackRow(
@@ -2077,6 +2114,7 @@ internal fun CreatePlaylistDialog(
                 border = BorderStroke(1.dp, SonoraBorder),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .imePadding()
                     .height(42.dp),
             ) {
                 Box(
@@ -2168,7 +2206,10 @@ internal fun AddToPlaylistDialog(
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (onPlayNext != null) {

@@ -290,7 +290,7 @@ internal fun launchApkInstall(context: Context, apkFile: File): Boolean {
             Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
             Uri.parse("package:${context.packageName}"),
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(settingsIntent)
+        runCatching { context.startActivity(settingsIntent) }
         return false
     }
     val uri = FileProvider.getUriForFile(
@@ -301,6 +301,5 @@ internal fun launchApkInstall(context: Context, apkFile: File): Boolean {
     val installIntent = Intent(Intent.ACTION_VIEW)
         .setDataAndType(uri, "application/vnd.android.package-archive")
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    context.startActivity(installIntent)
-    return true
+    return runCatching { context.startActivity(installIntent) }.isSuccess
 }
