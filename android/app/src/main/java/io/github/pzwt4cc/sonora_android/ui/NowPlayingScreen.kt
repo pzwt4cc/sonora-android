@@ -8,6 +8,8 @@ import io.github.pzwt4cc.sonora_android.player.AudioRouteDevice
 import io.github.pzwt4cc.sonora_android.player.AudioRouteMonitor
 
 import android.content.Intent
+import android.graphics.BlurMaskFilter
+import android.graphics.Paint as AndroidPaint
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -103,8 +105,13 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -161,6 +168,12 @@ internal data class NowPlayingState(
     val album: String,
     val artworkUri: Uri?,
 )
+
+internal enum class NowPlayingTab {
+    Artwork,
+    Lyrics,
+    Queue,
+}
 
 private sealed interface LyricsUiState {
     data object Idle : LyricsUiState
@@ -430,8 +443,8 @@ internal fun NowPlayingScreen(
     isObscured: Boolean = false,
     expandProgressProvider: () -> Float = { 1f },
     miniArtBounds: Rect? = null,
-    showLyrics: Boolean = false,
-    onShowLyricsChange: (Boolean) -> Unit = {},
+    activeTab: NowPlayingTab = NowPlayingTab.Artwork,
+    onActiveTabChange: (NowPlayingTab) -> Unit = {},
     onDismiss: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onPrevious: () -> Unit,
@@ -439,7 +452,7 @@ internal fun NowPlayingScreen(
     onSeekTo: (Long) -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
-    onOpenQueue: () -> Unit = {},
+    queueContent: @Composable () -> Unit = {},
     eqEnabled: Boolean = false,
     onOpenEqualizer: () -> Unit = {},
     sleepTimerActive: Boolean = false,
@@ -549,11 +562,23 @@ internal fun NowPlayingScreen(
         }
     }
 
-    // Single synchronized transition drives cover/lyrics viewport, compact header, and controls.
-    val lyricsProgress by animateFloatAsState(
-        targetValue = if (showLyrics) 1f else 0f,
+    val resolvedTab = if (activeTab == NowPlayingTab.Lyrics && !lyricsEnabled) {
+        NowPlayingTab.Artwork
+    } else {
+        activeTab
+    }
+    val showLyrics = resolvedTab == NowPlayingTab.Lyrics
+    val showPanel = resolvedTab != NowPlayingTab.Artwork
+    var lastPanelTab by remember { mutableStateOf(NowPlayingTab.Lyrics) }
+    if (resolvedTab != NowPlayingTab.Artwork) {
+        lastPanelTab = resolvedTab
+    }
+
+    // Single synchronized transition drives cover/panel viewport, compact header, and controls.
+    val panelProgress by animateFloatAsState(
+        targetValue = if (showPanel) 1f else 0f,
         animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-        label = "lyricsProgress",
+        label = "panelProgress",
     )
 
     LaunchedEffect(lyricsFetchKey, showLyrics, lyricsEnabled) {
@@ -622,8 +647,8 @@ internal fun NowPlayingScreen(
 
 
     BackHandler(enabled = isOpen) {
-        if (showLyrics) {
-            onShowLyricsChange(false)
+        if (resolvedTab != NowPlayingTab.Artwork) {
+            onActiveTabChange(NowPlayingTab.Artwork)
         } else {
             onDismiss()
         }
@@ -822,15 +847,16 @@ internal fun NowPlayingScreen(
                 NowPlayingVisualizer(
                     dataDir = dataDir,
                     style = resolvedVisualizerStyle,
-                    isOpen = isOpen && !isObscured,
+                    isOpen = isOpen && !isObscured && resolvedTab == NowPlayingTab.Artwork,
                     isPlaying = isPlaying,
                     accentColor = accentColor,
+                    paletteIsDark = paletteIsDark,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .height(140.dp)
+                        .height(176.dp)
                         .graphicsLayer {
-                            alpha = (1f - lyricsProgress * 1.4f).coerceIn(0f, 1f)
+                            alpha = (1f - panelProgress * 1.4f).coerceIn(0f, 1f)
                         },
                 )
             }
@@ -851,7 +877,7 @@ internal fun NowPlayingScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                .padding(horizontal = 24.dp, vertical = 12.dp),
+                .padding(start = 24.dp, top = 12.dp, end = 24.dp, bottom = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(
@@ -881,7 +907,7 @@ internal fun NowPlayingScreen(
                     modifier = Modifier
                         .weight(1f)
                         .padding(horizontal = 8.dp)
-                        .graphicsLayer { alpha = lyricsProgress },
+                        .graphicsLayer { alpha = panelProgress },
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -903,110 +929,102 @@ internal fun NowPlayingScreen(
                     }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(if (eqEnabled) accentColor.copy(alpha = 0.14f) else Color.Transparent)
-                        .then(
-                            if (eqEnabled) {
-                                Modifier.border(
-                                    1.dp,
-                                    accentColor.copy(alpha = 0.35f),
-                                    CircleShape,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (onOpenOutputPicker != null && outputDevice != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(if (outputOverrideActive) accentColor.copy(alpha = 0.14f) else Color.Transparent)
+                                .then(
+                                    if (outputOverrideActive) {
+                                        Modifier.border(
+                                            1.dp,
+                                            accentColor.copy(alpha = 0.35f),
+                                            CircleShape,
+                                        )
+                                    } else {
+                                        Modifier
+                                    },
                                 )
-                            } else {
-                                Modifier
-                            },
-                        )
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onOpenEqualizer,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_sonora_equalizer),
-                        contentDescription = "Equalizer",
-                        tint = if (eqEnabled) accentColor else SonoraTextSecondary,
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = onOpenOutputPicker,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = painterResource(audioRouteIconRes(outputDevice)),
+                                contentDescription = outputDevice.name,
+                                tint = if (outputOverrideActive) accentColor else SonoraTextSecondary,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
 
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(if (sleepTimerActive) accentColor.copy(alpha = 0.14f) else Color.Transparent)
-                        .then(
-                            if (sleepTimerActive) {
-                                Modifier.border(
-                                    1.dp,
-                                    accentColor.copy(alpha = 0.35f),
-                                    CircleShape,
-                                )
-                            } else {
-                                Modifier
-                            },
-                        )
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onOpenSleepTimer,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_sonora_sleep),
-                        contentDescription = appStrings.sleepTimerTitle,
-                        tint = if (sleepTimerActive) accentColor else SonoraTextSecondary,
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onOpenQueue,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_sonora_queue),
-                        contentDescription = LocalAppStrings.current.queueTitle,
-                        tint = SonoraTextSecondary,
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
-
-                if (lyricsEnabled) {
                     Box(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
-                            .background(SonoraTextPrimary.copy(alpha = 0.08f * lyricsProgress))
-                            .border(
-                                1.dp,
-                                accentColor.copy(alpha = 0.35f * lyricsProgress),
-                                CircleShape,
+                            .background(if (eqEnabled) accentColor.copy(alpha = 0.14f) else Color.Transparent)
+                            .then(
+                                if (eqEnabled) {
+                                    Modifier.border(
+                                        1.dp,
+                                        accentColor.copy(alpha = 0.35f),
+                                        CircleShape,
+                                    )
+                                } else {
+                                    Modifier
+                                },
                             )
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
-                                onClick = { onShowLyricsChange(!showLyrics) },
+                                onClick = onOpenEqualizer,
                             ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            painter = painterResource(R.drawable.ic_sonora_lyrics),
-                            contentDescription = if (showLyrics) "Show artwork" else "Show lyrics",
-                            tint = lerp(SonoraTextSecondary, accentColor, lyricsProgress),
-                            modifier = Modifier.size(20.dp),
+                            painter = painterResource(R.drawable.ic_sonora_equalizer),
+                            contentDescription = "Equalizer",
+                            tint = if (eqEnabled) accentColor else SonoraTextSecondary,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(if (sleepTimerActive) accentColor.copy(alpha = 0.14f) else Color.Transparent)
+                            .then(
+                                if (sleepTimerActive) {
+                                    Modifier.border(
+                                        1.dp,
+                                        accentColor.copy(alpha = 0.35f),
+                                        CircleShape,
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onOpenSleepTimer,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_sonora_sleep),
+                            contentDescription = appStrings.sleepTimerTitle,
+                            tint = if (sleepTimerActive) accentColor else SonoraTextSecondary,
+                            modifier = Modifier.size(19.dp),
                         )
                     }
                 }
@@ -1022,8 +1040,8 @@ internal fun NowPlayingScreen(
                 content = {
                     // Child 0: Cover art / LyricsDeck viewport
                     Box(modifier = Modifier.fillMaxSize()) {
-                        if (lyricsProgress < 0.99f) {
-                            val coverAlpha = (1f - lyricsProgress * 1.4f).coerceIn(0f, 1f)
+                        if (panelProgress < 0.99f) {
+                            val coverAlpha = (1f - panelProgress * 1.4f).coerceIn(0f, 1f)
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -1109,38 +1127,51 @@ internal fun NowPlayingScreen(
                             }
                         }
 
-                        if (lyricsEnabled && lyricsProgress > 0.01f) {
+                        if (panelProgress > 0.01f) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .graphicsLayer {
                                         val p = expandProgressProvider().coerceIn(0f, 1f)
                                         val cAlpha = ((p - 0.28f) / 0.72f).coerceIn(0f, 1f)
-                                        alpha = ((lyricsProgress - 0.15f) / 0.85f).coerceIn(0f, 1f) * cAlpha
+                                        alpha = ((panelProgress - 0.15f) / 0.85f).coerceIn(0f, 1f) * cAlpha
                                         translationY = (1f - p) * 28.dp.toPx()
                                     },
                             ) {
-                                LyricsDeck(
-                                    state = lyricsState,
-                                    positionMsProvider = clampedPositionProvider,
-                                    isPlaying = isPlaying,
-                                    isSeeking = isSeeking,
-                                    totalDurationMs = safeDuration,
-                                    karaokeLyrics = karaokeLyrics,
-                                    blurLyrics = blurLyrics && lyricsProgress > 0.98f,
-                                    scrollPlainLyrics = scrollPlainLyrics,
-                                    romanizedLyrics = romanizedLyrics,
-                                    romanizationScripts = romanizationScripts,
-                                    textScale = fullscreenLyricsScale,
-                                    accentColor = accentColor,
-                                    s3 = s3,
-                                    onOpenUrl = { url ->
-                                        runCatching {
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                Crossfade(
+                                    targetState = lastPanelTab,
+                                    animationSpec = tween(durationMillis = 200),
+                                    label = "nowPlayingPanel",
+                                    modifier = Modifier.fillMaxSize(),
+                                ) { panelTab ->
+                                    when (panelTab) {
+                                        NowPlayingTab.Lyrics -> if (lyricsEnabled) {
+                                            LyricsDeck(
+                                                state = lyricsState,
+                                                positionMsProvider = clampedPositionProvider,
+                                                isPlaying = isPlaying,
+                                                isSeeking = isSeeking,
+                                                totalDurationMs = safeDuration,
+                                                karaokeLyrics = karaokeLyrics,
+                                                blurLyrics = blurLyrics && panelProgress > 0.98f,
+                                                scrollPlainLyrics = scrollPlainLyrics,
+                                                romanizedLyrics = romanizedLyrics,
+                                                romanizationScripts = romanizationScripts,
+                                                textScale = fullscreenLyricsScale,
+                                                accentColor = accentColor,
+                                                s3 = s3,
+                                                onOpenUrl = { url ->
+                                                    runCatching {
+                                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                                    }
+                                                },
+                                                onSeekTo = onSeekTo,
+                                            )
                                         }
-                                    },
-                                    onSeekTo = onSeekTo,
-                                )
+                                        NowPlayingTab.Queue -> queueContent()
+                                        NowPlayingTab.Artwork -> Unit
+                                    }
+                                }
                             }
                         }
                     }
@@ -1152,7 +1183,7 @@ internal fun NowPlayingScreen(
                             .graphicsLayer {
                                 val p = expandProgressProvider().coerceIn(0f, 1f)
                                 val cAlpha = ((p - 0.28f) / 0.72f).coerceIn(0f, 1f)
-                                alpha = (1f - lyricsProgress * 1.6f).coerceIn(0f, 1f) * cAlpha
+                                alpha = (1f - panelProgress * 1.6f).coerceIn(0f, 1f) * cAlpha
                                 translationY = (1f - p) * 28.dp.toPx()
                             },
                     ) {
@@ -1239,56 +1270,7 @@ internal fun NowPlayingScreen(
                                         }
                                     }
                                 }
-                                if (onOpenOutputPicker != null && outputDevice != null) {
-                                    Row(
-                                        modifier = Modifier
-                                            .widthIn(max = 148.dp)
-                                            .clip(CircleShape)
-                                            .then(
-                                                if (outputOverrideActive) {
-                                                    Modifier
-                                                        .background(accentColor.copy(alpha = 0.12f))
-                                                        .border(
-                                                            width = 0.75.dp,
-                                                            color = accentColor.copy(alpha = 0.30f),
-                                                            shape = CircleShape,
-                                                        )
-                                                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                                                } else {
-                                                    Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
-                                                },
-                                            )
-                                            .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null,
-                                                onClick = onOpenOutputPicker,
-                                            ),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Icon(
-                                            painter = painterResource(audioRouteIconRes(outputDevice)),
-                                            contentDescription = outputDevice.name,
-                                            tint = if (outputOverrideActive) accentColor else SonoraTextSecondary,
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                        Text(
-                                            text = outputDevice.name,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = if (outputOverrideActive) accentColor else SonoraTextSecondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false),
-                                        )
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_sonora_chevron_down_sm),
-                                            contentDescription = null,
-                                            tint = if (outputOverrideActive) accentColor else SonoraTextMuted,
-                                            modifier = Modifier.size(11.dp),
-                                        )
-                                    }
-                                }
+
                             }
                             if (state.album.isNotBlank() && onAlbumClick != null) {
                                 Row(
@@ -1333,9 +1315,10 @@ internal fun NowPlayingScreen(
                             .graphicsLayer {
                                 val p = expandProgressProvider().coerceIn(0f, 1f)
                                 val cAlpha = ((p - 0.28f) / 0.72f).coerceIn(0f, 1f)
-                                alpha = (1f - 0.15f * lyricsProgress) * cAlpha
+                                alpha = (1f - 0.10f * panelProgress) * cAlpha
                                 translationY = (1f - p) * 32.dp.toPx()
                             },
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                     SonoraScrubber(
                         fractionProvider = scrubberFractionProvider,
@@ -1365,14 +1348,14 @@ internal fun NowPlayingScreen(
                     Spacer(modifier = Modifier.height(12.dp))
 
                     val controlScaleModifier = Modifier.graphicsLayer {
-                        val s = 1f - 0.22f * lyricsProgress
+                        val s = 1f - 0.16f * panelProgress
                         scaleX = s
                         scaleY = s
                     }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 8.dp),
+                            .padding(bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -1429,25 +1412,17 @@ internal fun NowPlayingScreen(
                             )
                         }
 
-                        Box(
-                            modifier = Modifier
-                                .size(56.dp)
-                                .then(controlScaleModifier)
-                                .clip(CircleShape)
-                                .background(accentColor.copy(alpha = 0.14f))
-                                .border(1.dp, accentColor.copy(alpha = 0.34f), CircleShape)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = onTogglePlayPause,
-                                ),
-                            contentAlignment = Alignment.Center,
+                        IconButton(
+                            onClick = onTogglePlayPause,
+                            modifier = Modifier.size(56.dp).then(controlScaleModifier),
                         ) {
                             Icon(
-                                painter = painterResource(if (isPlaying) R.drawable.ic_sonora_pause else R.drawable.ic_sonora_play),
+                                painter = painterResource(
+                                    if (isPlaying) R.drawable.ic_sonora_pause_outline else R.drawable.ic_sonora_play_outline,
+                                ),
                                 contentDescription = if (isPlaying) "Pause" else "Play",
                                 tint = SonoraTextPrimary,
-                                modifier = Modifier.size(26.dp),
+                                modifier = Modifier.size(30.dp),
                             )
                         }
 
@@ -1522,11 +1497,11 @@ internal fun NowPlayingScreen(
                 val titlePlaceable = measurables[1].measure(looseWidth)
                 val controlsPlaceable = measurables[2].measure(looseWidth)
 
-                val t = lyricsProgress
+                val t = panelProgress
                 val maxCoverH = (height - titlePlaceable.height - controlsPlaceable.height).coerceAtLeast(0)
                 val coverH = width.coerceAtMost(maxCoverH)
                 val coverFreeH = (height - coverH - titlePlaceable.height - controlsPlaceable.height).coerceAtLeast(0)
-                val coverTopY = (coverFreeH * (1.0f / 1.75f)).roundToInt()
+                val coverTopY = (coverFreeH * 0.62f).roundToInt()
                 val coverBottomY = coverTopY + coverH + titlePlaceable.height + controlsPlaceable.height
 
                 val lyricsTopY = 8.dp.roundToPx()
@@ -1551,6 +1526,20 @@ internal fun NowPlayingScreen(
                     )
                 }
             }
+
+            NowPlayingModePill(
+                activeTab = resolvedTab,
+                lyricsEnabled = lyricsEnabled,
+                paletteIsDark = paletteIsDark,
+                onSelectTab = onActiveTabChange,
+                modifier = Modifier
+                    .padding(top = 6.dp)
+                    .graphicsLayer {
+                        val p = expandProgressProvider().coerceIn(0f, 1f)
+                        alpha = ((p - 0.28f) / 0.72f).coerceIn(0f, 1f)
+                        translationY = (1f - p) * 32.dp.toPx()
+                    },
+            )
         }
     }
 }
@@ -2261,12 +2250,108 @@ private fun SonoraScrubber(
 
 
 @Composable
+private fun NowPlayingModePill(
+    activeTab: NowPlayingTab,
+    lyricsEnabled: Boolean,
+    paletteIsDark: Boolean,
+    onSelectTab: (NowPlayingTab) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val strings = LocalAppStrings.current
+    val tabs = remember(lyricsEnabled) {
+        buildList {
+            add(NowPlayingTab.Artwork)
+            if (lyricsEnabled) add(NowPlayingTab.Lyrics)
+            add(NowPlayingTab.Queue)
+        }
+    }
+    val selectedIndex = tabs.indexOf(activeTab).coerceAtLeast(0)
+    val itemWidth = 44.dp
+    val itemHeight = 30.dp
+    val itemGap = 3.dp
+    val indicatorOffset by animateDpAsState(
+        targetValue = (itemWidth + itemGap) * selectedIndex,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "modePillIndicator",
+    )
+    val pillBg = lerp(SonoraBg, SonoraSurface, 0.48f).copy(
+        alpha = if (paletteIsDark) 0.56f else 0.72f,
+    )
+    val pillBorder = SonoraTextPrimary.copy(alpha = if (paletteIsDark) 0.16f else 0.12f)
+    val activeBg = SonoraTextPrimary.copy(alpha = if (paletteIsDark) 0.16f else 0.12f)
+    val activeBorder = SonoraTextPrimary.copy(alpha = if (paletteIsDark) 0.12f else 0.10f)
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(pillBg)
+            .border(1.dp, pillBorder, RoundedCornerShape(12.dp))
+            .padding(3.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .offset(x = indicatorOffset)
+                .size(width = itemWidth, height = itemHeight)
+                .clip(RoundedCornerShape(9.dp))
+                .background(activeBg)
+                .border(0.5.dp, activeBorder, RoundedCornerShape(9.dp)),
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(itemGap),
+        ) {
+            tabs.forEach { tab ->
+                val selected = tab == activeTab
+                val iconRes = when (tab) {
+                    NowPlayingTab.Artwork -> R.drawable.ic_sonora_disc
+                    NowPlayingTab.Lyrics -> R.drawable.ic_sonora_lyrics
+                    NowPlayingTab.Queue -> R.drawable.ic_sonora_queue
+                }
+                val description = when (tab) {
+                    NowPlayingTab.Artwork -> "Artwork"
+                    NowPlayingTab.Lyrics -> "Lyrics"
+                    NowPlayingTab.Queue -> strings.queueTitle
+                }
+                val tint by animateColorAsState(
+                    targetValue = if (selected) SonoraTextPrimary else SonoraTextSecondary,
+                    animationSpec = tween(durationMillis = 180),
+                    label = "modePillTint_${tab.name}",
+                )
+                Box(
+                    modifier = Modifier
+                        .size(width = itemWidth, height = itemHeight)
+                        .clip(RoundedCornerShape(9.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { onSelectTab(tab) },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(iconRes),
+                        contentDescription = description,
+                        tint = tint,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
 private fun NowPlayingVisualizer(
     dataDir: String,
     style: VisualizerStyleOption,
     isOpen: Boolean,
     isPlaying: Boolean,
     accentColor: Color,
+    paletteIsDark: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val active = isOpen && style != VisualizerStyleOption.None
@@ -2279,6 +2364,22 @@ private fun NowPlayingVisualizer(
     val linePath = remember { Path() }
     val fillPath = remember { Path() }
     val wavePoints = remember { ArrayList<Offset>(36) }
+    val glowPaint = remember {
+        AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+            this.style = AndroidPaint.Style.STROKE
+            strokeCap = AndroidPaint.Cap.ROUND
+            strokeJoin = AndroidPaint.Join.ROUND
+        }
+    }
+    val linePaint = remember {
+        AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+            this.style = AndroidPaint.Style.STROKE
+            strokeCap = AndroidPaint.Cap.ROUND
+            strokeJoin = AndroidPaint.Join.ROUND
+        }
+    }
+    var cachedGlowRadiusPx by remember { mutableFloatStateOf(-1f) }
+    var cachedLineBlurPx by remember { mutableFloatStateOf(-1f) }
     val lifecycleOwner = LocalLifecycleOwner.current
     var isLifecycleStarted by remember(lifecycleOwner) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
@@ -2314,7 +2415,7 @@ private fun NowPlayingVisualizer(
                 runCatching { eqGetSpectrumBands(dataDir) }.getOrNull()
             }
             latestBandsRef.set(fetched)
-            delay(32L)
+            delay(16L)
         }
     }
 
@@ -2338,8 +2439,8 @@ private fun NowPlayingVisualizer(
                 }
                 lastNanos = frameNanos
                 val ratePresence = if (dt >= 0.25f) 1f else 1f - exp(-dt / 0.110f)
-                val rateUp = if (dt >= 0.25f) 1f else 1f - exp(-dt / 0.095f)
-                val rateDown = if (dt >= 0.25f) 1f else 1f - exp(-dt / 0.210f)
+                val rateUp = if (dt >= 0.25f) 1f else 1f - exp(-dt / 0.048f)
+                val rateDown = if (dt >= 0.25f) 1f else 1f - exp(-dt / 0.135f)
                 val targetPresence = if (showNow) 1f else 0f
                 val presDiff = targetPresence - presence
                 presence = if (abs(presDiff) < 0.002f || ratePresence >= 1f) {
@@ -2350,8 +2451,8 @@ private fun NowPlayingVisualizer(
                 val raw = if (showNow) latestBandsRef.get() else null
                 var maxShown = 0f
                 for (i in 0 until 32) {
-                    val rawL = ((raw?.left?.getOrNull(i) ?: 0f) * 0.92f).coerceIn(0f, 0.94f)
-                    val rawR = ((raw?.right?.getOrNull(i) ?: 0f) * 0.92f).coerceIn(0f, 0.94f)
+                    val rawL = (raw?.left?.getOrNull(i) ?: 0f).coerceIn(0f, 1f)
+                    val rawR = (raw?.right?.getOrNull(i) ?: 0f).coerceIn(0f, 1f)
                     val targetL = rawL * presence
                     val targetR = rawR * presence
                     val diffL = targetL - leftBands[i]
@@ -2366,6 +2467,16 @@ private fun NowPlayingVisualizer(
                 frameTick = frameNanos
             }
             if (!keepGoing) break
+        }
+    }
+
+    val waveColor = remember(accentColor, paletteIsDark) {
+        if (paletteIsDark) {
+            val lift = if (accentColor.luminance() < 0.55f) 0.52f else 0.30f
+            lerp(accentColor, Color.White, lift)
+        } else {
+            val darken = if (accentColor.luminance() > 0.45f) 0.28f else 0.12f
+            lerp(accentColor, Color.Black, darken)
         }
     }
 
@@ -2385,12 +2496,12 @@ private fun NowPlayingVisualizer(
 
         if (style == VisualizerStyleOption.Bars || style == VisualizerStyleOption.Both) {
             val count = smoothLeft.size
-            val gap = 4.dp.toPx()
+            val gap = 3.dp.toPx()
             val barWidth = (w - gap * (count - 1)) / count
             if (barWidth > 0f) {
-                val ride = if (style == VisualizerStyleOption.Both) 0.35f else 0f
-                val barAlpha = if (style == VisualizerStyleOption.Both) 0.18f else 0.26f
-                val barColor = accentColor.copy(alpha = barAlpha)
+                val ride = if (style == VisualizerStyleOption.Both) 0.40f else 0f
+                val barAlpha = if (style == VisualizerStyleOption.Both) 0.176f else 0.32f
+                val barColor = waveColor.copy(alpha = barAlpha)
                 val radius = CornerRadius(barWidth * 0.45f, barWidth * 0.45f)
                 for (i in 0 until count) {
                     val v = max(smoothLeft[i], smoothRight[i]).coerceIn(0f, 1f)
@@ -2409,23 +2520,40 @@ private fun NowPlayingVisualizer(
         }
 
         if (style == VisualizerStyleOption.Wave || style == VisualizerStyleOption.Both) {
-            val strokePx = 1.8.dp.toPx()
+            val strokePx = 2.dp.toPx()
+            val glowStrokePx = strokePx * 2.4f
+            val glowRadiusPx = 10.dp.toPx()
+            val lineBlurPx = 0.7.dp.toPx()
+            if (cachedGlowRadiusPx != glowRadiusPx) {
+                cachedGlowRadiusPx = glowRadiusPx
+                glowPaint.maskFilter = BlurMaskFilter(glowRadiusPx, BlurMaskFilter.Blur.NORMAL)
+            }
+            if (cachedLineBlurPx != lineBlurPx) {
+                cachedLineBlurPx = lineBlurPx
+                linePaint.maskFilter = BlurMaskFilter(lineBlurPx, BlurMaskFilter.Blur.NORMAL)
+            }
+            glowPaint.strokeWidth = glowStrokePx
+            linePaint.strokeWidth = strokePx
+
             val inset = strokePx * 0.5f
             val span = (h * 0.88f - inset * 2f).coerceAtLeast(0f)
-            val weights = floatArrayOf(0.55f, 0.95f)
+            val weights = floatArrayOf(0.62f, 1.0f)
             val channels = arrayOf(smoothLeft, smoothRight)
 
             for (chIdx in 0..1) {
                 val bands = channels[chIdx]
                 val weight = weights[chIdx]
                 val step = w / bands.size
+                // Slight horizontal phase offset on left channel keeps twin ribbons gracefully
+                // intertwined even on mono material.
+                val phaseShift = if (chIdx == 0) step * 0.45f else 0f
                 wavePoints.clear()
                 fun crest(v: Float): Float = h - inset - span * v.coerceIn(0f, 1f)
-                wavePoints.add(Offset(0f, crest(bands[0])))
+                wavePoints.add(Offset(-step * 0.5f, crest(bands[0])))
                 for (i in bands.indices) {
-                    wavePoints.add(Offset(step * (i + 0.5f), crest(bands[i])))
+                    wavePoints.add(Offset(step * (i + 0.5f) + phaseShift, crest(bands[i])))
                 }
-                wavePoints.add(Offset(w, crest(bands[bands.lastIndex])))
+                wavePoints.add(Offset(w + step * 0.5f, crest(bands[bands.lastIndex])))
 
                 linePath.reset()
                 fillPath.reset()
@@ -2453,28 +2581,20 @@ private fun NowPlayingVisualizer(
                     path = fillPath,
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            accentColor.copy(alpha = 0.18f * weight),
-                            accentColor.copy(alpha = 0.01f * weight),
+                            waveColor.copy(alpha = 0.22f * weight),
+                            waveColor.copy(alpha = 0.011f * weight),
                         ),
                         startY = 0f,
                         endY = h,
                     ),
                 )
-                drawPath(
-                    path = linePath,
-                    color = accentColor.copy(alpha = 0.10f * weight),
-                    style = Stroke(width = strokePx * 3.8f, cap = StrokeCap.Round, join = StrokeJoin.Round),
-                )
-                drawPath(
-                    path = linePath,
-                    color = accentColor.copy(alpha = 0.20f * weight),
-                    style = Stroke(width = strokePx * 2.1f, cap = StrokeCap.Round, join = StrokeJoin.Round),
-                )
-                drawPath(
-                    path = linePath,
-                    color = accentColor.copy(alpha = 0.56f * weight),
-                    style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round),
-                )
+                val androidPath = linePath.asAndroidPath()
+                drawIntoCanvas { canvas ->
+                    glowPaint.color = waveColor.copy(alpha = 0.58f * weight).toArgb()
+                    canvas.nativeCanvas.drawPath(androidPath, glowPaint)
+                    linePaint.color = waveColor.copy(alpha = 0.78f * weight).toArgb()
+                    canvas.nativeCanvas.drawPath(androidPath, linePaint)
+                }
             }
         }
     }

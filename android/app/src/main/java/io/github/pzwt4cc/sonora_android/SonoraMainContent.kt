@@ -987,7 +987,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                         },
                         artworkAlphaProvider = {
                             val hide = state.isNowPlayingMounted &&
-                                !state.showNowPlayingLyrics &&
+                                state.nowPlayingTab == NowPlayingTab.Artwork &&
                                 state.miniPlayerArtBounds != null &&
                                 state.playerExpandAnim.value > 0.005f
                             if (hide) 0f else 1f

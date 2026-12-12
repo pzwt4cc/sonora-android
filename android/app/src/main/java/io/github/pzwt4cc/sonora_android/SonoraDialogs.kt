@@ -257,7 +257,7 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
     }
     val toastNavInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val toastBottomPad = toastNavInset + when {
-        state.showQueue || state.showNowPlaying -> 16.dp
+        state.showNowPlaying -> 16.dp
         state.activeDetail == null && state.nowPlaying != null -> 112.dp
         state.activeDetail == null -> 56.dp
         state.nowPlaying != null -> 76.dp

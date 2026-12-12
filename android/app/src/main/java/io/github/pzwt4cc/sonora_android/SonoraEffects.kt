@@ -1,5 +1,6 @@
 package io.github.pzwt4cc.sonora_android
 
+import io.github.pzwt4cc.sonora_android.ui.NowPlayingTab
 import android.content.ComponentName
 import android.graphics.drawable.BitmapDrawable
 import android.util.Log
@@ -120,8 +121,8 @@ internal fun SonoraAppEffects(
     }
 
     LaunchedEffect(state.settings.lyricsEnabled) {
-        if (!state.settings.lyricsEnabled && state.showNowPlayingLyrics) {
-            state.showNowPlayingLyrics = false
+        if (!state.settings.lyricsEnabled && state.nowPlayingTab == NowPlayingTab.Lyrics) {
+            state.nowPlayingTab = NowPlayingTab.Artwork
         }
     }
 
@@ -658,7 +659,7 @@ internal fun SonoraAppEffects(
     LaunchedEffect(state.nowPlaying) {
         if (state.nowPlaying == null) {
             state.showNowPlaying = false
-            state.showQueue = false
+            state.nowPlayingTab = NowPlayingTab.Artwork
         }
     }
 
@@ -1010,7 +1011,7 @@ internal fun SonoraAppEffects(
 
     LaunchedEffect(state.isNowPlayingMounted) {
         if (!state.isNowPlayingMounted) {
-            state.showNowPlayingLyrics = false
+            state.nowPlayingTab = NowPlayingTab.Artwork
         }
     }
 

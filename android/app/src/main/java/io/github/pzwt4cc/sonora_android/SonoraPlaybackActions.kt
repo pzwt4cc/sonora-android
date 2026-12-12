@@ -1,5 +1,6 @@
 package io.github.pzwt4cc.sonora_android
 
+import io.github.pzwt4cc.sonora_android.ui.NowPlayingTab
 import android.net.Uri
 import android.widget.Toast
 import androidx.annotation.OptIn
@@ -487,8 +488,7 @@ internal fun SonoraAppState.dismissActiveTrack() {
     upNextTracks = emptyList()
     upNextLoading = false
     showNowPlaying = false
-    showNowPlayingLyrics = false
-    showQueue = false
+    nowPlayingTab = NowPlayingTab.Artwork
     isPlaying = false
     nowPlaying = null
     positionMsState.longValue = 0L

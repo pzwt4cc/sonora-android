@@ -67,7 +67,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -85,17 +90,11 @@ internal data class QueueTrackItem(
 )
 
 @Composable
-internal fun QueueOverlay(
-    currentTrack: NowPlayingState?,
+internal fun QueueDeck(
     upcomingItems: List<QueueTrackItem>,
     showSimilarSection: Boolean,
     upNextTracks: List<RemoteTrack>,
     upNextLoading: Boolean,
-    shuffleEnabled: Boolean,
-    repeatMode: Int,
-    onDismiss: () -> Unit,
-    onToggleShuffle: () -> Unit,
-    onCycleRepeat: () -> Unit,
     onClearUpcoming: () -> Unit,
     onSelectQueueIndex: (Int) -> Unit,
     onMoveQueueItem: (Int, Int) -> Unit,
@@ -104,68 +103,32 @@ internal fun QueueOverlay(
     onAppendSimilarTrack: (RemoteTrack) -> Unit,
 ) {
     val strings = LocalAppStrings.current
-    BackHandler(onBack = onDismiss)
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(SonoraBg)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
-    ) {
+    Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 8.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                .padding(top = 6.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier.size(40.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_sonora_chevron_down),
-                    contentDescription = strings.closeAction,
-                    tint = SonoraTextSecondary,
-                    modifier = Modifier.size(22.dp),
+                Text(
+                    text = strings.nextInQueueTitle,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = SonoraTextPrimary,
                 )
-            }
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                text = strings.queueTitle,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = SonoraTextPrimary,
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(
-                onClick = onToggleShuffle,
-                modifier = Modifier.size(36.dp),
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_sonora_shuffle),
-                    contentDescription = "Shuffle",
-                    tint = if (shuffleEnabled) SonoraPrimary else SonoraTextMuted,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-            IconButton(
-                onClick = onCycleRepeat,
-                modifier = Modifier.size(36.dp),
-            ) {
-                Icon(
-                    painter = painterResource(
-                        if (repeatMode == Player.REPEAT_MODE_ONE) {
-                            R.drawable.ic_sonora_repeat_one
-                        } else {
-                            R.drawable.ic_sonora_repeat
-                        },
-                    ),
-                    contentDescription = "Repeat",
-                    tint = if (repeatMode != Player.REPEAT_MODE_OFF) SonoraPrimary else SonoraTextMuted,
-                    modifier = Modifier.size(18.dp),
-                )
+                if (upcomingItems.isNotEmpty()) {
+                    Text(
+                        text = strings.formatTracksCount(upcomingItems.size),
+                        fontSize = 12.sp,
+                        color = SonoraTextSecondary,
+                    )
+                }
             }
             if (upcomingItems.isNotEmpty()) {
                 Text(
@@ -176,106 +139,37 @@ internal fun QueueOverlay(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .clickable(onClick = onClearUpcoming)
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
                 )
             }
         }
 
-        HorizontalDivider(color = SonoraRowDivider, thickness = 1.dp)
-
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            0.04f to Color.Black,
+                            0.92f to Color.Black,
+                            1f to Color.Transparent,
+                        ),
+                        blendMode = BlendMode.DstIn,
+                    )
+                },
+            contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            if (currentTrack != null) {
-                item(key = "queue_now_label") {
-                    Text(
-                        text = strings.nowPlayingLabel,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = SonoraTextSecondary,
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                    )
-                }
-                item(key = "queue_now_card") {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = SonoraTableActive,
-                        border = BorderStroke(1.dp, SonoraPrimary.copy(alpha = 0.45f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            AlbumArt(
-                                uri = currentTrack.artworkUri,
-                                modifier = Modifier.size(44.dp),
-                                cornerRadius = 6.dp,
-                                iconSize = 18.dp,
-                                isActive = true,
-                            )
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    text = currentTrack.title,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = SonoraTextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = currentTrack.artist,
-                                    fontSize = 12.sp,
-                                    color = SonoraTextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            item(key = "queue_next_label") {
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = strings.nextInQueueTitle,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = SonoraTextSecondary,
-                    )
-                    if (upcomingItems.isNotEmpty()) {
-                        Text(
-                            text = strings.formatTracksCount(upcomingItems.size),
-                            fontSize = 12.sp,
-                            color = SonoraTextMuted,
-                        )
-                    }
-                }
-            }
-
             if (upcomingItems.isEmpty()) {
                 item(key = "queue_next_empty") {
                     Text(
                         text = strings.queueEmptyNext,
                         fontSize = 13.sp,
                         color = SonoraTextMuted,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(vertical = 14.dp),
                     )
                 }
             } else {
@@ -292,8 +186,9 @@ internal fun QueueOverlay(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
                             .clickable { onSelectQueueIndex(item.queueIndex) }
-                            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                            .padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         AlbumArt(
@@ -371,12 +266,12 @@ internal fun QueueOverlay(
                     HorizontalDivider(
                         color = SonoraRowDivider,
                         thickness = 0.5.dp,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(vertical = 4.dp),
                     )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                            .padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -403,7 +298,7 @@ internal fun QueueOverlay(
                                 text = strings.upNextLoading,
                                 fontSize = 13.sp,
                                 color = SonoraTextMuted,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(vertical = 8.dp),
                             )
                         }
                     }
@@ -414,7 +309,7 @@ internal fun QueueOverlay(
                                 text = strings.upNextEmpty,
                                 fontSize = 13.sp,
                                 color = SonoraTextMuted,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(vertical = 8.dp),
                             )
                         }
                     }
@@ -431,8 +326,9 @@ internal fun QueueOverlay(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
                                     .clickable { onPlaySimilarTrack(upNextTracks, idx) }
-                                    .padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                                    .padding(vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 AlbumArt(
