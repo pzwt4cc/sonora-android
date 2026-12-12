@@ -209,7 +209,6 @@ internal fun HomeScreenContent(
     onUnpinLocalAlbum: (LibraryAlbum) -> Unit = {},
     onCreatePlaylist: () -> Unit,
     onOpenLibraryTab: (LibraryTab) -> Unit,
-    onViewAllHistory: (() -> Unit)? = null,
     onOpenDownloadsManager: (() -> Unit)? = null,
     topPadding: Dp = 0.dp,
 ) {
@@ -278,17 +277,6 @@ internal fun HomeScreenContent(
             return
         }
 
-        val recentCards = remember(recentRemoteTracks) {
-            recentRemoteTracks.map { track ->
-                RecentlyPlayedCardItem(
-                    key = "remote:${track.provider}:${track.id}",
-                    id = track.id,
-                    title = track.title,
-                    artist = track.artist,
-                    artworkUri = track.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse),
-                )
-            }
-        }
         val quickPicks = remember(recentRemoteTracks, remoteLibraryTracks, pickSeed) {
             val head = recentRemoteTracks.take(4)
             val usedIds = head.mapTo(HashSet()) { it.id }
@@ -319,8 +307,7 @@ internal fun HomeScreenContent(
                 .take(15)
         }
 
-        if (recentCards.isEmpty() &&
-            pinnedRemotePlaylists.isEmpty() &&
+        if (pinnedRemotePlaylists.isEmpty() &&
             pinnedRemoteAlbums.isEmpty() &&
             remotePlaylists.isEmpty() &&
             !remotePlaylistsLoading &&
@@ -345,44 +332,9 @@ internal fun HomeScreenContent(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = topPadding + 4.dp, bottom = bottomPadding),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+            contentPadding = PaddingValues(top = topPadding + 10.dp, bottom = bottomPadding),
+            verticalArrangement = Arrangement.spacedBy(22.dp),
         ) {
-            if (recentCards.isNotEmpty()) {
-                item(key = "home_remote_recent") {
-                    RecentlyPlayedSection(
-                        items = recentCards,
-                        nowPlayingId = nowPlayingId,
-                        onItemClick = { idx -> onPlayRemoteQueue(recentRemoteTracks, idx) },
-                        showBottomDivider = false,
-                        onViewAllClick = onViewAllHistory,
-                    )
-                }
-            }
-
-            if (pinnedRemotePlaylists.isNotEmpty() || pinnedRemoteAlbums.isNotEmpty()) {
-                item(key = "home_remote_pinned") {
-                    PinnedRemoteShelf(
-                        playlists = pinnedRemotePlaylists,
-                        albums = pinnedRemoteAlbums,
-                        onPlaylistClick = onOpenRemotePlaylist,
-                        onAlbumClick = onOpenRemoteAlbum,
-                        onUnpinPlaylist = onUnpinRemotePlaylist,
-                        onUnpinAlbum = onUnpinRemoteAlbum,
-                    )
-                }
-            }
-
-            if (remotePlaylists.isNotEmpty() || remotePlaylistsLoading) {
-                item(key = "home_remote_playlists") {
-                    RemotePlaylistsShelf(
-                        playlists = remotePlaylists,
-                        isLoading = remotePlaylistsLoading,
-                        onPlaylistClick = onOpenRemotePlaylist,
-                    )
-                }
-            }
-
             if (quickPicks.isNotEmpty()) {
                 item(key = "home_remote_picks", contentType = "home_picks") {
                     val quickPickItems = remember(quickPicks) {
@@ -403,6 +355,29 @@ internal fun HomeScreenContent(
                         onShuffleClick = { pickSeed++ },
                         onSeeAllClick = { onOpenLibraryTab(LibraryTab.Tracks) },
                         onItemClick = { idx -> onPlayRemoteQueue(quickPicks, idx) },
+                    )
+                }
+            }
+
+            if (remotePlaylists.isNotEmpty() || remotePlaylistsLoading) {
+                item(key = "home_remote_playlists") {
+                    RemotePlaylistsShelf(
+                        playlists = remotePlaylists,
+                        isLoading = remotePlaylistsLoading,
+                        onPlaylistClick = onOpenRemotePlaylist,
+                    )
+                }
+            }
+
+            if (pinnedRemotePlaylists.isNotEmpty() || pinnedRemoteAlbums.isNotEmpty()) {
+                item(key = "home_remote_pinned") {
+                    PinnedRemoteShelf(
+                        playlists = pinnedRemotePlaylists,
+                        albums = pinnedRemoteAlbums,
+                        onPlaylistClick = onOpenRemotePlaylist,
+                        onAlbumClick = onOpenRemoteAlbum,
+                        onUnpinPlaylist = onUnpinRemotePlaylist,
+                        onUnpinAlbum = onUnpinRemoteAlbum,
                     )
                 }
             }
@@ -431,17 +406,6 @@ internal fun HomeScreenContent(
     }
 
     // Offline / Local Home feed
-    val recentCards = remember(recentLocalTracks) {
-        recentLocalTracks.map { track ->
-            RecentlyPlayedCardItem(
-                key = track.id.toString(),
-                id = track.id.toString(),
-                title = track.title,
-                artist = track.artist,
-                artworkUri = track.albumArtUri,
-            )
-        }
-    }
     val quickPicks = remember(recentLocalTracks, visibleLocalTracks, pickSeed) {
         val head = recentLocalTracks.take(4)
         val usedIds = head.mapTo(HashSet()) { it.id }
@@ -452,8 +416,8 @@ internal fun HomeScreenContent(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = topPadding + 4.dp, bottom = bottomPadding),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
+        contentPadding = PaddingValues(top = topPadding + 10.dp, bottom = bottomPadding),
+        verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
         if (!hasAudioPermission) {
             item(key = "home_permission") {
@@ -464,14 +428,59 @@ internal fun HomeScreenContent(
             }
         }
 
-        if (recentCards.isNotEmpty()) {
-            item(key = "home_local_recent") {
-                RecentlyPlayedSection(
-                    items = recentCards,
+        if (quickPicks.isNotEmpty()) {
+            item(key = "home_local_picks") {
+                QuickPicksSection(
+                    items = quickPicks.map { tr ->
+                        HomePickItem(
+                            id = tr.id.toString(),
+                            title = tr.title,
+                            subtitle = tr.artist,
+                            artworkUri = tr.albumArtUri,
+                        )
+                    },
                     nowPlayingId = nowPlayingId,
-                    onItemClick = { idx -> onPlayLocalQueue(recentLocalTracks, idx) },
-                    showBottomDivider = false,
-                    onViewAllClick = onViewAllHistory,
+                    isPlaying = isPlaying,
+                    resolvingTrackId = null,
+                    onShuffleClick = { pickSeed++ },
+                    onSeeAllClick = { onOpenLibraryTab(LibraryTab.Tracks) },
+                    onItemClick = { idx -> onPlayLocalQueue(quickPicks, idx) },
+                )
+            }
+        }
+
+        item(key = "home_local_playlists") {
+            LocalPlaylistsShelf(
+                playlists = localPlaylists,
+                trackByUri = trackByUri,
+                trackById = trackById,
+                onPlaylistClick = onOpenLocalPlaylist,
+                onCreateClick = onCreatePlaylist,
+                onSeeAllClick = { onOpenLibraryTab(LibraryTab.Playlists) },
+            )
+        }
+
+        if (pinnedLocalPlaylists.isNotEmpty() || pinnedLocalAlbums.isNotEmpty()) {
+            item(key = "home_local_pinned") {
+                PinnedLocalShelf(
+                    playlists = pinnedLocalPlaylists,
+                    albums = pinnedLocalAlbums,
+                    trackByUri = trackByUri,
+                    trackById = trackById,
+                    onPlaylistClick = onOpenLocalPlaylist,
+                    onAlbumClick = onOpenAlbum,
+                    onUnpinPlaylist = onUnpinLocalPlaylist,
+                    onUnpinAlbum = onUnpinLocalAlbum,
+                )
+            }
+        }
+
+        if (localAlbums.isNotEmpty()) {
+            item(key = "home_local_albums") {
+                LocalAlbumsShelf(
+                    albums = localAlbums.take(15),
+                    onAlbumClick = onOpenAlbum,
+                    onSeeAllClick = { onOpenLibraryTab(LibraryTab.Albums) },
                 )
             }
         }
@@ -501,64 +510,7 @@ internal fun HomeScreenContent(
             }
         }
 
-        if (pinnedLocalPlaylists.isNotEmpty() || pinnedLocalAlbums.isNotEmpty()) {
-            item(key = "home_local_pinned") {
-                PinnedLocalShelf(
-                    playlists = pinnedLocalPlaylists,
-                    albums = pinnedLocalAlbums,
-                    trackByUri = trackByUri,
-                    trackById = trackById,
-                    onPlaylistClick = onOpenLocalPlaylist,
-                    onAlbumClick = onOpenAlbum,
-                    onUnpinPlaylist = onUnpinLocalPlaylist,
-                    onUnpinAlbum = onUnpinLocalAlbum,
-                )
-            }
-        }
-
-        item(key = "home_local_playlists") {
-            LocalPlaylistsShelf(
-                playlists = localPlaylists,
-                trackByUri = trackByUri,
-                trackById = trackById,
-                onPlaylistClick = onOpenLocalPlaylist,
-                onCreateClick = onCreatePlaylist,
-                onSeeAllClick = { onOpenLibraryTab(LibraryTab.Playlists) },
-            )
-        }
-
-        if (quickPicks.isNotEmpty()) {
-            item(key = "home_local_picks") {
-                QuickPicksSection(
-                    items = quickPicks.map { tr ->
-                        HomePickItem(
-                            id = tr.id.toString(),
-                            title = tr.title,
-                            subtitle = tr.artist,
-                            artworkUri = tr.albumArtUri,
-                        )
-                    },
-                    nowPlayingId = nowPlayingId,
-                    isPlaying = isPlaying,
-                    resolvingTrackId = null,
-                    onShuffleClick = { pickSeed++ },
-                    onSeeAllClick = { onOpenLibraryTab(LibraryTab.Tracks) },
-                    onItemClick = { idx -> onPlayLocalQueue(quickPicks, idx) },
-                )
-            }
-        }
-
-        if (localAlbums.isNotEmpty()) {
-            item(key = "home_local_albums") {
-                LocalAlbumsShelf(
-                    albums = localAlbums.take(15),
-                    onAlbumClick = onOpenAlbum,
-                    onSeeAllClick = { onOpenLibraryTab(LibraryTab.Albums) },
-                )
-            }
-        }
-
-        if (hasAudioPermission && recentCards.isEmpty() && localPlaylists.isEmpty() && quickPicks.isEmpty() && downloadedRemoteTracks.isEmpty()) {
+        if (hasAudioPermission && localPlaylists.isEmpty() && quickPicks.isEmpty() && downloadedRemoteTracks.isEmpty()) {
             item(key = "home_empty") {
                 Box(
                     modifier = Modifier
@@ -639,7 +591,7 @@ private fun PinnedRemoteShelf(
         HomeSectionHeader(title = strings.pinnedSectionTitle)
         LazyRow(
             contentPadding = PaddingValues(horizontal = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(playlists, key = { "pin_pl:${it.provider}:${it.id}" }, contentType = { "shelf_card" }) { playlist ->
                 val artworkUri = remember(playlist.artworkUrl) {
@@ -701,7 +653,7 @@ private fun PinnedLocalShelf(
         HomeSectionHeader(title = strings.pinnedSectionTitle)
         LazyRow(
             contentPadding = PaddingValues(horizontal = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(playlists, key = { "pin_local_pl:${it.id}" }, contentType = { "shelf_card" }) { playlist ->
                 val resolved = resolvePlaylistTracks(playlist, trackByUri, trackById)
@@ -756,7 +708,7 @@ private fun RemotePlaylistsShelf(
 
         LazyRow(
             contentPadding = PaddingValues(horizontal = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(playlists, key = { "${it.provider}:${it.id}" }, contentType = { "shelf_card" }) { playlist ->
                 val artworkUri = remember(playlist.artworkUrl) {
@@ -788,19 +740,96 @@ private fun LocalPlaylistsShelf(
     onSeeAllClick: () -> Unit,
 ) {
     val strings = LocalAppStrings.current
+    if (playlists.isEmpty()) {
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = SonoraPopover,
+            border = BorderStroke(1.dp, SonoraBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(onClick = onCreateClick),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(SonoraSurface)
+                        .border(1.dp, SonoraBorder, RoundedCornerShape(8.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_sonora_plus),
+                        contentDescription = null,
+                        tint = SonoraTextPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                ) {
+                    Text(
+                        text = strings.newPlaylist,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = SonoraTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = strings.playlistsSectionTitle,
+                        fontSize = 12.sp,
+                        color = SonoraTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Icon(
+                    painter = painterResource(R.drawable.ic_sonora_chevron_right),
+                    contentDescription = null,
+                    tint = SonoraTextMuted,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+        return
+    }
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         HomeSectionHeader(
             title = strings.playlistsSectionTitle,
-            actionLabel = if (playlists.isNotEmpty()) strings.seeAllAction else null,
-            onActionClick = if (playlists.isNotEmpty()) onSeeAllClick else null,
+            actionLabel = strings.seeAllAction,
+            onActionClick = onSeeAllClick,
+            trailingControl = {
+                IconButton(
+                    onClick = onCreateClick,
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_sonora_plus),
+                        contentDescription = strings.newPlaylist,
+                        tint = SonoraTextSecondary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            },
         )
 
         LazyRow(
             contentPadding = PaddingValues(horizontal = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(playlists, key = { it.id }, contentType = { "shelf_card" }) { playlist ->
                 val resolved = resolvePlaylistTracks(playlist, trackByUri, trackById)
@@ -810,9 +839,6 @@ private fun LocalPlaylistsShelf(
                     artworkUri = resolved.firstOrNull()?.albumArtUri,
                     onClick = { onPlaylistClick(playlist) },
                 )
-            }
-            item(key = "home_create_playlist") {
-                CreatePlaylistShelfCard(onClick = onCreateClick)
             }
         }
     }
@@ -827,121 +853,65 @@ private fun ShelfSquareCard(
     onUnpinClick: (() -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = SonoraPopover,
-        border = BorderStroke(1.dp, SonoraBorder),
+    Column(
         modifier = Modifier
-            .width(136.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .width(132.dp)
+            .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        Column(
-            modifier = Modifier.padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(8.dp))
+                .border(1.dp, SonoraBorder, RoundedCornerShape(8.dp)),
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f),
-            ) {
-                AlbumArt(
-                    uri = artworkUri,
-                    modifier = Modifier.fillMaxSize(),
-                    cornerRadius = 8.dp,
-                    iconSize = 28.dp,
-                    isActive = false,
-                    imageSizePx = 512,
-                )
-                if (onUnpinClick != null) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(5.dp)
-                            .size(24.dp)
-                            .clip(CircleShape)
-                            .background(SonoraBg.copy(alpha = 0.78f))
-                            .border(1.dp, SonoraBorder, CircleShape)
-                            .clickable(onClick = onUnpinClick),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_sonora_pin),
-                            contentDescription = strings.unpinAction,
-                            tint = SonoraTextPrimary,
-                            modifier = Modifier.size(12.dp),
-                        )
-                    }
+            AlbumArt(
+                uri = artworkUri,
+                modifier = Modifier.fillMaxSize(),
+                cornerRadius = 8.dp,
+                iconSize = 30.dp,
+                isActive = false,
+                imageSizePx = 512,
+            )
+            if (onUnpinClick != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(SonoraBg.copy(alpha = 0.8f))
+                        .border(1.dp, SonoraBorder, CircleShape)
+                        .clickable(onClick = onUnpinClick),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_sonora_pin),
+                        contentDescription = strings.unpinAction,
+                        tint = SonoraTextPrimary,
+                        modifier = Modifier.size(12.dp),
+                    )
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = title,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = SonoraTextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = subtitle,
-                    fontSize = 11.sp,
-                    color = SonoraTextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
-    }
-}
-
-@Composable
-private fun CreatePlaylistShelfCard(onClick: () -> Unit) {
-    val strings = LocalAppStrings.current
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = SonoraPopover,
-        border = BorderStroke(1.dp, SonoraBorder),
-        modifier = Modifier
-            .width(136.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick),
-    ) {
-        Column(
-            modifier = Modifier.padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(SonoraSurface),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_sonora_plus),
-                    contentDescription = null,
-                    tint = SonoraTextSecondary,
-                    modifier = Modifier.size(28.dp),
-                )
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = strings.newPlaylist,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = SonoraTextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = strings.createAction,
-                    fontSize = 11.sp,
-                    color = SonoraTextMuted,
-                    maxLines = 1,
-                )
-            }
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = title,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = SonoraTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                fontSize = 12.sp,
+                color = SonoraTextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -1082,7 +1052,7 @@ private fun LocalAlbumsShelf(
         )
         LazyRow(
             contentPadding = PaddingValues(horizontal = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(albums, key = { it.key }, contentType = { "shelf_card" }) { album ->
                 ShelfSquareCard(
@@ -1109,7 +1079,7 @@ private fun RemoteAlbumsShelf(
         HomeSectionHeader(title = strings.albumsTitle)
         LazyRow(
             contentPadding = PaddingValues(horizontal = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(albums, key = { it.key }, contentType = { "shelf_card" }) { album ->
                 ShelfSquareCard(
