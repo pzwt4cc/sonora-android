@@ -467,7 +467,6 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                                     state.detailStack = emptyList()
                                     state.mainSection = MainSection.Library
                                 },
-                                onViewAllHistory = { state.showPlayHistory = true },
                                 onOpenDownloadsManager = { state.showDownloadsManager = true },
                                 topPadding = topBarHeightDp,
                             )
@@ -525,7 +524,6 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                                 onRecentTrackClick = { idx ->
                                     state.playRemoteTrack(state.effectiveRecentRemote, idx, toggleIfCurrent = true)
                                 },
-                                onViewAllHistory = { state.showPlayHistory = true },
                                 remoteSortBar = if (!state.isRemoteSearchActive) {
                                     {
                                         LibrarySortRow(

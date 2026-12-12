@@ -197,13 +197,14 @@ internal fun RecentlyPlayedSection(
     onItemClick: (Int) -> Unit,
     showBottomDivider: Boolean = true,
     onViewAllClick: (() -> Unit)? = null,
+    topPadding: Dp = 12.dp,
 ) {
     val strings = LocalAppStrings.current
     val s4 = remember(strings.localeTag) { stage4StringsFor(strings.localeTag) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 12.dp),
+            .padding(top = topPadding),
     ) {
         Row(
             modifier = Modifier
@@ -214,9 +215,12 @@ internal fun RecentlyPlayedSection(
         ) {
             Text(
                 text = strings.recentlyPlayedTitle,
-                fontSize = 15.sp,
+                fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = SonoraTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
             if (onViewAllClick != null) {
                 Text(
@@ -225,9 +229,9 @@ internal fun RecentlyPlayedSection(
                     fontWeight = FontWeight.Medium,
                     color = SonoraTextSecondary,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(RoundedCornerShape(6.dp))
                         .clickable(onClick = onViewAllClick)
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
                 )
             }
         }
@@ -238,48 +242,48 @@ internal fun RecentlyPlayedSection(
         ) {
             itemsIndexed(items, key = { _, item -> item.key }) { index, item ->
                 val isCurrent = nowPlayingId == item.id
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = SonoraPopover,
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (isCurrent) SonoraPrimary.copy(alpha = 0.55f) else SonoraBorder,
-                    ),
+                Column(
                     modifier = Modifier
-                        .width(128.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .width(104.dp)
+                        .clip(RoundedCornerShape(8.dp))
                         .clickable { onItemClick(index) },
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .border(
+                                width = if (isCurrent) 1.5.dp else 1.dp,
+                                color = if (isCurrent) SonoraPrimary else SonoraBorder,
+                                shape = RoundedCornerShape(8.dp),
+                            ),
                     ) {
                         AlbumArt(
                             uri = item.artworkUri,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(1f),
+                            modifier = Modifier.fillMaxSize(),
                             cornerRadius = 8.dp,
-                            iconSize = 26.dp,
+                            iconSize = 24.dp,
                             isActive = isCurrent,
                         )
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = item.title,
-                                fontSize = 13.sp,
-                                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
-                                color = SonoraTextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = item.artist,
-                                fontSize = 11.sp,
-                                color = SonoraTextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = item.title,
+                            fontSize = 12.sp,
+                            fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (isCurrent) SonoraPrimary else SonoraTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = item.artist,
+                            fontSize = 11.sp,
+                            color = SonoraTextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
