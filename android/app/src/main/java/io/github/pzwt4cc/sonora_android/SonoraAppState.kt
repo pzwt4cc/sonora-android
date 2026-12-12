@@ -58,6 +58,7 @@ import io.github.pzwt4cc.sonora_android.ui.LibraryTab
 import io.github.pzwt4cc.sonora_android.ui.MainSection
 import io.github.pzwt4cc.sonora_android.ui.MusicProviderOption
 import io.github.pzwt4cc.sonora_android.ui.NowPlayingState
+import io.github.pzwt4cc.sonora_android.ui.NowPlayingTab
 import io.github.pzwt4cc.sonora_android.ui.PlaylistSortOption
 import io.github.pzwt4cc.sonora_android.ui.RemoteSearchTab
 import io.github.pzwt4cc.sonora_android.ui.RemoteSortOption
@@ -140,10 +141,9 @@ internal class SonoraAppState(
     var showDownloadsManager by mutableStateOf(false)
     var eqEnabled by mutableStateOf(false)
     var showNowPlaying by mutableStateOf(false)
-    var showNowPlayingLyrics by mutableStateOf(false)
+    var nowPlayingTab by mutableStateOf(NowPlayingTab.Artwork)
     var activeCoverTint by mutableStateOf<CoverTint?>(null)
     var miniPlayerArtBounds by mutableStateOf<Rect?>(null)
-    var showQueue by mutableStateOf(false)
     var searchQuery by mutableStateOf("")
     var searchExpanded by mutableStateOf(false)
     var mainSection by mutableStateOf(MainSection.Home)
@@ -529,8 +529,7 @@ internal class SonoraAppState(
             !showSettings &&
             !showPlayHistory &&
             !showDownloadsManager &&
-            !showEqualizer &&
-            !showQueue
+            !showEqualizer
 
     var homeRecentLocalTracks by mutableStateOf<List<LocalTrack>>(emptyList())
     var homeRecentRemoteTracks by mutableStateOf<List<RemoteTrack>>(emptyList())

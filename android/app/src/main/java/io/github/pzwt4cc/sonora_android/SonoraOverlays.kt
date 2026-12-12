@@ -161,11 +161,11 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                 lyricsProviderOrder = state.settings.lyricsProviderOrder,
                 enabledLyricsProviders = state.settings.enabledLyricsProviders,
                 isOpen = state.showNowPlaying,
-                isObscured = state.showQueue || state.showEqualizer || state.showDownloadsManager || state.showSettings || state.showPlayHistory,
+                isObscured = state.showEqualizer || state.showDownloadsManager || state.showSettings || state.showPlayHistory,
                 expandProgressProvider = { state.playerExpandAnim.value },
                 miniArtBounds = state.miniPlayerArtBounds,
-                showLyrics = state.showNowPlayingLyrics && state.settings.lyricsEnabled,
-                onShowLyricsChange = { state.showNowPlayingLyrics = it },
+                activeTab = state.nowPlayingTab,
+                onActiveTabChange = { state.nowPlayingTab = it },
                 onDismiss = { state.showNowPlaying = false },
                 onTogglePlayPause = {
                     val mc = state.controller ?: return@NowPlayingScreen
@@ -179,7 +179,135 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                 },
                 onToggleShuffle = state::toggleShuffle,
                 onCycleRepeat = state::cycleRepeat,
-                onOpenQueue = { state.showQueue = true },
+                queueContent = {
+                    val queueVersion = state.localQueueVersionState.intValue
+                    val upcomingQueueItems = remember(
+                        state.activeRemoteQueue,
+                        state.activeRemoteIndex,
+                        state.controller,
+                        queueVersion,
+                        state.shuffleEnabled,
+                    ) {
+                        if (state.activeRemoteQueue.isNotEmpty() && state.activeRemoteIndex in state.activeRemoteQueue.indices) {
+                            ((state.activeRemoteIndex + 1) until state.activeRemoteQueue.size).map { idx ->
+                                val tr = state.activeRemoteQueue[idx]
+                                QueueTrackItem(
+                                    queueIndex = idx,
+                                    id = tr.id,
+                                    title = tr.title,
+                                    artist = tr.artist,
+                                    artworkUri = tr.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse),
+                                )
+                            }
+                        } else {
+                            val mc = state.controller
+                            if (mc == null || mc.mediaItemCount == 0 || mc.currentMediaItemIndex == C.INDEX_UNSET) {
+                                emptyList()
+                            } else {
+                                val timeline = mc.currentTimeline
+                                val out = ArrayList<QueueTrackItem>()
+                                var w = timeline.getNextWindowIndex(
+                                    mc.currentMediaItemIndex,
+                                    Player.REPEAT_MODE_OFF,
+                                    mc.shuffleModeEnabled,
+                                )
+                                val guard = HashSet<Int>()
+                                while (w != C.INDEX_UNSET && guard.add(w) && out.size < 200) {
+                                    val item = mc.getMediaItemAt(w)
+                                    out.add(
+                                        QueueTrackItem(
+                                            queueIndex = w,
+                                            id = item.mediaId,
+                                            title = item.mediaMetadata.title?.toString().orEmpty().ifBlank { "Unknown Title" },
+                                            artist = item.mediaMetadata.artist?.toString().orEmpty().ifBlank { "Unknown Artist" },
+                                            artworkUri = item.mediaMetadata.artworkUri,
+                                        ),
+                                    )
+                                    w = timeline.getNextWindowIndex(w, Player.REPEAT_MODE_OFF, mc.shuffleModeEnabled)
+                                }
+                                out
+                            }
+                        }
+                    }
+                    val filteredSimilar = remember(state.upNextTracks, state.activeRemoteQueue) {
+                        val existingIds = state.activeRemoteQueue.mapTo(HashSet()) { it.id }
+                        state.upNextTracks.filter { it.id !in existingIds }
+                    }
+                    QueueDeck(
+                        upcomingItems = upcomingQueueItems,
+                        showSimilarSection = state.activeRemoteQueue.isNotEmpty() &&
+                            state.activeRemoteQueue.getOrNull(state.activeRemoteIndex)?.provider == "youtube",
+                        upNextTracks = filteredSimilar,
+                        upNextLoading = state.upNextLoading,
+                        onClearUpcoming = {
+                            if (state.activeRemoteQueue.isNotEmpty() && state.activeRemoteIndex in state.activeRemoteQueue.indices) {
+                                state.activeRemoteQueue = state.activeRemoteQueue.take(state.activeRemoteIndex + 1)
+                                state.remoteBaseQueue = state.activeRemoteQueue
+                            } else {
+                                val mc = state.controller
+                                if (mc != null && mc.currentMediaItemIndex != C.INDEX_UNSET) {
+                                    val cur = mc.currentMediaItemIndex
+                                    if (cur + 1 < mc.mediaItemCount) {
+                                        mc.removeMediaItems(cur + 1, mc.mediaItemCount)
+                                    }
+                                    if (cur > 0) {
+                                        mc.removeMediaItems(0, cur)
+                                    }
+                                    state.localQueueVersionState.intValue++
+                                }
+                            }
+                        },
+                        onSelectQueueIndex = { idx ->
+                            if (state.activeRemoteQueue.isNotEmpty()) {
+                                state.playRemoteTrack(state.activeRemoteQueue, idx, preserveBase = true)
+                            } else {
+                                state.controller?.seekToDefaultPosition(idx)
+                                state.controller?.play()
+                            }
+                        },
+                        onMoveQueueItem = { fromIdx, toIdx ->
+                            if (state.activeRemoteQueue.isNotEmpty()) {
+                                if (fromIdx in state.activeRemoteQueue.indices &&
+                                    toIdx in state.activeRemoteQueue.indices &&
+                                    fromIdx > state.activeRemoteIndex &&
+                                    toIdx > state.activeRemoteIndex
+                                ) {
+                                    val mutable = state.activeRemoteQueue.toMutableList()
+                                    val moved = mutable.removeAt(fromIdx)
+                                    mutable.add(toIdx, moved)
+                                    state.activeRemoteQueue = mutable
+                                }
+                            } else {
+                                state.controller?.moveMediaItem(fromIdx, toIdx)
+                                state.localQueueVersionState.intValue++
+                            }
+                        },
+                        onRemoveQueueItem = { idx ->
+                            if (state.activeRemoteQueue.isNotEmpty()) {
+                                if (idx in state.activeRemoteQueue.indices && idx != state.activeRemoteIndex) {
+                                    val mutable = state.activeRemoteQueue.toMutableList()
+                                    mutable.removeAt(idx)
+                                    if (idx < state.activeRemoteIndex) {
+                                        state.activeRemoteIndex--
+                                    }
+                                    state.activeRemoteQueue = mutable
+                                }
+                            } else {
+                                val mc = state.controller
+                                if (mc != null && idx != mc.currentMediaItemIndex && idx in 0 until mc.mediaItemCount) {
+                                    mc.removeMediaItem(idx)
+                                    state.localQueueVersionState.intValue++
+                                }
+                            }
+                        },
+                        onPlaySimilarTrack = { list, idx ->
+                            val merged = state.activeRemoteQueue.take(state.activeRemoteIndex + 1) + list
+                            val startAt = state.activeRemoteIndex + 1 + idx
+                            state.playRemoteTrack(merged, startAt)
+                        },
+                        onAppendSimilarTrack = state::addToQueueRemote,
+                    )
+                },
                 eqEnabled = state.eqEnabled,
                 onOpenEqualizer = { state.showEqualizer = true },
                 sleepTimerActive = state.sleepTimerMode != SleepTimerMode.Off,
@@ -235,146 +363,6 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                 },
             )
         }
-    }
-
-    AnimatedVisibility(
-        visible = state.showQueue && state.nowPlaying != null,
-        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-        exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
-    ) {
-        val queueVersion = state.localQueueVersionState.intValue
-        val upcomingQueueItems = remember(
-            state.activeRemoteQueue,
-            state.activeRemoteIndex,
-            state.controller,
-            queueVersion,
-            state.shuffleEnabled,
-        ) {
-            if (state.activeRemoteQueue.isNotEmpty() && state.activeRemoteIndex in state.activeRemoteQueue.indices) {
-                ((state.activeRemoteIndex + 1) until state.activeRemoteQueue.size).map { idx ->
-                    val tr = state.activeRemoteQueue[idx]
-                    QueueTrackItem(
-                        queueIndex = idx,
-                        id = tr.id,
-                        title = tr.title,
-                        artist = tr.artist,
-                        artworkUri = tr.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse),
-                    )
-                }
-            } else {
-                val mc = state.controller
-                if (mc == null || mc.mediaItemCount == 0 || mc.currentMediaItemIndex == C.INDEX_UNSET) {
-                    emptyList()
-                } else {
-                    val timeline = mc.currentTimeline
-                    val out = ArrayList<QueueTrackItem>()
-                    var w = timeline.getNextWindowIndex(
-                        mc.currentMediaItemIndex,
-                        Player.REPEAT_MODE_OFF,
-                        mc.shuffleModeEnabled,
-                    )
-                    val guard = HashSet<Int>()
-                    while (w != C.INDEX_UNSET && guard.add(w) && out.size < 200) {
-                        val item = mc.getMediaItemAt(w)
-                        out.add(
-                            QueueTrackItem(
-                                queueIndex = w,
-                                id = item.mediaId,
-                                title = item.mediaMetadata.title?.toString().orEmpty().ifBlank { "Unknown Title" },
-                                artist = item.mediaMetadata.artist?.toString().orEmpty().ifBlank { "Unknown Artist" },
-                                artworkUri = item.mediaMetadata.artworkUri,
-                            ),
-                        )
-                        w = timeline.getNextWindowIndex(w, Player.REPEAT_MODE_OFF, mc.shuffleModeEnabled)
-                    }
-                    out
-                }
-            }
-        }
-        val filteredSimilar = remember(state.upNextTracks, state.activeRemoteQueue) {
-            val existingIds = state.activeRemoteQueue.mapTo(HashSet()) { it.id }
-            state.upNextTracks.filter { it.id !in existingIds }
-        }
-        QueueOverlay(
-            currentTrack = state.nowPlaying,
-            upcomingItems = upcomingQueueItems,
-            showSimilarSection = state.activeRemoteQueue.isNotEmpty() &&
-                state.activeRemoteQueue.getOrNull(state.activeRemoteIndex)?.provider == "youtube",
-            upNextTracks = filteredSimilar,
-            upNextLoading = state.upNextLoading,
-            shuffleEnabled = effectiveShuffle,
-            repeatMode = state.repeatMode,
-            onDismiss = { state.showQueue = false },
-            onToggleShuffle = state::toggleShuffle,
-            onCycleRepeat = state::cycleRepeat,
-            onClearUpcoming = {
-                if (state.activeRemoteQueue.isNotEmpty() && state.activeRemoteIndex in state.activeRemoteQueue.indices) {
-                    state.activeRemoteQueue = state.activeRemoteQueue.take(state.activeRemoteIndex + 1)
-                    state.remoteBaseQueue = state.activeRemoteQueue
-                } else {
-                    val mc = state.controller
-                    if (mc != null && mc.currentMediaItemIndex != C.INDEX_UNSET) {
-                        val cur = mc.currentMediaItemIndex
-                        if (cur + 1 < mc.mediaItemCount) {
-                            mc.removeMediaItems(cur + 1, mc.mediaItemCount)
-                        }
-                        if (cur > 0) {
-                            mc.removeMediaItems(0, cur)
-                        }
-                        state.localQueueVersionState.intValue++
-                    }
-                }
-            },
-            onSelectQueueIndex = { idx ->
-                if (state.activeRemoteQueue.isNotEmpty()) {
-                    state.playRemoteTrack(state.activeRemoteQueue, idx, preserveBase = true)
-                } else {
-                    state.controller?.seekToDefaultPosition(idx)
-                    state.controller?.play()
-                }
-            },
-            onMoveQueueItem = { fromIdx, toIdx ->
-                if (state.activeRemoteQueue.isNotEmpty()) {
-                    if (fromIdx in state.activeRemoteQueue.indices &&
-                        toIdx in state.activeRemoteQueue.indices &&
-                        fromIdx > state.activeRemoteIndex &&
-                        toIdx > state.activeRemoteIndex
-                    ) {
-                        val mutable = state.activeRemoteQueue.toMutableList()
-                        val moved = mutable.removeAt(fromIdx)
-                        mutable.add(toIdx, moved)
-                        state.activeRemoteQueue = mutable
-                    }
-                } else {
-                    state.controller?.moveMediaItem(fromIdx, toIdx)
-                    state.localQueueVersionState.intValue++
-                }
-            },
-            onRemoveQueueItem = { idx ->
-                if (state.activeRemoteQueue.isNotEmpty()) {
-                    if (idx in state.activeRemoteQueue.indices && idx != state.activeRemoteIndex) {
-                        val mutable = state.activeRemoteQueue.toMutableList()
-                        mutable.removeAt(idx)
-                        if (idx < state.activeRemoteIndex) {
-                            state.activeRemoteIndex--
-                        }
-                        state.activeRemoteQueue = mutable
-                    }
-                } else {
-                    val mc = state.controller
-                    if (mc != null && idx != mc.currentMediaItemIndex && idx in 0 until mc.mediaItemCount) {
-                        mc.removeMediaItem(idx)
-                        state.localQueueVersionState.intValue++
-                    }
-                }
-            },
-            onPlaySimilarTrack = { list, idx ->
-                val merged = state.activeRemoteQueue.take(state.activeRemoteIndex + 1) + list
-                val startAt = state.activeRemoteIndex + 1 + idx
-                state.playRemoteTrack(merged, startAt)
-            },
-            onAppendSimilarTrack = state::addToQueueRemote,
-        )
     }
 
     AnimatedVisibility(

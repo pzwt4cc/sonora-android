@@ -217,7 +217,7 @@ internal object AudioRouteMonitor {
         if (cur <= min) return 0f
         val denom = (max - min).coerceAtLeast(1)
         val level = ((cur - min).toFloat() / denom).coerceIn(0f, 1f)
-        return level.pow(1.4f).coerceIn(0f, 1f)
+        return (0.65f + 0.35f * level).coerceIn(0f, 1f)
     }
 
     private fun isSupportedMediaOutput(info: AudioDeviceInfo): Boolean {
