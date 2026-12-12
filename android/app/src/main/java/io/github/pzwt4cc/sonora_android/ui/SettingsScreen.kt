@@ -142,6 +142,8 @@ private const val KEY_HIDE_SHORT = "hide_short_tracks"
 private const val KEY_TRACK_NUMBERS = "show_track_numbers"
 private const val KEY_COMPACT_LIST = "compact_track_list"
 private const val KEY_SHOW_LIST_COVERS = "show_list_covers"
+private const val KEY_SETTINGS_SCHEMA_VERSION = "settings_schema_version"
+private const val CURRENT_SETTINGS_SCHEMA_VERSION = 2
 private const val KEY_AMBIENT_BACKDROP = "ambient_backdrop"
 private const val KEY_DYNAMIC_ACCENT = "dynamic_accent"
 private const val KEY_SHOW_TIME_LEFT = "show_time_left"
@@ -317,8 +319,8 @@ internal data class SonoraSettingsState(
     val showTrackNumbers: Boolean = true,
     val compactTrackList: Boolean = false,
     val showListCovers: Boolean = true,
-    val ambientBackdrop: Boolean = false,
-    val dynamicAccent: Boolean = false,
+    val ambientBackdrop: Boolean = true,
+    val dynamicAccent: Boolean = true,
     val showTimeLeft: Boolean = false,
     val keepScreenOn: Boolean = false,
     val pauseOnNoisy: Boolean = true,
@@ -366,18 +368,30 @@ internal object SonoraPrefs {
         val language = prefs.getString(KEY_APP_LANGUAGE, AppLanguage.System.id)
             ?.takeIf { it.isNotBlank() }
             ?: AppLanguage.System.id
+        val hasExistingPrefs = prefs.all.isNotEmpty()
         val onboardingCompleted = if (prefs.contains(KEY_ONBOARDING_COMPLETED)) {
             prefs.getBoolean(KEY_ONBOARDING_COMPLETED, false)
         } else {
-            prefs.all.isNotEmpty()
+            hasExistingPrefs
+        }
+        val schemaVersion = prefs.getInt(KEY_SETTINGS_SCHEMA_VERSION, 1)
+        val upgradeDefaults = schemaVersion < CURRENT_SETTINGS_SCHEMA_VERSION
+        val ambientBackdrop = if (upgradeDefaults) true else prefs.getBoolean(KEY_AMBIENT_BACKDROP, true)
+        val dynamicAccent = if (upgradeDefaults) true else prefs.getBoolean(KEY_DYNAMIC_ACCENT, true)
+        if (hasExistingPrefs && upgradeDefaults) {
+            prefs.edit()
+                .putInt(KEY_SETTINGS_SCHEMA_VERSION, CURRENT_SETTINGS_SCHEMA_VERSION)
+                .putBoolean(KEY_AMBIENT_BACKDROP, ambientBackdrop)
+                .putBoolean(KEY_DYNAMIC_ACCENT, dynamicAccent)
+                .apply()
         }
         return SonoraSettingsState(
             hideShortTracks = prefs.getBoolean(KEY_HIDE_SHORT, false),
             showTrackNumbers = prefs.getBoolean(KEY_TRACK_NUMBERS, true),
             compactTrackList = prefs.getBoolean(KEY_COMPACT_LIST, false),
             showListCovers = prefs.getBoolean(KEY_SHOW_LIST_COVERS, true),
-            ambientBackdrop = prefs.getBoolean(KEY_AMBIENT_BACKDROP, false),
-            dynamicAccent = prefs.getBoolean(KEY_DYNAMIC_ACCENT, false),
+            ambientBackdrop = ambientBackdrop,
+            dynamicAccent = dynamicAccent,
             showTimeLeft = prefs.getBoolean(KEY_SHOW_TIME_LEFT, false),
             keepScreenOn = prefs.getBoolean(KEY_KEEP_SCREEN_ON, false),
             pauseOnNoisy = prefs.getBoolean(KEY_PAUSE_ON_NOISY, true),
@@ -422,6 +436,7 @@ internal object SonoraPrefs {
     fun save(context: Context, state: SonoraSettingsState) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
+            .putInt(KEY_SETTINGS_SCHEMA_VERSION, CURRENT_SETTINGS_SCHEMA_VERSION)
             .putBoolean(KEY_HIDE_SHORT, state.hideShortTracks)
             .putBoolean(KEY_TRACK_NUMBERS, state.showTrackNumbers)
             .putBoolean(KEY_COMPACT_LIST, state.compactTrackList)

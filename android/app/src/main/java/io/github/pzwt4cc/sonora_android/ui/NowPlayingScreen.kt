@@ -10,7 +10,10 @@ import io.github.pzwt4cc.sonora_android.player.AudioRouteMonitor
 import android.content.Intent
 import android.graphics.BlurMaskFilter
 import android.graphics.Paint as AndroidPaint
+import android.graphics.RuntimeShader
 import android.net.Uri
+import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -87,10 +90,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.CornerRadius
@@ -102,6 +105,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
@@ -747,96 +751,12 @@ internal fun NowPlayingScreen(
                         coverTint = coverTint,
                     )
                 }
-                val baseWash by animateColorAsState(
-                    targetValue = ambientColors[0],
-                    animationSpec = tween(durationMillis = 480),
-                    label = "ambientBase",
-                )
-                val highlightWash by animateColorAsState(
-                    targetValue = ambientColors[1],
-                    animationSpec = tween(durationMillis = 480),
-                    label = "ambientHighlight",
-                )
-                val secondaryWash by animateColorAsState(
-                    targetValue = ambientColors[2],
-                    animationSpec = tween(durationMillis = 480),
-                    label = "ambientSecondary",
-                )
-                val shadowWash by animateColorAsState(
-                    targetValue = ambientColors[3],
-                    animationSpec = tween(durationMillis = 480),
-                    label = "ambientShadow",
-                )
-
-                Crossfade(
-                    targetState = state.artworkUri,
-                    animationSpec = tween(durationMillis = 480),
-                    label = "ambientBackdrop",
+                AmbientWavesBackdrop(
+                    ambientColors = ambientColors,
+                    stageBackground = SonoraBg,
+                    paletteIsDark = paletteIsDark,
+                    panelProgressProvider = { panelProgress },
                     modifier = Modifier.fillMaxSize(),
-                ) { artworkUri ->
-                    if (artworkUri != null) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(artworkUri)
-                                .size(64)
-                                .build(),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .blur(72.dp)
-                                .alpha(if (paletteIsDark) 0.32f else 0.24f),
-                        )
-                    }
-                }
-
-                // Two-hue ambient field matching upstream `ambient.rs`, shaded for lyrics legibility.
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val maxDim = maxOf(size.width, size.height).coerceAtLeast(1f)
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                baseWash.copy(alpha = if (paletteIsDark) 0.72f else 0.65f),
-                                shadowWash.copy(alpha = if (paletteIsDark) 0.80f else 0.72f),
-                                SonoraBg.copy(alpha = if (paletteIsDark) 0.90f else 0.88f),
-                            ),
-                        ),
-                    )
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                highlightWash.copy(alpha = if (paletteIsDark) 0.64f else 0.55f),
-                                Color.Transparent,
-                            ),
-                            center = Offset(size.width * 0.18f, size.height * 0.22f),
-                            radius = maxDim * 0.78f,
-                        ),
-                    )
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                secondaryWash.copy(alpha = if (paletteIsDark) 0.58f else 0.48f),
-                                Color.Transparent,
-                            ),
-                            center = Offset(size.width * 0.85f, size.height * 0.62f),
-                            radius = maxDim * 0.72f,
-                        ),
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    SonoraBg.copy(alpha = 0.24f),
-                                    SonoraBg.copy(alpha = 0.42f),
-                                    SonoraBg.copy(alpha = 0.72f),
-                                    SonoraBg.copy(alpha = 0.92f),
-                                ),
-                            ),
-                        ),
                 )
             }
 
@@ -1532,6 +1452,8 @@ internal fun NowPlayingScreen(
                 activeTab = resolvedTab,
                 lyricsEnabled = lyricsEnabled,
                 paletteIsDark = paletteIsDark,
+                accentColor = accentColor,
+                hasDynamicAccent = dynamicAccent && coverTint != null,
                 onSelectTab = onActiveTabChange,
                 modifier = Modifier
                     .padding(top = 6.dp)
@@ -2255,6 +2177,8 @@ private fun NowPlayingModePill(
     activeTab: NowPlayingTab,
     lyricsEnabled: Boolean,
     paletteIsDark: Boolean,
+    accentColor: Color,
+    hasDynamicAccent: Boolean,
     onSelectTab: (NowPlayingTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -2278,12 +2202,32 @@ private fun NowPlayingModePill(
         ),
         label = "modePillIndicator",
     )
-    val pillBg = lerp(SonoraBg, SonoraSurface, 0.48f).copy(
-        alpha = if (paletteIsDark) 0.56f else 0.72f,
-    )
-    val pillBorder = SonoraTextPrimary.copy(alpha = if (paletteIsDark) 0.16f else 0.12f)
-    val activeBg = SonoraTextPrimary.copy(alpha = if (paletteIsDark) 0.16f else 0.12f)
-    val activeBorder = SonoraTextPrimary.copy(alpha = if (paletteIsDark) 0.12f else 0.10f)
+    val pillBg = if (hasDynamicAccent) {
+        lerp(SonoraBg, accentColor, if (paletteIsDark) 0.14f else 0.10f).copy(
+            alpha = if (paletteIsDark) 0.62f else 0.78f,
+        )
+    } else {
+        lerp(SonoraBg, SonoraSurface, 0.48f).copy(
+            alpha = if (paletteIsDark) 0.56f else 0.72f,
+        )
+    }
+    val pillBorder = if (hasDynamicAccent) {
+        lerp(SonoraTextPrimary, accentColor, 0.32f).copy(alpha = if (paletteIsDark) 0.20f else 0.16f)
+    } else {
+        SonoraTextPrimary.copy(alpha = if (paletteIsDark) 0.16f else 0.12f)
+    }
+    val activeBg = if (hasDynamicAccent) {
+        lerp(SonoraTextPrimary, accentColor, if (paletteIsDark) 0.48f else 0.42f).copy(
+            alpha = if (paletteIsDark) 0.24f else 0.18f,
+        )
+    } else {
+        SonoraTextPrimary.copy(alpha = if (paletteIsDark) 0.16f else 0.12f)
+    }
+    val activeBorder = if (hasDynamicAccent) {
+        accentColor.copy(alpha = if (paletteIsDark) 0.34f else 0.28f)
+    } else {
+        SonoraTextPrimary.copy(alpha = if (paletteIsDark) 0.12f else 0.10f)
+    }
 
     Box(
         modifier = modifier
@@ -2599,4 +2543,163 @@ private fun NowPlayingVisualizer(
             }
         }
     }
+}
+
+
+// Static soft 5-pool ambient shader inspired by waves.wgsl + ambient.rs without domain-warp seams.
+private const val AMBIENT_WAVES_AGSL = """
+uniform float2 uResolution;
+uniform float3 uStage;
+uniform float3 uColor0;
+uniform float3 uColor1;
+uniform float3 uColor2;
+uniform float3 uColor3;
+uniform float3 uColor4;
+uniform float uVignette;
+uniform float uCeiling;
+
+float ellipsePool(float2 uv, float2 center, float2 radii, float angle) {
+    float c = cos(angle);
+    float s = sin(angle);
+    float2 d = uv - center;
+    float2 r = float2(d.x * c - d.y * s, d.x * s + d.y * c) / radii;
+    return exp(-dot(r, r) * 1.45);
+}
+
+half4 main(float2 fragCoord) {
+    float2 size = max(uResolution, float2(1.0));
+    float2 uv = fragCoord / size;
+    float aspect = size.x / size.y;
+    float2 p = float2((uv.x - 0.5) * aspect + 0.5, uv.y);
+
+    float peak = 0.72;
+    float3 color = uStage;
+    color = mix(color, uColor0, peak * ellipsePool(p, float2(0.40, 0.26), float2(0.62, 0.52), 0.25));
+    color = mix(color, uColor1, peak * ellipsePool(p, float2(0.70, 0.18), float2(0.54, 0.44), -0.30));
+    color = mix(color, uColor2, peak * ellipsePool(p, float2(0.22, 0.64), float2(0.56, 0.54), 0.18));
+    color = mix(color, uColor3, peak * ellipsePool(p, float2(0.44, 0.88), float2(0.64, 0.46), -0.15));
+    color = mix(color, uColor4, peak * ellipsePool(p, float2(0.76, 0.70), float2(0.58, 0.52), 0.35));
+
+    float edge = length((uv - float2(0.5)) * 2.0) * 0.7071;
+    color *= 1.0 - uVignette * smoothstep(0.15, 1.0, edge);
+
+    float level = dot(color, float3(0.2126, 0.7152, 0.0722));
+    if (uCeiling > 0.0 && level > uCeiling) {
+        color *= (uCeiling + (level - uCeiling) * 0.35) / level;
+    }
+
+    float dither = fract(sin(dot(fragCoord, float2(12.9898, 78.233))) * 43758.5453) - 0.5;
+    color = clamp(color + dither / 255.0, 0.0, 1.0);
+
+    return half4(color, 1.0);
+}
+"""
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private class AmbientWavesShaderHolder {
+    val shader = RuntimeShader(AMBIENT_WAVES_AGSL)
+    val brush = ShaderBrush(shader)
+}
+
+@Composable
+private fun AmbientWavesBackdrop(
+    ambientColors: List<Color>,
+    stageBackground: Color,
+    paletteIsDark: Boolean,
+    panelProgressProvider: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    // Match upstream `WASH = 0.8s` and `layered([base, highlight, second, shadow, deep])`.
+    val baseColor by animateColorAsState(
+        targetValue = ambientColors[0],
+        animationSpec = tween(durationMillis = 800),
+        label = "ambientBase",
+    )
+    val highlightColor by animateColorAsState(
+        targetValue = ambientColors[1],
+        animationSpec = tween(durationMillis = 800),
+        label = "ambientHighlight",
+    )
+    val secondColor by animateColorAsState(
+        targetValue = ambientColors[2],
+        animationSpec = tween(durationMillis = 800),
+        label = "ambientSecond",
+    )
+    val shadowColor by animateColorAsState(
+        targetValue = ambientColors[3],
+        animationSpec = tween(durationMillis = 800),
+        label = "ambientShadow",
+    )
+    val deepColor by animateColorAsState(
+        targetValue = ambientColors[4],
+        animationSpec = tween(durationMillis = 800),
+        label = "ambientDeep",
+    )
+
+    val holder = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { AmbientWavesShaderHolder() }.getOrNull()
+        } else {
+            null
+        }
+    }
+
+    Box(
+        modifier = modifier.drawBehind {
+            val stageColor = if (paletteIsDark) {
+                Color(
+                    red = stageBackground.red * 0.45f,
+                    green = stageBackground.green * 0.45f,
+                    blue = stageBackground.blue * 0.45f,
+                    alpha = 1f,
+                )
+            } else {
+                stageBackground
+            }
+            if (holder != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                holder.shader.setFloatUniform("uResolution", size.width, size.height)
+                val poolGain = if (paletteIsDark) 1.45f else 1.0f
+                holder.shader.setFloatUniform("uStage", stageColor.red, stageColor.green, stageColor.blue)
+                // Upstream `layered`: [base, highlight, shadow, deep, second] so runner-up draws last.
+                holder.shader.setFloatUniform("uColor0", (baseColor.red * poolGain).coerceAtMost(1f), (baseColor.green * poolGain).coerceAtMost(1f), (baseColor.blue * poolGain).coerceAtMost(1f))
+                holder.shader.setFloatUniform("uColor1", (highlightColor.red * poolGain).coerceAtMost(1f), (highlightColor.green * poolGain).coerceAtMost(1f), (highlightColor.blue * poolGain).coerceAtMost(1f))
+                holder.shader.setFloatUniform("uColor2", (shadowColor.red * poolGain).coerceAtMost(1f), (shadowColor.green * poolGain).coerceAtMost(1f), (shadowColor.blue * poolGain).coerceAtMost(1f))
+                holder.shader.setFloatUniform("uColor3", (deepColor.red * poolGain).coerceAtMost(1f), (deepColor.green * poolGain).coerceAtMost(1f), (deepColor.blue * poolGain).coerceAtMost(1f))
+                holder.shader.setFloatUniform("uColor4", (secondColor.red * poolGain).coerceAtMost(1f), (secondColor.green * poolGain).coerceAtMost(1f), (secondColor.blue * poolGain).coerceAtMost(1f))
+                holder.shader.setFloatUniform("uVignette", if (paletteIsDark) 0.45f else 0.16f)
+                holder.shader.setFloatUniform("uCeiling", if (paletteIsDark) 0.22f else 0f)
+                drawRect(brush = holder.brush)
+            } else {
+                drawRect(color = stageColor)
+                val maxDim = max(size.width, size.height).coerceAtLeast(1f)
+                val layeredColors = listOf(baseColor, highlightColor, shadowColor, deepColor, secondColor)
+                val centers = listOf(
+                    Offset(size.width * 0.28f, size.height * 0.24f),
+                    Offset(size.width * 0.72f, size.height * 0.18f),
+                    Offset(size.width * 0.22f, size.height * 0.72f),
+                    Offset(size.width * 0.76f, size.height * 0.80f),
+                    Offset(size.width * 0.80f, size.height * 0.56f),
+                )
+                for (i in layeredColors.indices) {
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(layeredColors[i].copy(alpha = 0.72f), Color.Transparent),
+                            center = centers[i],
+                            radius = maxDim * 0.72f,
+                        ),
+                    )
+                }
+            }
+            val panelProgress = panelProgressProvider().coerceIn(0f, 1f)
+            if (panelProgress > 0.005f) {
+                drawRect(
+                    color = if (paletteIsDark) {
+                        Color.Black.copy(alpha = 0.22f * panelProgress)
+                    } else {
+                        Color.White.copy(alpha = 0.14f * panelProgress)
+                    },
+                )
+            }
+        },
+    )
 }
