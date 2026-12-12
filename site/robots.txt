@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://pzwt4cc.github.io/sonora-android/sitemap.xml

@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sonora Android — Unofficial Android Port of Sonora Music Player</title>
+    <meta
+      name="description"
+      content="Unofficial Android port of Sonora. Stream from YouTube Music, TIDAL, Deezer, Subsonic, Jellyfin, and Plex or play local files — built with Sonora's Rust core, Jetpack Compose, and Media3."
+    />
+    <meta
+      name="keywords"
+      content="Sonora Android, Sonora APK, music player Android, YouTube Music client Android, TIDAL Android client, Subsonic Jellyfin Plex player, Jetpack Compose, Rust UniFFI, bit-perfect audio Android"
+    />
+    <meta name="theme-color" content="#0b0b0b" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="canonical" href="https://pzwt4cc.github.io/sonora-android/" />
+    <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Sonora Android — Unofficial Android Port of Sonora" />
+    <meta
+      property="og:description"
+      content="Native music streaming &amp; local audio client for Android powered by Sonora's Rust core, Jetpack Compose, and AndroidX Media3."
+    />
+    <meta property="og:url" content="https://pzwt4cc.github.io/sonora-android/" />
+    <meta property="og:image" content="https://pzwt4cc.github.io/sonora-android/assets/now-playing.webp" />
+
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Sonora Android — Unofficial Android Port of Sonora" />
+    <meta
+      name="twitter:description"
+      content="Stream from YouTube Music, TIDAL, Deezer, Subsonic, Jellyfin, Plex and local storage with a 20-band parametric EQ, synced lyrics, and Media3."
+    />
+    <meta name="twitter:image" content="https://pzwt4cc.github.io/sonora-android/assets/now-playing.webp" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Sonora Android",
+        "operatingSystem": "Android 8.0+",
+        "applicationCategory": "MultimediaApplication",
+        "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+        "description": "Unofficial Android port of Sonora powered by Sonora's Rust core (UniFFI), Jetpack Compose, and AndroidX Media3.",
+        "url": "https://pzwt4cc.github.io/sonora-android/",
+        "downloadUrl": "https://github.com/pzwt4cc/sonora-android/releases/latest",
+        "codeRepository": "https://github.com/pzwt4cc/sonora-android"
+      }
+    </script>
+
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="lattice-backdrop" aria-hidden="true"></div>
+
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="./">
+          <img src="./assets/icon.svg" alt="" width="28" height="28" />
+          <span class="brand-name">Sonora</span>
+          <span class="badge">Android · Unofficial</span>
+        </a>
+        <nav class="nav" aria-label="Primary navigation">
+          <a href="#features">Features</a>
+          <a href="#download">Download</a>
+          <a href="https://github.com/pzwt4cc/sonora-android" rel="noopener">GitHub</a>
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero container">
+        <img class="hero-icon" src="./assets/icon.svg" alt="Sonora Android icon" width="72" height="72" />
+        <h1>A native, familiar music client — on Android</h1>
+        <p class="hero-lead">
+          Unofficial Android port of
+          <a href="https://github.com/sonorahq/sonora" rel="noopener">Sonora</a>
+          . Stream from your favorite services and play local files, powered by
+          <strong>Sonora's Rust core</strong>
+          (
+          <code>UniFFI</code>
+          ),
+          <strong>Jetpack Compose</strong>
+          , and
+          <strong>AndroidX Media3</strong>
+          .
+        </p>
+
+        <div class="cta-row">
+          <a class="btn btn-primary" href="https://github.com/pzwt4cc/sonora-android/releases/latest" rel="noopener">
+            Download Latest APK
+          </a>
+          <a class="btn btn-secondary" href="https://github.com/pzwt4cc/sonora-android" rel="noopener">Source Code</a>
+        </div>
+
+        <p class="meta-line">
+          Android 8.0+ (API 26) ·
+          <code>arm64-v8a</code>
+          · 16 KB page-aligned · GPL-3.0-or-later
+        </p>
+      </section>
+
+      <section class="showcase container" aria-label="App screenshots">
+        <div class="phone-grid">
+          <figure class="phone-card">
+            <img
+              src="./assets/home.webp"
+              alt="Sonora Android Home screen with Quick picks, synced playlists, and mini-player"
+              width="640"
+              height="1300"
+              loading="eager"
+            />
+            <figcaption>Home · Quick picks &amp; playlists</figcaption>
+          </figure>
+          <figure class="phone-card">
+            <img
+              src="./assets/library.webp"
+              alt="Sonora Android Library screen with recently played tracks and synced favorites"
+              width="640"
+              height="1300"
+              loading="eager"
+            />
+            <figcaption>Library · History &amp; collection</figcaption>
+          </figure>
+          <figure class="phone-card">
+            <img
+              src="./assets/now-playing.webp"
+              alt="Sonora Android fullscreen player with ambient cover backdrop, visualizer, and dynamic accents"
+              width="640"
+              height="1300"
+              loading="eager"
+            />
+            <figcaption>Now Playing · Dynamic cover backdrop</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section id="features" class="section container">
+        <h2>Built on Sonora's Rust core</h2>
+        <div class="feature-grid">
+          <article class="card">
+            <h3>Local &amp; Streaming Sources</h3>
+            <p>
+              Play local
+              <code>MediaStore</code>
+              audio or sign in to
+              <strong>YouTube Music</strong>
+              ,
+              <strong>TIDAL</strong>
+              ,
+              <strong>Deezer</strong>
+              ,
+              <strong>Subsonic</strong>
+              ,
+              <strong>Jellyfin</strong>
+              , and
+              <strong>Plex</strong>
+              .
+            </p>
+          </article>
+          <article class="card">
+            <h3>Parametric EQ &amp; Bit-Perfect</h3>
+            <p>
+              20-band parametric equalizer from desktop Sonora with frequency graph, Equalizer APO import/export,
+              per-device rules, -14 LUFS normalisation, and Android 14+ USB bit-perfect output.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Fullscreen Player &amp; Lyrics</h3>
+            <p>
+              Ambient cover backdrop, dynamic cover accents, real-time spectrum visualizer, synced &amp; word-timed
+              karaoke lyrics with 7-script romanization, and sleep timer.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Smart Library &amp; Offline</h3>
+            <p>
+              Pin collections to Home, build rule-based smart playlists, edit audio tags, manage offline downloads and
+              playback cache, and browse play history.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Scrobbling &amp; SponsorBlock</h3>
+            <p>
+              Scrobble with offline backlog support to Last.fm, Libre.fm, ListenBrainz, Maloja, and Teal.fm, plus
+              automatic SponsorBlock segment skipping on YouTube Music.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Native Android Playback</h3>
+            <p>
+              Foreground
+              <code>Media3</code>
+              /
+              <code>ExoPlayer</code>
+              service, media notification controls, pause-on-disconnect, in-app GitHub updates, and 20 languages
+              (including RTL).
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section id="download" class="section container">
+        <h2>Download &amp; Compatibility</h2>
+        <div class="spec-card">
+          <div class="spec-grid">
+            <div>
+              <h3>Install APK</h3>
+              <p>
+                Download
+                <code>sonora-android-v*-arm64-v8a.apk</code>
+                from
+                <a href="https://github.com/pzwt4cc/sonora-android/releases" rel="noopener">GitHub Releases</a>
+                (skip
+                <code>.apk.sha256</code>
+                unless verifying checksums).
+              </p>
+            </div>
+            <dl class="spec-list">
+              <div>
+                <dt>Android</dt>
+                <dd>8.0 Oreo – 16+ (API 26+)</dd>
+              </div>
+              <div>
+                <dt>Architecture</dt>
+                <dd>
+                  <code>arm64-v8a</code>
+                  (16 KB aligned)
+                </dd>
+              </div>
+              <div>
+                <dt>License</dt>
+                <dd>
+                  <a href="https://github.com/pzwt4cc/sonora-android/blob/android/COPYING" rel="noopener">
+                    GPL-3.0-or-later
+                  </a>
+                </dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+
+        <aside class="notice" aria-label="Important notice">
+          <strong>Sonora is not a piracy tool.</strong>
+          Sonora does not export decrypted streams, DRM licenses, or content keys, and does not bypass platform
+          subscriptions.
+        </aside>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <p>
+          Unofficial Android port of
+          <a href="https://github.com/sonorahq/sonora" rel="noopener">Sonora</a>
+          by
+          <a href="https://github.com/nolight132" rel="noopener">@nolight132</a>
+          and contributors.
+        </p>
+        <div class="footer-links">
+          <a href="https://sonorahq.org/docs" rel="noopener">Upstream Docs</a>
+          <a href="https://github.com/pzwt4cc/sonora-android/blob/android/docs/PRIVACY.md" rel="noopener">Privacy</a>
+          <a href="https://github.com/pzwt4cc/sonora-android/blob/android/docs/THIRD-PARTY.md" rel="noopener">
+            Third-Party
+          </a>
+          <a href="https://github.com/pzwt4cc/sonora-android/releases" rel="noopener">Releases</a>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>
