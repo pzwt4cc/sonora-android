@@ -492,7 +492,7 @@ internal fun RemoteTrackActionsDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
                 Text(strings.closeAction, color = SonoraTextSecondary)
             }
         },
@@ -623,7 +623,7 @@ internal fun SleepTimerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
                 Text(strings.closeAction, color = SonoraTextSecondary)
             }
         },
@@ -690,7 +690,7 @@ internal fun AudioOutputDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
                 Text(strings.closeAction, color = SonoraTextSecondary)
             }
         },

@@ -2431,12 +2431,12 @@ private fun SoundPickerDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onSaveAs) {
+            TextButton(shape = SonoraButtonShape, onClick = onSaveAs) {
                 Text(text = eqStrings.saveAs, color = SonoraTextPrimary)
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
                 Text(text = cancelLabel, color = SonoraTextSecondary)
             }
         },
@@ -2507,12 +2507,13 @@ private fun ProfileNameDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
                 Text(text = cancelLabel, color = SonoraTextSecondary)
             }
         },
         confirmButton = {
             TextButton(
+                shape = SonoraButtonShape,
                 enabled = text.isNotBlank(),
                 onClick = { onConfirm(text) },
             ) {
@@ -2572,7 +2573,7 @@ private fun FilterKindDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
                 Text(text = cancelLabel, color = SonoraTextSecondary)
             }
         },
@@ -2645,12 +2646,12 @@ private fun NumberInputDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
                 Text(text = cancelLabel, color = SonoraTextSecondary)
             }
         },
         confirmButton = {
-            TextButton(onClick = ::submit) {
+            TextButton(shape = SonoraButtonShape, onClick = ::submit) {
                 Text(text = confirmLabel, color = SonoraTextPrimary)
             }
         },
@@ -3253,7 +3254,7 @@ private fun RuleDevicePickerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
                 Text(text = cancelLabel, color = SonoraTextSecondary)
             }
         },
@@ -3390,7 +3391,7 @@ private fun RuleSoundPickerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
                 Text(text = cancelLabel, color = SonoraTextSecondary)
             }
         },

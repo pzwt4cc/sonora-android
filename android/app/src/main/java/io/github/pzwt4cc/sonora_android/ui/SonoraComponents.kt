@@ -156,6 +156,8 @@ internal val SonoraProgressBar: Color get() = SonoraThemeState.palette.progressB
 internal val SonoraTableActive: Color get() = SonoraThemeState.palette.tableActive
 internal val SonoraDanger: Color get() = SonoraThemeState.palette.danger
 
+internal val SonoraButtonShape = RoundedCornerShape(8.dp)
+
 internal val FAVORITE_PROVIDERS = setOf("youtube", "deezer", "tidal", "subsonic", "jellyfin", "plex")
 internal val LIBRARY_IS_FAVORITES_PROVIDERS = setOf("deezer", "tidal")
 
@@ -948,6 +950,7 @@ internal fun RemoteLibraryContent(
                             textAlign = TextAlign.Center,
                         )
                         OutlinedButton(
+                            shape = SonoraButtonShape,
                             onClick = onRetry,
                             border = BorderStroke(1.dp, SonoraBorder),
                         ) {
@@ -2086,6 +2089,7 @@ internal fun PermissionCard(
             }
             Spacer(modifier = Modifier.width(12.dp))
             OutlinedButton(
+                shape = SonoraButtonShape,
                 onClick = onGrantClick,
                 border = BorderStroke(1.dp, SonoraBorder),
             ) {
@@ -2260,7 +2264,7 @@ internal fun LikeDestinationDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
                 Text(strings.closeAction, color = SonoraTextSecondary)
             }
         },

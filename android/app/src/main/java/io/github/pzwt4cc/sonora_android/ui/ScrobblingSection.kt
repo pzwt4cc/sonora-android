@@ -446,7 +446,7 @@ private fun ScrobbleConnectDialog(
             },
             confirmButton = {},
             dismissButton = {
-                TextButton(onClick = onDismiss) {
+                TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
                     Text(cancelLabel, color = SonoraTextSecondary)
                 }
             },
@@ -601,6 +601,7 @@ private fun ScrobbleConnectDialog(
         },
         confirmButton = {
             TextButton(
+                shape = SonoraButtonShape,
                 enabled = !isBusy,
                 onClick = {
                     isBusy = true
@@ -671,7 +672,7 @@ private fun ScrobbleConnectDialog(
             }
         },
         dismissButton = {
-            TextButton(enabled = !isBusy, onClick = onDismiss) {
+            TextButton(shape = SonoraButtonShape, enabled = !isBusy, onClick = onDismiss) {
                 Text(cancelLabel, color = SonoraTextSecondary)
             }
         },

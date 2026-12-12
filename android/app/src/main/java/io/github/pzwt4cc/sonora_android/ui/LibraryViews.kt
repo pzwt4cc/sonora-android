@@ -1311,6 +1311,7 @@ internal fun RemotePlaylistDetailView(
                                 textAlign = TextAlign.Center,
                             )
                             OutlinedButton(
+                                shape = SonoraButtonShape,
                                 onClick = { reloadNonce++ },
                                 border = BorderStroke(1.dp, SonoraBorder),
                             ) {
@@ -1616,6 +1617,7 @@ internal fun RemoteAlbumDetailView(
                                 textAlign = TextAlign.Center,
                             )
                             OutlinedButton(
+                                shape = SonoraButtonShape,
                                 onClick = { reloadNonce++ },
                                 border = BorderStroke(1.dp, SonoraBorder),
                             ) {
@@ -1820,6 +1822,7 @@ internal fun RemoteArtistDetailView(
                                 textAlign = TextAlign.Center,
                             )
                             OutlinedButton(
+                                shape = SonoraButtonShape,
                                 onClick = { reloadNonce++ },
                                 border = BorderStroke(1.dp, SonoraBorder),
                             ) {
@@ -2146,6 +2149,7 @@ internal fun CreatePlaylistDialog(
         },
         confirmButton = {
             TextButton(
+                shape = SonoraButtonShape,
                 enabled = valid,
                 onClick = { onCreate(name.trim()) },
             ) {
@@ -2157,7 +2161,7 @@ internal fun CreatePlaylistDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
                 Text(strings.cancelAction, color = SonoraTextSecondary)
             }
         },
@@ -2324,7 +2328,7 @@ internal fun AddToPlaylistDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
                 Text(strings.closeAction, color = SonoraTextSecondary)
             }
         },

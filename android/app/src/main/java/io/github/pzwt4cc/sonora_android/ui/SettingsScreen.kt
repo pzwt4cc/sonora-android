@@ -1658,6 +1658,7 @@ internal fun SettingsScreen(
             },
             confirmButton = {
                 TextButton(
+                    shape = SonoraButtonShape,
                     onClick = {
                         confirmRemoveDownloads = false
                         onRemoveAllDownloads()
@@ -1673,7 +1674,7 @@ internal fun SettingsScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmRemoveDownloads = false }) {
+                TextButton(shape = SonoraButtonShape, onClick = { confirmRemoveDownloads = false }) {
                     Text(strings.cancelAction, color = SonoraTextSecondary)
                 }
             },

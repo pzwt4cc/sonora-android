@@ -929,7 +929,7 @@ private fun YoutubeChannelPickerDialog(
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
                 Text(strings.cancelAction, color = SonoraTextSecondary)
             }
         },

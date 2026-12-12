@@ -267,6 +267,7 @@ internal fun HomeScreenContent(
                         textAlign = TextAlign.Center,
                     )
                     OutlinedButton(
+                        shape = SonoraButtonShape,
                         onClick = onRetryRemote,
                         border = BorderStroke(1.dp, SonoraBorder),
                     ) {
