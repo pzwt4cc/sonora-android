@@ -126,6 +126,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.memory.MemoryCache
 import coil.request.ImageRequest
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -1912,6 +1913,7 @@ internal fun MiniPlayer(
                     cornerRadius = 6.dp,
                     iconSize = 16.dp,
                     isActive = false,
+                    retainPreviousOnReload = true,
                 )
 
                 Spacer(modifier = Modifier.width(10.dp))
@@ -1987,9 +1989,14 @@ internal fun AlbumArt(
     isActive: Boolean,
     crossfade: Boolean = true,
     imageSizePx: Int = 256,
+    retainPreviousOnReload: Boolean = false,
 ) {
     val context = LocalContext.current
     val shape = RoundedCornerShape(cornerRadius)
+    var lastMemoryCacheKey by remember { mutableStateOf<MemoryCache.Key?>(null) }
+    if (uri == null && lastMemoryCacheKey != null) {
+        lastMemoryCacheKey = null
+    }
     Box(
         modifier = modifier
             .clip(shape)
@@ -2003,17 +2010,37 @@ internal fun AlbumArt(
             modifier = Modifier.size(iconSize),
         )
         if (uri != null) {
-            val request = remember(context, uri, crossfade, imageSizePx) {
+            val placeholderKey = remember(uri, retainPreviousOnReload) {
+                if (retainPreviousOnReload) lastMemoryCacheKey else null
+            }
+            val request = remember(context, uri, crossfade, imageSizePx, placeholderKey) {
                 ImageRequest.Builder(context)
                     .data(uri)
                     .size(imageSizePx)
-                    .crossfade(crossfade)
+                    .apply {
+                        if (placeholderKey != null) {
+                            placeholderMemoryCacheKey(placeholderKey)
+                            crossfade(180)
+                        } else {
+                            crossfade(crossfade)
+                        }
+                    }
                     .build()
             }
             AsyncImage(
                 model = request,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
+                onSuccess = if (retainPreviousOnReload) {
+                    { state -> lastMemoryCacheKey = state.result.memoryCacheKey }
+                } else {
+                    null
+                },
+                onError = if (retainPreviousOnReload) {
+                    { _ -> lastMemoryCacheKey = null }
+                } else {
+                    null
+                },
                 modifier = Modifier.fillMaxSize(),
             )
         }

@@ -1121,6 +1121,7 @@ internal fun NowPlayingScreen(
                                             isActive = true,
                                             crossfade = false,
                                             imageSizePx = 1024,
+                                            retainPreviousOnReload = true,
                                         )
                                     }
                                 }
