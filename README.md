@@ -33,19 +33,19 @@
   <table align="center">
     <tr>
       <td align="center" width="33%">
-        <img src="./.github/screenshots/android/search.png" width="245" alt="Search filtered by Tracks, Albums, Artists, and Playlists" />
+        <img src="./.github/screenshots/android/home.png" width="245" alt="Home with Quick picks, synced playlists, and mini-player" />
       </td>
       <td align="center" width="33%">
-        <img src="./.github/screenshots/android/album.png" width="245" alt="Album view with play, shuffle, and pin to Home" />
+        <img src="./.github/screenshots/android/library.png" width="245" alt="Library with recently played history and liked tracks" />
       </td>
       <td align="center" width="33%">
-        <img src="./.github/screenshots/android/now-playing.png" width="245" alt="Fullscreen player with ambient cover backdrop" />
+        <img src="./.github/screenshots/android/now-playing.png" width="245" alt="Fullscreen player with ambient cover backdrop and dynamic accents" />
       </td>
     </tr>
   </table>
   <p align="center">
     <sub>
-      Search across services, album &amp; artist pages, pinned Home collections, synced lyrics, and dynamic cover accents.
+      Home quick picks &amp; synced playlists, library history, album &amp; artist pages, synced lyrics, and dynamic cover accents.
     </sub>
   </p>
 </div>
