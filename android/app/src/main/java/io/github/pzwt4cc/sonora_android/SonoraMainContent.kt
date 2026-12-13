@@ -923,6 +923,8 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                         hasUpdateAvailable = state.updateStatus is AppUpdateStatus.Available ||
                             state.updateStatus is AppUpdateStatus.ReadyToInstall,
                         activeDownloadCount = state.activeDownloads.size,
+                        hasSignedInAccount = state.isOnlineAuthorized,
+                        onAccountClick = { state.showAccountScreen = true },
                         onDownloadsClick = { state.showDownloadsManager = true },
                         onRefreshClick = {
                             if (state.isRemoteMode) {

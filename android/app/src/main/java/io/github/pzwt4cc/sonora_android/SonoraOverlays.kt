@@ -75,7 +75,8 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                 }
             },
             onBack = { state.showSettings = false },
-            onSessionsChanged = state::refreshSignedInProviders,
+            providerSessions = state.providerSessions,
+            onOpenServices = { state.showAccountScreen = true },
             eqEnabled = state.eqEnabled,
             onOpenEqualizer = { state.showEqualizer = true },
             onClearCache = {
@@ -91,6 +92,42 @@ internal fun SonoraOverlays(state: SonoraAppState) {
             onOpenDownloadsManager = { state.showDownloadsManager = true },
             discoveredFolders = state.discoveredFolders,
         )
+    }
+
+    AnimatedVisibility(
+        visible = state.showAccountScreen,
+        enter = slideInVertically(initialOffsetY = { it / 6 }) + fadeIn(),
+        exit = slideOutVertically(targetOffsetY = { it / 6 }) + fadeOut(),
+    ) {
+        AccountScreen(
+            activeProvider = state.activeProvider,
+            sessions = state.providerSessions,
+            onBack = { state.showAccountScreen = false },
+            onSelectProvider = { option -> state.selectMusicProvider(option) },
+            onSignInProvider = { option -> state.authTargetProvider = option },
+            onSignOutProvider = { option -> state.signOutMusicProvider(option) },
+        )
+    }
+
+    AnimatedVisibility(
+        visible = state.authTargetProvider != null,
+        enter = slideInVertically(initialOffsetY = { it / 6 }) + fadeIn(),
+        exit = slideOutVertically(targetOffsetY = { it / 6 }) + fadeOut(),
+    ) {
+        state.authTargetProvider?.let { target ->
+            ProviderAuthScreen(
+                provider = target,
+                dataDir = dataDir,
+                onSuccess = {
+                    state.authTargetProvider = null
+                    state.selectMusicProvider(target)
+                    state.refreshSignedInProviders()
+                },
+                onCancel = {
+                    state.authTargetProvider = null
+                },
+            )
+        }
     }
 
     AnimatedVisibility(
@@ -161,7 +198,7 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                 lyricsProviderOrder = state.settings.lyricsProviderOrder,
                 enabledLyricsProviders = state.settings.enabledLyricsProviders,
                 isOpen = state.showNowPlaying,
-                isObscured = state.showEqualizer || state.showDownloadsManager || state.showSettings || state.showPlayHistory,
+                isObscured = state.showEqualizer || state.showDownloadsManager || state.showSettings || state.showPlayHistory || state.showAccountScreen || state.authTargetProvider != null,
                 expandProgressProvider = { state.playerExpandAnim.value },
                 miniArtBounds = state.miniPlayerArtBounds,
                 activeTab = state.nowPlayingTab,

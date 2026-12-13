@@ -36,6 +36,8 @@ static HTTP_CLIENT: OnceLock<Option<reqwest::blocking::Client>> = OnceLock::new(
 pub struct ProviderSessionSummary {
     pub provider: String,
     pub account_label: Option<String>,
+    pub account_detail: Option<String>,
+    pub avatar_url: Option<String>,
     pub updated_at: i64,
 }
 
@@ -63,6 +65,7 @@ pub struct YoutubeAccountOption {
     pub page_id: Option<String>,
     pub name: String,
     pub detail: Option<String>,
+    pub avatar_url: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -76,6 +79,10 @@ pub(crate) enum StoredSession {
         page_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         account_name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account_detail: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        avatar_url: Option<String>,
     },
     Apple {
         user_token: String,
@@ -100,6 +107,10 @@ pub(crate) enum StoredSession {
         token: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         username: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account_detail: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        avatar_url: Option<String>,
     },
     Jellyfin {
         server: String,
@@ -107,6 +118,8 @@ pub(crate) enum StoredSession {
         username: String,
         token: String,
         device_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        avatar_url: Option<String>,
     },
     Subsonic {
         server: String,
@@ -130,6 +143,35 @@ impl StoredSession {
             Self::Jellyfin { username, .. } => (!username.is_empty()).then(|| username.clone()),
             Self::Subsonic { username, .. } => (!username.is_empty()).then(|| username.clone()),
             _ => None,
+        }
+    }
+
+    fn account_detail(&self) -> Option<String> {
+        match self {
+            Self::Youtube { account_detail, .. } => account_detail.clone().filter(|s| !s.is_empty()),
+            Self::Plex { account_detail, .. } => account_detail.clone().filter(|s| !s.is_empty()),
+            Self::Jellyfin { server, .. } => (!server.is_empty()).then(|| server.clone()),
+            Self::Subsonic { server, .. } => (!server.is_empty()).then(|| server.clone()),
+            _ => None,
+        }
+    }
+
+    fn avatar_url(&self) -> Option<String> {
+        match self {
+            Self::Youtube { avatar_url, .. } => avatar_url.clone().filter(|s| !s.is_empty()),
+            Self::Plex { avatar_url, .. } => avatar_url.clone().filter(|s| !s.is_empty()),
+            Self::Jellyfin { avatar_url, .. } => avatar_url.clone().filter(|s| !s.is_empty()),
+            _ => None,
+        }
+    }
+
+    fn summary(&self, provider: &str, updated_at: i64) -> ProviderSessionSummary {
+        ProviderSessionSummary {
+            provider: provider.to_string(),
+            account_label: self.account_label(),
+            account_detail: self.account_detail(),
+            avatar_url: self.avatar_url(),
+            updated_at,
         }
     }
 }
@@ -255,11 +297,7 @@ pub(crate) fn get_signed_in_providers_impl(data_dir: &str) -> Vec<ProviderSessio
         let Ok(record) = serde_json::from_str::<StoredRecord>(&val) else {
             continue;
         };
-        out.push(ProviderSessionSummary {
-            provider: provider.to_string(),
-            account_label: record.session.account_label(),
-            updated_at: record.updated_at,
-        });
+        out.push(record.session.summary(provider, record.updated_at));
     }
     out
 }
@@ -380,15 +418,7 @@ pub(crate) fn save_cookie_provider_session_impl(
     raw_cookies: &str,
 ) -> AuthActionResult {
     let session = match provider {
-        "youtube" => match extract_youtube_cookies(raw_cookies) {
-            Ok(cookies) => StoredSession::Youtube {
-                cookies,
-                authuser: 0,
-                page_id: None,
-                account_name: None,
-            },
-            Err(e) => return err_result(e),
-        },
+        "youtube" => return save_youtube_session_impl(data_dir, raw_cookies, 0, None, None, None, None),
         "apple" => match extract_apple_user_token(raw_cookies) {
             Ok(user_token) => StoredSession::Apple { user_token },
             Err(e) => return err_result(e),
@@ -412,6 +442,8 @@ pub(crate) fn save_youtube_session_impl(
     authuser: u32,
     page_id: Option<String>,
     account_name: Option<String>,
+    account_detail: Option<String>,
+    avatar_url: Option<String>,
 ) -> AuthActionResult {
     let cookies = match extract_youtube_cookies(raw_cookies) {
         Ok(c) => c,
@@ -423,23 +455,91 @@ pub(crate) fn save_youtube_session_impl(
     let mut clean_name = account_name
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
-    if clean_name.is_none() {
-        clean_name = crate::provider::fetch_youtube_account_label(
-            &cookies,
-            authuser as usize,
-            clean_page_id.as_deref(),
-        );
+    let mut clean_detail = account_detail
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let mut clean_avatar = avatar_url
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if clean_name.is_none() || clean_detail.is_none() || clean_avatar.is_none() {
+        if let Some((fetched_name, fetched_detail, fetched_avatar)) =
+            crate::provider::fetch_youtube_account_profile(
+                &cookies,
+                authuser as usize,
+                clean_page_id.as_deref(),
+            )
+        {
+            if clean_name.is_none() {
+                clean_name = Some(fetched_name);
+            }
+            if clean_detail.is_none() {
+                clean_detail = fetched_detail;
+            }
+            if clean_avatar.is_none() {
+                clean_avatar = fetched_avatar;
+            }
+        }
     }
     let session = StoredSession::Youtube {
         cookies,
         authuser: authuser as usize,
         page_id: clean_page_id,
         account_name: clean_name,
+        account_detail: clean_detail,
+        avatar_url: clean_avatar,
     };
     let label = session.account_label();
     match save_session(data_dir, "youtube", session) {
         Ok(()) => ok_result(label),
         Err(e) => err_result(e),
+    }
+}
+
+pub(crate) fn refresh_provider_profile_impl(
+    data_dir: &str,
+    provider: &str,
+) -> Option<ProviderSessionSummary> {
+    let session = load_session(data_dir, provider)?;
+    match session {
+        StoredSession::Youtube {
+            cookies,
+            authuser,
+            page_id,
+            account_name,
+            account_detail,
+            avatar_url,
+        } => {
+            if account_name.is_some() && account_detail.is_some() && avatar_url.is_some() {
+                return Some(
+                    StoredSession::Youtube {
+                        cookies,
+                        authuser,
+                        page_id,
+                        account_name,
+                        account_detail,
+                        avatar_url,
+                    }
+                    .summary(provider, now_secs()),
+                );
+            }
+            let (fetched_name, fetched_detail, fetched_avatar) =
+                crate::provider::fetch_youtube_account_profile(
+                    &cookies,
+                    authuser,
+                    page_id.as_deref(),
+                )?;
+            let updated = StoredSession::Youtube {
+                cookies,
+                authuser,
+                page_id,
+                account_name: account_name.or(Some(fetched_name)),
+                account_detail: account_detail.or(fetched_detail),
+                avatar_url: avatar_url.or(fetched_avatar),
+            };
+            let _ = save_session(data_dir, provider, updated.clone());
+            Some(updated.summary(provider, now_secs()))
+        }
+        other => Some(other.summary(provider, now_secs())),
     }
 }
 
@@ -887,21 +987,38 @@ pub(crate) fn poll_plex_pin_auth_impl(
     else {
         return pending_result();
     };
-    let username = client
+    let plex_user = client
         .get(format!("{PLEX_API}/user"))
         .header("Accept", "application/json")
         .header("X-Plex-Client-Identifier", &client_id)
         .header("X-Plex-Token", &token)
         .send()
         .ok()
-        .and_then(|r| r.json::<Value>().ok())
-        .and_then(|u| {
-            u.get("username")
-                .or_else(|| u.get("title"))
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        });
-    let session = StoredSession::Plex { token, username };
+        .and_then(|r| r.json::<Value>().ok());
+    let username = plex_user.as_ref().and_then(|u| {
+        u.get("username")
+            .or_else(|| u.get("title"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    });
+    let account_detail = plex_user.as_ref().and_then(|u| {
+        u.get("email")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    });
+    let avatar_url = plex_user.as_ref().and_then(|u| {
+        u.get("thumb")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    });
+    let session = StoredSession::Plex {
+        token,
+        username,
+        account_detail,
+        avatar_url,
+    };
     let label = session.account_label();
     match save_session(data_dir, "plex", session) {
         Ok(()) => ok_result(label),
@@ -992,12 +1109,19 @@ pub(crate) fn sign_in_jellyfin_impl(
     if user_id.is_empty() {
         return err_result("Jellyfin response missing User Id");
     }
+    let avatar_url = body
+        .get("User")
+        .and_then(|u| u.get("PrimaryImageTag"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(|tag| format!("{server}/Users/{user_id}/Images/Primary?tag={tag}&quality=90"));
     let session = StoredSession::Jellyfin {
         server,
         user_id,
         username: resolved_user,
         token,
         device_id,
+        avatar_url,
     };
     let label = session.account_label();
     match save_session(data_dir, "jellyfin", session) {
@@ -1156,5 +1280,34 @@ mod tests {
             "https://jf.example.org"
         );
         assert!(normalize_server_url("   ").is_err());
+    }
+
+    #[test]
+    fn legacy_youtube_session_deserializes_and_new_fields_roundtrip() {
+        let legacy_json = r#"{"updated_at":1,"session":{"kind":"youtube","cookies":"SAPISID=abc","authuser":0,"account_name":"MyChannel"}}"#;
+        let parsed: StoredRecord = serde_json::from_str(legacy_json).unwrap();
+        let summary = parsed.session.summary("youtube", parsed.updated_at);
+        assert_eq!(summary.account_label.as_deref(), Some("MyChannel"));
+        assert_eq!(summary.account_detail, None);
+        assert_eq!(summary.avatar_url, None);
+
+        let dir = std::env::temp_dir().join(format!("sonora_ffi_yt_meta_{}", random_hex_128()));
+        let dir_str = dir.to_string_lossy().to_string();
+        let res = save_youtube_session_impl(
+            &dir_str,
+            "SAPISID=abc",
+            0,
+            None,
+            Some("MyChannel".to_string()),
+            Some("@mychannel".to_string()),
+            Some("https://yt3.ggpht.com/a.jpg".to_string()),
+        );
+        assert!(res.ok);
+        let list = get_signed_in_providers_impl(&dir_str);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].account_label.as_deref(), Some("MyChannel"));
+        assert_eq!(list[0].account_detail.as_deref(), Some("@mychannel"));
+        assert_eq!(list[0].avatar_url.as_deref(), Some("https://yt3.ggpht.com/a.jpg"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -90,6 +90,9 @@ internal data class Stage4Strings(
     val smartLimitPlaceholder: String,
     val tagsSavedTemplate: String,
     val tagsFailed: String,
+    val accountTitle: String,
+    val servicesTitle: String,
+    val streamingServicesTitle: String,
 ) {
     fun formatScrobbleProvider(provider: String): String = scrobbleProviderTemplate.replace("{ \$provider }", provider)
     fun formatScrobbleProviderDetail(provider: String): String = scrobbleProviderDetailTemplate.replace("{ \$provider }", provider)
@@ -188,6 +191,9 @@ private val s4_ca = Stage4Strings(
     smartLimitPlaceholder = "Totes les coincidències",
     tagsSavedTemplate = "S'han desat les etiquetes de { \$name }",
     tagsFailed = "No s'han pogut desar les etiquetes",
+    accountTitle = "Compte",
+    servicesTitle = "Serveis",
+    streamingServicesTitle = "Serveis de streaming",
 )
 
 private val s4_cs = Stage4Strings(
@@ -280,6 +286,9 @@ private val s4_cs = Stage4Strings(
     smartLimitPlaceholder = "Všechny shody",
     tagsSavedTemplate = "Tagy pro { \$name } uloženy",
     tagsFailed = "Tagy se nepodařilo uložit",
+    accountTitle = "Účet",
+    servicesTitle = "Služby",
+    streamingServicesTitle = "Streamovací služby",
 )
 
 private val s4_de = Stage4Strings(
@@ -372,6 +381,9 @@ private val s4_de = Stage4Strings(
     smartLimitPlaceholder = "Alle Treffer",
     tagsSavedTemplate = "Tags für { \$name } gespeichert",
     tagsFailed = "Die Tags konnten nicht gespeichert werden",
+    accountTitle = "Konto",
+    servicesTitle = "Dienste",
+    streamingServicesTitle = "Streamingdienste",
 )
 
 private val s4_en_US = Stage4Strings(
@@ -464,6 +476,9 @@ private val s4_en_US = Stage4Strings(
     smartLimitPlaceholder = "All matches",
     tagsSavedTemplate = "Saved the tags for { \$name }",
     tagsFailed = "The tags could not be saved",
+    accountTitle = "Account",
+    servicesTitle = "Services",
+    streamingServicesTitle = "Streaming services",
 )
 
 private val s4_es = Stage4Strings(
@@ -556,6 +571,9 @@ private val s4_es = Stage4Strings(
     smartLimitPlaceholder = "Todas las coincidencias",
     tagsSavedTemplate = "Se guardaron las etiquetas de { \$name }",
     tagsFailed = "No se pudieron guardar las etiquetas",
+    accountTitle = "Cuenta",
+    servicesTitle = "Servicios",
+    streamingServicesTitle = "Servicios de streaming",
 )
 
 private val s4_fa = Stage4Strings(
@@ -648,6 +666,9 @@ private val s4_fa = Stage4Strings(
     smartLimitPlaceholder = "همهٔ موارد",
     tagsSavedTemplate = "برچسب‌های { \$name } ذخیره شد",
     tagsFailed = "برچسب‌ها ذخیره نشدند",
+    accountTitle = "حساب",
+    servicesTitle = "سرویس‌ها",
+    streamingServicesTitle = "سرویس‌های پخش آنلاین",
 )
 
 private val s4_fr = Stage4Strings(
@@ -740,6 +761,9 @@ private val s4_fr = Stage4Strings(
     smartLimitPlaceholder = "Tous les résultats",
     tagsSavedTemplate = "Tags de { \$name } enregistrés",
     tagsFailed = "Les tags n’ont pas pu être enregistrés",
+    accountTitle = "Compte",
+    servicesTitle = "Services",
+    streamingServicesTitle = "Services de streaming",
 )
 
 private val s4_id = Stage4Strings(
@@ -832,6 +856,9 @@ private val s4_id = Stage4Strings(
     smartLimitPlaceholder = "Semua yang cocok",
     tagsSavedTemplate = "Tag untuk { \$name } berhasil disimpan",
     tagsFailed = "Tag tidak dapat disimpan",
+    accountTitle = "Akun",
+    servicesTitle = "Layanan",
+    streamingServicesTitle = "Layanan streaming",
 )
 
 private val s4_it = Stage4Strings(
@@ -924,6 +951,9 @@ private val s4_it = Stage4Strings(
     smartLimitPlaceholder = "Tutti i risultati",
     tagsSavedTemplate = "Tag salvati per { \$name }",
     tagsFailed = "Impossibile salvare i tag",
+    accountTitle = "Account",
+    servicesTitle = "Servizi",
+    streamingServicesTitle = "Servizi di streaming",
 )
 
 private val s4_ja = Stage4Strings(
@@ -1016,6 +1046,9 @@ private val s4_ja = Stage4Strings(
     smartLimitPlaceholder = "一致するものすべて",
     tagsSavedTemplate = "{ \$name } のタグを保存しました",
     tagsFailed = "タグを保存できませんでした",
+    accountTitle = "アカウント",
+    servicesTitle = "サービス",
+    streamingServicesTitle = "ストリーミングサービス",
 )
 
 private val s4_ko = Stage4Strings(
@@ -1108,6 +1141,9 @@ private val s4_ko = Stage4Strings(
     smartLimitPlaceholder = "일치하는 모든 항목",
     tagsSavedTemplate = "{ \$name }의 태그가 저장되었습니다.",
     tagsFailed = "태그를 저장하지 못했습니다.",
+    accountTitle = "계정",
+    servicesTitle = "서비스",
+    streamingServicesTitle = "스트리밍 서비스",
 )
 
 private val s4_pl = Stage4Strings(
@@ -1200,6 +1236,9 @@ private val s4_pl = Stage4Strings(
     smartLimitPlaceholder = "Wszystkie wyniki",
     tagsSavedTemplate = "Zapisano tagi „{ \$name }”",
     tagsFailed = "Nie udało się zapisać tagów",
+    accountTitle = "Konto",
+    servicesTitle = "Usługi",
+    streamingServicesTitle = "Usługi streamingowe",
 )
 
 private val s4_pt_BR = Stage4Strings(
@@ -1292,6 +1331,9 @@ private val s4_pt_BR = Stage4Strings(
     smartLimitPlaceholder = "Todos os resultados",
     tagsSavedTemplate = "Tags salvas para { \$name }",
     tagsFailed = "Não foi possível salvar as tags",
+    accountTitle = "Conta",
+    servicesTitle = "Serviços",
+    streamingServicesTitle = "Serviços de streaming",
 )
 
 private val s4_pt_PT = Stage4Strings(
@@ -1384,6 +1426,9 @@ private val s4_pt_PT = Stage4Strings(
     smartLimitPlaceholder = "Todos os resultados",
     tagsSavedTemplate = "Etiquetas guardadas para { \$name }",
     tagsFailed = "Não foi possível guardar as etiquetas",
+    accountTitle = "Conta",
+    servicesTitle = "Serviços",
+    streamingServicesTitle = "Serviços de streaming",
 )
 
 private val s4_ru = Stage4Strings(
@@ -1476,6 +1521,9 @@ private val s4_ru = Stage4Strings(
     smartLimitPlaceholder = "Все совпадения",
     tagsSavedTemplate = "Теги «{ \$name }» сохранены",
     tagsFailed = "Не удалось сохранить теги",
+    accountTitle = "Аккаунт",
+    servicesTitle = "Сервисы",
+    streamingServicesTitle = "Стриминговые сервисы",
 )
 
 private val s4_sq = Stage4Strings(
@@ -1568,6 +1616,9 @@ private val s4_sq = Stage4Strings(
     smartLimitPlaceholder = "Të gjitha përputhjet",
     tagsSavedTemplate = "U ruajtën etiketat për { \$name }",
     tagsFailed = "Etiketat nuk mund të ruheshin",
+    accountTitle = "Llogaria",
+    servicesTitle = "Shërbimet",
+    streamingServicesTitle = "Shërbime transmetimi",
 )
 
 private val s4_tr = Stage4Strings(
@@ -1660,6 +1711,9 @@ private val s4_tr = Stage4Strings(
     smartLimitPlaceholder = "Tüm eşleşmeler",
     tagsSavedTemplate = "{ \$name } için etiketler kaydedildi",
     tagsFailed = "Etiketler kaydedilemedi",
+    accountTitle = "Hesap",
+    servicesTitle = "Servisler",
+    streamingServicesTitle = "Yayın servisleri",
 )
 
 private val s4_uk = Stage4Strings(
@@ -1752,6 +1806,9 @@ private val s4_uk = Stage4Strings(
     smartLimitPlaceholder = "Усі збіги",
     tagsSavedTemplate = "Теги «{ \$name }» збережено",
     tagsFailed = "Не вдалося зберегти теги",
+    accountTitle = "Акаунт",
+    servicesTitle = "Сервіси",
+    streamingServicesTitle = "Стримінгові сервіси",
 )
 
 private val s4_vi = Stage4Strings(
@@ -1844,6 +1901,9 @@ private val s4_vi = Stage4Strings(
     smartLimitPlaceholder = "Tất cả kết quả khớp",
     tagsSavedTemplate = "Đã lưu thẻ cho { \$name }",
     tagsFailed = "Không thể lưu thẻ",
+    accountTitle = "Tài khoản",
+    servicesTitle = "Dịch vụ",
+    streamingServicesTitle = "Dịch vụ phát trực tuyến",
 )
 
 private val s4_zh_CN = Stage4Strings(
@@ -1936,6 +1996,9 @@ private val s4_zh_CN = Stage4Strings(
     smartLimitPlaceholder = "全部匹配项",
     tagsSavedTemplate = "已保存 { \$name } 的标签",
     tagsFailed = "标签无法保存",
+    accountTitle = "账户",
+    servicesTitle = "服务",
+    streamingServicesTitle = "流媒体服务",
 )
 
 internal fun stage4StringsFor(localeTag: String): Stage4Strings = when (localeTag) {

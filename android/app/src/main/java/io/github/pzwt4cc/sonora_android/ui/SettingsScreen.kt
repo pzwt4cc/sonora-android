@@ -134,8 +134,6 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import uniffi.sonora_ffi.ProviderSessionSummary
 import kotlin.math.roundToInt
-import uniffi.sonora_ffi.deleteProviderSession
-import uniffi.sonora_ffi.getSignedInProviders
 
 private const val PREFS_NAME = "sonora_settings"
 private const val KEY_HIDE_SHORT = "hide_short_tracks"
@@ -552,7 +550,8 @@ internal fun SettingsScreen(
     onInstallUpdate: () -> Unit,
     onRescanLibrary: () -> Unit,
     onBack: () -> Unit,
-    onSessionsChanged: () -> Unit = {},
+    providerSessions: Map<String, ProviderSessionSummary> = emptyMap(),
+    onOpenServices: () -> Unit = {},
     eqEnabled: Boolean = false,
     onOpenEqualizer: () -> Unit = {},
     onClearCache: () -> Unit = {},
@@ -640,8 +639,7 @@ internal fun SettingsScreen(
                 }
             }
     }
-    var signedInProviders by remember { mutableStateOf<Map<String, ProviderSessionSummary>>(emptyMap()) }
-    var authTargetProvider by remember { mutableStateOf<MusicProviderOption?>(null) }
+
     var showVisualizerPicker by remember { mutableStateOf(false) }
     var showQualityPicker by remember { mutableStateOf(false) }
     var showFormatPicker by remember { mutableStateOf(false) }
@@ -656,24 +654,6 @@ internal fun SettingsScreen(
     val liveDownloadedEntries by OfflineDownloadsStore.entries.collectAsState()
     val liveActiveDownloads by OfflineDownloadsStore.activeDownloads.collectAsState()
     val liveCacheVersion by SonoraMediaCache.cacheVersion.collectAsState()
-
-    fun reloadSessions() {
-        scope.launch {
-            val loaded = withContext(Dispatchers.IO) {
-                runCatching { getSignedInProviders(dataDir).associateBy { it.provider } }
-                    .getOrDefault(emptyMap())
-            }
-            signedInProviders = loaded
-            onSessionsChanged()
-        }
-    }
-
-    LaunchedEffect(dataDir) {
-        signedInProviders = withContext(Dispatchers.IO) {
-            runCatching { getSignedInProviders(dataDir).associateBy { it.provider } }
-                .getOrDefault(emptyMap())
-        }
-    }
 
     LaunchedEffect(pagerState.settledPage, usageRefreshNonce, settings.keepTracks, settings.cacheGb, liveDownloadedEntries, liveCacheVersion) {
         if (pagerState.settledPage == SettingsTabItem.Playback.ordinal) {
@@ -830,29 +810,70 @@ internal fun SettingsScreen(
                         }
 
                         }
-                        item(key = "providers") {
+                        item(key = "services") {
                         val activeProvider = MusicProviderOption.fromSlug(settings.musicProvider)
-                        SettingsGroup(title = strings.providerGroup) {
-                            ProviderListSection(
-                                selectedProvider = activeProvider,
-                                signedInProviders = signedInProviders,
-                                strings = strings,
-                                onSelectProvider = { option ->
-                                    onSettingsChange(settings.copy(musicProvider = option.slug))
-                                },
-                                onSignInProvider = { option ->
-                                    authTargetProvider = option
-                                },
-                                onSignOutProvider = { option ->
-                                    clearSonoraWebViewData(providerSlug = option.slug)
-                                    scope.launch {
-                                        withContext(Dispatchers.IO) {
-                                            runCatching { deleteProviderSession(dataDir, option.slug) }
-                                        }
-                                        reloadSessions()
-                                    }
-                                },
-                            )
+                        val activeSession = providerSessions[activeProvider.slug]
+                        val effectiveProvider = if (activeProvider != MusicProviderOption.Offline && activeSession == null) {
+                            MusicProviderOption.Offline
+                        } else {
+                            activeProvider
+                        }
+                        val serviceSubtitle = if (effectiveProvider == MusicProviderOption.Offline) {
+                            strings.providerOfflineLabel
+                        } else {
+                            listOfNotNull(
+                                effectiveProvider.label(strings),
+                                activeSession?.accountDetail?.takeIf { it.isNotBlank() }
+                                    ?: activeSession?.accountLabel?.takeIf { it.isNotBlank() && it != effectiveProvider.displayName },
+                            ).joinToString(" · ")
+                        }
+                        SettingsGroup(title = s4.servicesTitle) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 58.dp)
+                                    .clickable(onClick = onOpenServices)
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(effectiveProvider.iconRes()),
+                                    contentDescription = null,
+                                    tint = if (effectiveProvider == MusicProviderOption.Offline) {
+                                        SonoraTextSecondary
+                                    } else {
+                                        effectiveProvider.brandColor()
+                                    },
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Text(
+                                        text = s4.streamingServicesTitle,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = SonoraTextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = serviceSubtitle,
+                                        fontSize = 13.sp,
+                                        color = SonoraTextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_sonora_chevron_right),
+                                    contentDescription = null,
+                                    tint = SonoraTextSecondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
 
                         }
@@ -1399,25 +1420,6 @@ internal fun SettingsScreen(
             }
         }
 
-        AnimatedVisibility(
-            visible = authTargetProvider != null,
-            enter = slideInVertically(initialOffsetY = { it / 6 }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it / 6 }) + fadeOut(),
-        ) {
-            authTargetProvider?.let { target ->
-                ProviderAuthScreen(
-                    provider = target,
-                    dataDir = dataDir,
-                    onSuccess = {
-                        authTargetProvider = null
-                        reloadSessions()
-                    },
-                    onCancel = {
-                        authTargetProvider = null
-                    },
-                )
-            }
-        }
     }
 
     if (showVisualizerPicker) {
@@ -1907,195 +1909,6 @@ private fun LanguagePickerSheet(
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ProviderListSection(
-    selectedProvider: MusicProviderOption,
-    signedInProviders: Map<String, ProviderSessionSummary>,
-    strings: AppStrings,
-    onSelectProvider: (MusicProviderOption) -> Unit,
-    onSignInProvider: (MusicProviderOption) -> Unit,
-    onSignOutProvider: (MusicProviderOption) -> Unit,
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        MusicProviderOption.entries.forEachIndexed { index, option ->
-            val selected = option == selectedProvider
-            val session = signedInProviders[option.slug]
-
-            val subtitle = when {
-                selected && session != null -> listOfNotNull(
-                    strings.providerActiveStatus,
-                    strings.providerSignedInStatus,
-                    session.accountLabel,
-                ).joinToString(" · ")
-                selected -> strings.providerActiveStatus
-                session != null -> listOfNotNull(
-                    strings.providerSignedInStatus,
-                    session.accountLabel,
-                ).joinToString(" · ")
-                option == MusicProviderOption.Offline -> strings.providerOfflineDesc
-                else -> strings.providerOnlineDesc
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 62.dp)
-                    .clickable { onSelectProvider(option) }
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (selected) SonoraTableActive else SonoraSurface)
-                        .border(
-                            width = 1.dp,
-                            color = if (selected) SonoraPrimary.copy(alpha = 0.55f) else SonoraBorder,
-                            shape = RoundedCornerShape(8.dp),
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val iconTint = if (option == MusicProviderOption.Offline) {
-                        if (selected) SonoraPrimary else SonoraTextSecondary
-                    } else if (selected || session != null) {
-                        option.brandColor()
-                    } else {
-                        option.brandColor().copy(alpha = 0.78f)
-                    }
-                    Icon(
-                        painter = painterResource(option.iconRes()),
-                        contentDescription = null,
-                        tint = iconTint,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = option.label(strings),
-                        fontSize = 15.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = SonoraTextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = subtitle,
-                        fontSize = 13.sp,
-                        color = if (selected || session != null) {
-                            SonoraTextPrimary.copy(alpha = 0.78f)
-                        } else {
-                            SonoraTextMuted
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                SettingsRadioIndicator(selected = selected)
-            }
-
-            if (selected && option != MusicProviderOption.Offline) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = SonoraSurface,
-                    border = BorderStroke(1.dp, SonoraBorder),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(
-                                text = if (session != null) {
-                                    strings.providerSignedInStatus
-                                } else {
-                                    strings.providerSignedOutStatus
-                                },
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = SonoraTextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = session?.accountLabel ?: option.displayName,
-                                fontSize = 12.sp,
-                                color = SonoraTextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-
-                        if (session != null) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = SonoraPopover,
-                                border = BorderStroke(1.dp, SonoraBorder),
-                                modifier = Modifier
-                                    .heightIn(min = 38.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onSignOutProvider(option) },
-                            ) {
-                                Box(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = strings.signOutAction,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = SonoraTextPrimary,
-                                    )
-                                }
-                            }
-                        } else {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = SonoraPrimary,
-                                modifier = Modifier
-                                    .heightIn(min = 38.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onSignInProvider(option) },
-                            ) {
-                                Box(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = strings.signInAction,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = SonoraOnPrimary,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (index < MusicProviderOption.entries.lastIndex) {
-                SettingsDivider()
             }
         }
     }

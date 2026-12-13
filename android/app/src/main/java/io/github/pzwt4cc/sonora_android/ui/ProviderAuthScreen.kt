@@ -620,6 +620,8 @@ private fun YoutubeWebSignInContent(
         authuser: UInt,
         pageId: String?,
         accountName: String?,
+        accountDetail: String? = null,
+        avatarUrl: String? = null,
     ) {
         if (!captured.compareAndSet(false, true)) return
         isSaving = true
@@ -628,7 +630,15 @@ private fun YoutubeWebSignInContent(
         pendingYoutubeCookies = null
         scope.launch {
             val res = withContext(Dispatchers.IO) {
-                saveYoutubeSession(dataDir, cookies, authuser, pageId, accountName)
+                saveYoutubeSession(
+                    dataDir,
+                    cookies,
+                    authuser,
+                    pageId,
+                    accountName,
+                    accountDetail,
+                    avatarUrl,
+                )
             }
             if (res.ok) {
                 clearSonoraWebViewData(webViewRef, "youtube")
@@ -664,7 +674,7 @@ private fun YoutubeWebSignInContent(
                 } else if (accounts.size == 1) {
                     val single = accounts.first()
                     isSaving = false
-                    saveYoutubeChoice(candidate, single.authuser, single.pageId, single.name)
+                    saveYoutubeChoice(candidate, single.authuser, single.pageId, single.name, single.detail, single.avatarUrl)
                 } else {
                     isSaving = false
                     saveYoutubeChoice(candidate, authuser, null, null)
@@ -854,6 +864,8 @@ private fun YoutubeWebSignInContent(
                     authuser = option.authuser,
                     pageId = option.pageId,
                     accountName = option.name,
+                    accountDetail = option.detail,
+                    avatarUrl = option.avatarUrl,
                 )
             },
         )

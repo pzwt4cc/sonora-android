@@ -1217,6 +1217,27 @@ fn collect_objects_by_key<'a>(value: &'a Value, key: &str, out: &mut Vec<&'a Val
     }
 }
 
+fn youtube_account_avatar(node: &Value) -> Option<String> {
+    for ptr in [
+        "/accountPhoto/thumbnails",
+        "/accountPhoto/thumbnail/thumbnails",
+        "/thumbnail/thumbnails",
+    ] {
+        if let Some(url) = node
+            .pointer(ptr)
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.last())
+            .and_then(|t| t.get("url"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(youtube_resized_cover(url, 256));
+        }
+    }
+    None
+}
+
 fn parse_youtube_account_item(authuser: u32, item: &Value) -> Option<YoutubeAccountOption> {
     if item.get("isDisabled").and_then(Value::as_bool) == Some(true) {
         return None;
@@ -1245,11 +1266,13 @@ fn parse_youtube_account_item(authuser: u32, item: &Value) -> Option<YoutubeAcco
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
+    let avatar_url = youtube_account_avatar(item);
     Some(YoutubeAccountOption {
         authuser,
         page_id,
         name,
         detail,
+        avatar_url,
     })
 }
 
@@ -1267,7 +1290,7 @@ fn youtube_account_menu(
     cookies: &str,
     authuser: usize,
     page_id: Option<&str>,
-) -> Result<Option<(String, Option<String>)>, SonoraError> {
+) -> Result<Option<(String, Option<String>, Option<String>)>, SonoraError> {
     let body = youtube_post(
         client,
         YT_ACCOUNT_MENU_URL,
@@ -1295,19 +1318,19 @@ fn youtube_account_menu(
     } else {
         "YouTube Music".to_string()
     };
-    Ok(Some((resolved, detail)))
+    let avatar_url = youtube_account_avatar(header);
+    Ok(Some((resolved, detail, avatar_url)))
 }
 
-pub(crate) fn fetch_youtube_account_label(
+pub(crate) fn fetch_youtube_account_profile(
     cookies: &str,
     authuser: usize,
     page_id: Option<&str>,
-) -> Option<String> {
+) -> Option<(String, Option<String>, Option<String>)> {
     let client = http_client().ok()?;
     youtube_account_menu(client, cookies, authuser, page_id)
         .ok()
         .flatten()
-        .map(|(name, _)| name)
 }
 
 pub(crate) fn list_youtube_accounts_impl(
@@ -1360,12 +1383,13 @@ pub(crate) fn list_youtube_accounts_impl(
 
     if found.is_empty() {
         match youtube_account_menu(client, &cookies, 0, None) {
-            Ok(Some((name, detail))) => {
+            Ok(Some((name, detail, avatar_url))) => {
                 found.push(YoutubeAccountOption {
                     authuser: 0,
                     page_id: None,
                     name,
                     detail,
+                    avatar_url,
                 });
             }
             Ok(None) => {
@@ -7160,6 +7184,7 @@ mod tests {
                             "accountItem": {
                                 "accountName": { "runs": [{ "text": "Brand Music" }] },
                                 "channelHandle": { "runs": [{ "text": "@brandmusic" }] },
+                                "accountPhoto": { "thumbnails": [{ "url": "https://yt3.ggpht.com/avatar=s88-c-k" }] },
                                 "serviceEndpoint": {
                                     "selectActiveIdentityEndpoint": {
                                         "supportedTokens": [
@@ -7186,6 +7211,7 @@ mod tests {
         assert_eq!(accounts[1].name, "Brand Music");
         assert_eq!(accounts[1].detail.as_deref(), Some("@brandmusic"));
         assert_eq!(accounts[1].page_id.as_deref(), Some("104799887766"));
+        assert_eq!(accounts[1].avatar_url.as_deref(), Some("https://yt3.ggpht.com/avatar=s88-c-k"));
 
         let err = check_youtube_response_error(
             200,
