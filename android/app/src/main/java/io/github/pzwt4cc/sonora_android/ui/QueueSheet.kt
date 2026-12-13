@@ -6,6 +6,7 @@ import io.github.pzwt4cc.sonora_android.data.DownloadedTrackEntry
 import io.github.pzwt4cc.sonora_android.data.LocalTrack
 import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
 import io.github.pzwt4cc.sonora_android.i18n.stage2StringsFor
+import io.github.pzwt4cc.sonora_android.i18n.stage5StringsFor
 import io.github.pzwt4cc.sonora_android.player.AudioRouteDevice
 import io.github.pzwt4cc.sonora_android.player.AudioRouteMonitor
 import io.github.pzwt4cc.sonora_android.player.SleepTimerMode
@@ -399,9 +400,11 @@ internal fun RemoteTrackActionsDialog(
     onStartRadio: (() -> Unit)?,
     onGoToArtist: (() -> Unit)? = null,
     onGoToAlbum: (() -> Unit)? = null,
+    onViewDetails: (() -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     val s2 = remember(strings.localeTag) { stage2StringsFor(strings.localeTag) }
+    val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
@@ -473,6 +476,13 @@ internal fun RemoteTrackActionsDialog(
                         iconRes = R.drawable.ic_sonora_shuffle,
                         label = strings.startRadioAction,
                         onClick = onStartRadio,
+                    )
+                }
+                if (onViewDetails != null) {
+                    DialogActionRow(
+                        iconRes = R.drawable.ic_sonora_info,
+                        label = s5.trackDetails,
+                        onClick = onViewDetails,
                     )
                 }
                 if (onGoToArtist != null) {

@@ -26,7 +26,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -308,6 +310,7 @@ internal fun LibraryTopBar(
     onExpandSearch: () -> Unit,
     onCollapseSearch: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
+    onSearchSubmit: ((String) -> Unit)? = null,
     searchPlaceholder: String,
     isRefreshing: Boolean,
     hasUpdateAvailable: Boolean = false,
@@ -451,7 +454,6 @@ internal fun LibraryTopBar(
             val focusRequester = remember { FocusRequester() }
             val keyboardController = LocalSoftwareKeyboardController.current
             val focusManager = LocalFocusManager.current
-            var searchHadFocus by remember { mutableStateOf(false) }
 
             LaunchedEffect(Unit) {
                 focusRequester.requestFocus()
@@ -504,21 +506,14 @@ internal fun LibraryTopBar(
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(
                                 onSearch = {
+                                    onSearchSubmit?.invoke(searchQuery)
                                     keyboardController?.hide()
                                     focusManager.clearFocus()
                                 },
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .focusRequester(focusRequester)
-                                .onFocusChanged { state ->
-                                    if (state.isFocused) {
-                                        searchHadFocus = true
-                                    } else if (searchHadFocus && searchQuery.isEmpty()) {
-                                        keyboardController?.hide()
-                                        onCollapseSearch()
-                                    }
-                                },
+                                .focusRequester(focusRequester),
                         )
                     }
                     IconButton(
@@ -877,6 +872,8 @@ internal fun RemoteLibraryContent(
     onPlaylistClick: (RemotePlaylist) -> Unit = {},
     onTogglePinPlaylist: (RemotePlaylist) -> Unit = {},
     onTrackMenuClick: ((RemoteTrack) -> Unit)? = null,
+    selectedTrackKeys: Set<String> = emptySet(),
+    onToggleSelectTrack: ((RemoteTrack) -> Unit)? = null,
     topPadding: Dp = 0.dp,
 ) {
     val strings = LocalAppStrings.current
@@ -1018,7 +1015,15 @@ internal fun RemoteLibraryContent(
                                             isDownloaded = trackKey in downloadedKeys,
                                             isDownloading = trackKey in downloadingKeys,
                                             isFavorite = trackKey in favoriteKeys,
-                                            onClick = { onTrackClick(index) },
+                                            selected = trackKey in selectedTrackKeys,
+                                            onClick = {
+                                                if (selectedTrackKeys.isNotEmpty() && onToggleSelectTrack != null) {
+                                                    onToggleSelectTrack(track)
+                                                } else {
+                                                    onTrackClick(index)
+                                                }
+                                            },
+                                            onLongClick = onToggleSelectTrack?.let { fn -> { fn(track) } },
                                             onToggleFavorite = if (onToggleFavoriteTrack != null && track.provider in FAVORITE_PROVIDERS) {
                                                 { onToggleFavoriteTrack(track) }
                                             } else {
@@ -1213,7 +1218,15 @@ internal fun RemoteLibraryContent(
                             isDownloaded = trackKey in downloadedKeys,
                             isDownloading = trackKey in downloadingKeys,
                             isFavorite = trackKey in favoriteKeys,
-                            onClick = { onTrackClick(index) },
+                            selected = trackKey in selectedTrackKeys,
+                            onClick = {
+                                if (selectedTrackKeys.isNotEmpty() && onToggleSelectTrack != null) {
+                                    onToggleSelectTrack(track)
+                                } else {
+                                    onTrackClick(index)
+                                }
+                            },
+                            onLongClick = onToggleSelectTrack?.let { fn -> { fn(track) } },
                             onToggleFavorite = if (onToggleFavoriteTrack != null && track.provider in FAVORITE_PROVIDERS) {
                                 { onToggleFavoriteTrack(track) }
                             } else {
@@ -1479,6 +1492,7 @@ internal fun RemoteArtistAvatar(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun RemoteTrackRow(
     index: Int,
@@ -1492,7 +1506,9 @@ internal fun RemoteTrackRow(
     isDownloaded: Boolean = false,
     isDownloading: Boolean = false,
     isFavorite: Boolean = false,
+    selected: Boolean = false,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     onToggleFavorite: (() -> Unit)? = null,
     onMenuClick: (() -> Unit)? = null,
 ) {
@@ -1509,12 +1525,37 @@ internal fun RemoteTrackRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (isCurrent) SonoraTableActive else Color.Transparent)
-            .clickable(onClick = onClick)
+            .background(
+                when {
+                    selected -> SonoraPrimary.copy(alpha = 0.16f)
+                    isCurrent -> SonoraTableActive
+                    else -> Color.Transparent
+                },
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
             .padding(horizontal = 14.dp, vertical = verticalPad),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (showIndex) {
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .padding(end = 10.dp)
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(SonoraPrimary),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_sonora_check),
+                    contentDescription = null,
+                    tint = SonoraOnPrimary,
+                    modifier = Modifier.size(12.dp),
+                )
+            }
+        } else if (showIndex) {
             if (isCurrent && isPlaying) {
                 Box(
                     modifier = Modifier.width(24.dp),
@@ -1658,6 +1699,7 @@ internal fun RemoteTrackRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun TrackRow(
     index: Int,
@@ -1671,6 +1713,8 @@ internal fun TrackRow(
     subtitle: String = track.artist,
     @DrawableRes trailingIconRes: Int = R.drawable.ic_sonora_ellipsis,
     trailingContentDescription: String = LocalAppStrings.current.addToPlaylistTitle,
+    selected: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
     onMenuClick: (() -> Unit)? = null,
 ) {
     val verticalPad = if (compact) 6.dp else 9.dp
@@ -1681,12 +1725,37 @@ internal fun TrackRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (isCurrent) SonoraTableActive else Color.Transparent)
-            .clickable(onClick = onClick)
+            .background(
+                when {
+                    selected -> SonoraPrimary.copy(alpha = 0.16f)
+                    isCurrent -> SonoraTableActive
+                    else -> Color.Transparent
+                },
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
             .padding(horizontal = 14.dp, vertical = verticalPad),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (showIndex) {
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .padding(end = 10.dp)
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(SonoraPrimary),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_sonora_check),
+                    contentDescription = null,
+                    tint = SonoraOnPrimary,
+                    modifier = Modifier.size(12.dp),
+                )
+            }
+        } else if (showIndex) {
             if (isCurrent && isPlaying) {
                 Box(
                     modifier = Modifier.width(24.dp),

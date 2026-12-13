@@ -40,11 +40,15 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                 val normChanged = updated.normalizeLoudness != state.settings.normalizeLoudness
                 val cacheChanged = updated.keepTracks != state.settings.keepTracks || updated.cacheGb != state.settings.cacheGb
                 val noisyChanged = updated.pauseOnNoisy != state.settings.pauseOnNoisy
+                val gaplessChanged = updated.gaplessPlayback != state.settings.gaplessPlayback
                 val turnedKeepTracksOff = state.settings.keepTracks && !updated.keepTracks
                 state.settings = updated
                 scope.launch(Dispatchers.IO) { SonoraPrefs.save(context, updated) }
                 if (noisyChanged) {
                     PlaybackService.setHandleAudioBecomingNoisy(updated.pauseOnNoisy)
+                }
+                if (gaplessChanged) {
+                    PlaybackService.setGaplessPlayback(updated.gaplessPlayback)
                 }
                 if (cacheChanged) {
                     scope.launch(Dispatchers.IO) {
@@ -198,7 +202,7 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                 lyricsProviderOrder = state.settings.lyricsProviderOrder,
                 enabledLyricsProviders = state.settings.enabledLyricsProviders,
                 isOpen = state.showNowPlaying,
-                isObscured = state.showEqualizer || state.showDownloadsManager || state.showSettings || state.showPlayHistory || state.showAccountScreen || state.authTargetProvider != null,
+                isObscured = state.showEqualizer || state.showDownloadsManager || state.showSettings || state.showPlayHistory || state.showAccountScreen || state.authTargetProvider != null || state.coverViewerModel != null,
                 expandProgressProvider = { state.playerExpandAnim.value },
                 miniArtBounds = state.miniPlayerArtBounds,
                 activeTab = state.nowPlayingTab,
@@ -273,7 +277,7 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                     QueueDeck(
                         upcomingItems = upcomingQueueItems,
                         showSimilarSection = state.activeRemoteQueue.isNotEmpty() &&
-                            state.activeRemoteQueue.getOrNull(state.activeRemoteIndex)?.provider == "youtube",
+                            state.activeRemoteQueue.getOrNull(state.activeRemoteIndex)?.provider in RADIO_PROVIDERS,
                         upNextTracks = filteredSimilar,
                         upNextLoading = state.upNextLoading,
                         onClearUpcoming = {
@@ -398,6 +402,19 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                 } else {
                     null
                 },
+                onCoverClick = { model -> state.coverViewerModel = model },
+                onViewTrackDetails = if (activeRemote != null || localTrack != null) {
+                    {
+                        state.showNowPlaying = false
+                        if (activeRemote != null) {
+                            state.detailStack = state.detailStack + LibraryDetail.RemoteSong(activeRemote)
+                        } else if (localTrack != null) {
+                            state.detailStack = state.detailStack + LibraryDetail.LocalSong(localTrack)
+                        }
+                    }
+                } else {
+                    null
+                },
             )
         }
     }
@@ -484,6 +501,14 @@ internal fun SonoraOverlays(state: SonoraAppState) {
             onBack = { state.showEqualizer = false },
             onStateUpdated = { state.eqEnabled = it },
             isPlaying = state.isPlaying,
+        )
+    }
+
+    val coverModel = state.coverViewerModel
+    if (coverModel != null) {
+        CoverViewerOverlay(
+            imageModel = coverModel,
+            onDismiss = { state.coverViewerModel = null },
         )
     }
 }

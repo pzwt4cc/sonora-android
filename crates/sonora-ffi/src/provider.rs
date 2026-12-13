@@ -130,6 +130,7 @@ pub struct RemoteArtistDetail {
     pub top_tracks: Vec<RemoteTrack>,
     pub albums: Vec<RemoteAlbum>,
     pub appears_on: Vec<RemoteAlbum>,
+    pub biography: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -372,9 +373,292 @@ pub(crate) fn fetch_up_next_tracks_impl(
         ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
             youtube_next_station(client, &cookies, authuser, page_id.as_deref(), tid)
         }
-        // shortcut: YouTube Music up-next station only; add other providers when needed.
+        (
+            "tidal",
+            StoredSession::Tidal {
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            },
+        ) => {
+            let (token, _, cc) = tidal_valid_token(
+                client,
+                data_dir,
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            )?;
+            tidal_radio(client, &token, &cc, tid)
+        }
+        ("deezer", StoredSession::Deezer { arl }) => deezer_radio(client, &arl, tid),
+        (
+            "subsonic",
+            StoredSession::Subsonic {
+                server,
+                username,
+                token,
+                salt,
+            },
+        ) => subsonic_radio(client, &server, &username, &token, &salt, tid),
+        (
+            "jellyfin",
+            StoredSession::Jellyfin {
+                server,
+                user_id,
+                token,
+                device_id,
+                ..
+            },
+        ) => jellyfin_radio(client, &server, &user_id, &token, &device_id, tid),
+        ("plex", StoredSession::Plex { token, .. }) => plex_radio(client, data_dir, &token, tid),
         _ => Ok(Vec::new()),
     }
+}
+
+fn clean_biography_text(raw: &str) -> Option<String> {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '[' {
+            let mut tag = String::new();
+            let mut closed = false;
+            for next in chars.by_ref() {
+                if next == ']' {
+                    closed = true;
+                    break;
+                }
+                tag.push(next);
+            }
+            if !closed {
+                out.push('[');
+                out.push_str(&tag);
+            } else if !(tag.starts_with("wimpLink") || tag.starts_with("/wimpLink")) {
+                out.push('[');
+                out.push_str(&tag);
+                out.push(']');
+            }
+        } else if c == '<' {
+            for next in chars.by_ref() {
+                if next == '>' {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    let normalized = out
+        .replace("\r\n", "\n")
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">");
+    let trimmed = normalized
+        .trim()
+        .trim_end_matches("Read more on Last.fm.")
+        .trim_end_matches("Read more on Last.fm")
+        .trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+fn tidal_radio(
+    client: &reqwest::blocking::Client,
+    token: &str,
+    country_code: &str,
+    track_id: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let mut tracks: Vec<RemoteTrack> = tidal_get_json(
+        client,
+        token,
+        &format!("/tracks/{track_id}/radio"),
+        &[("countryCode", country_code), ("limit", "25")],
+    )
+    .ok()
+    .map(|b| parse_tidal_tracks(b.get("items"), false))
+    .unwrap_or_default()
+    .into_iter()
+    .filter(|t| t.id != track_id)
+    .collect();
+    if tracks.is_empty() {
+        if let Ok(mix_body) = tidal_get_json(
+            client,
+            token,
+            &format!("/tracks/{track_id}/mix"),
+            &[("countryCode", country_code)],
+        ) {
+            if let Some(mix_id) = mix_body.get("id").and_then(Value::as_str) {
+                tracks = tidal_get_json(
+                    client,
+                    token,
+                    &format!("/mixes/{mix_id}/items"),
+                    &[("countryCode", country_code), ("limit", "25")],
+                )
+                .ok()
+                .map(|b| parse_tidal_tracks(b.get("items"), true))
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|t| t.id != track_id)
+                .collect();
+            }
+        }
+    }
+    Ok(tracks)
+}
+
+fn deezer_radio(
+    client: &reqwest::blocking::Client,
+    arl: &str,
+    track_id: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let session = deezer_gw_session(client, arl)?;
+    let body = deezer_gw_call(
+        client,
+        &session,
+        "song.getSearchTrackMix",
+        json!({ "SNG_ID": track_id, "start": 0, "nb": 25 }),
+    )?;
+    Ok(parse_deezer_gw_tracks(&body)
+        .into_iter()
+        .filter(|t| t.id != track_id)
+        .collect())
+}
+
+fn subsonic_radio(
+    client: &reqwest::blocking::Client,
+    server: &str,
+    username: &str,
+    token: &str,
+    salt: &str,
+    track_id: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let mut tracks: Vec<RemoteTrack> = subsonic_get_json(
+        client,
+        server,
+        "getSimilarSongs2.view",
+        username,
+        token,
+        salt,
+        &[("id", track_id), ("count", "25")],
+    )
+    .ok()
+    .map(|b| {
+        parse_subsonic_songs(
+            b.pointer("/subsonic-response/similarSongs2/song"),
+            server,
+            username,
+            token,
+            salt,
+        )
+    })
+    .unwrap_or_default()
+    .into_iter()
+    .filter(|t| t.id != track_id)
+    .collect();
+    if tracks.is_empty() {
+        tracks = subsonic_get_json(
+            client,
+            server,
+            "getRandomSongs.view",
+            username,
+            token,
+            salt,
+            &[("size", "20")],
+        )
+        .ok()
+        .map(|b| {
+            parse_subsonic_songs(
+                b.pointer("/subsonic-response/randomSongs/song"),
+                server,
+                username,
+                token,
+                salt,
+            )
+        })
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|t| t.id != track_id)
+        .collect();
+    }
+    Ok(tracks)
+}
+
+fn jellyfin_radio(
+    client: &reqwest::blocking::Client,
+    server: &str,
+    user_id: &str,
+    token: &str,
+    device_id: &str,
+    track_id: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let body = jellyfin_get_json(
+        client,
+        server,
+        &format!("/Items/{track_id}/InstantMix"),
+        token,
+        device_id,
+        &[
+            ("UserId", user_id),
+            ("Limit", "25"),
+            ("Fields", "PrimaryImageAspectRatio,BasicSyncInfo,MediaSources"),
+        ],
+    )?;
+    Ok(parse_jellyfin_tracks(server, body.get("Items"))
+        .into_iter()
+        .filter(|t| t.id != track_id)
+        .collect())
+}
+
+fn plex_radio(
+    client: &reqwest::blocking::Client,
+    data_dir: &str,
+    token: &str,
+    track_id: &str,
+) -> Result<Vec<RemoteTrack>, SonoraError> {
+    let (uri, srv_token, section_key) = plex_resolve_music_section(client, data_dir, token)?;
+    let mut tracks: Vec<RemoteTrack> = plex_get_json(
+        client,
+        &uri,
+        &srv_token,
+        &format!("/library/metadata/{track_id}/nearest"),
+        &[("limit", "25")],
+    )
+    .ok()
+    .map(|b| parse_plex_tracks(&uri, &srv_token, &b))
+    .unwrap_or_default()
+    .into_iter()
+    .filter(|t| t.id != track_id)
+    .collect();
+    if tracks.is_empty() {
+        tracks = plex_get_json(
+            client,
+            &uri,
+            &srv_token,
+            &format!("/library/sections/{section_key}/all"),
+            &[
+                ("type", "10"),
+                ("sort", "random"),
+                ("X-Plex-Container-Size", "20"),
+            ],
+        )
+        .ok()
+        .map(|b| parse_plex_tracks(&uri, &srv_token, &b))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|t| t.id != track_id)
+        .collect();
+    }
+    Ok(tracks)
 }
 
 pub(crate) fn search_provider_tracks_impl(
@@ -2264,6 +2548,9 @@ fn youtube_artist_detail(
     let artwork_url = header.and_then(|h| {
         youtube_last_thumbnail(h, "/thumbnail/musicThumbnailRenderer/thumbnail/thumbnails")
     });
+    let biography = header
+        .map(|h| extract_runs_text(h.pointer("/description/runs")))
+        .and_then(|s| clean_biography_text(&s));
 
     let mut top_tracks = Vec::new();
     let mut seen_tracks = std::collections::HashSet::new();
@@ -2300,6 +2587,7 @@ fn youtube_artist_detail(
         top_tracks,
         albums,
         appears_on: Vec::new(),
+        biography,
     })
 }
 
@@ -3419,6 +3707,7 @@ fn deezer_artist_detail(
         top_tracks,
         albums,
         appears_on,
+        biography: None,
     })
 }
 
@@ -4461,7 +4750,7 @@ fn tidal_artist_detail(
     country_code: &str,
     artist_id: &str,
 ) -> Result<RemoteArtistDetail, SonoraError> {
-    let (info_res, top_res, albums_res) = std::thread::scope(|s| {
+    let (info_res, top_res, albums_res, bio_res) = std::thread::scope(|s| {
         let i_h = s.spawn(|| {
             tidal_get_json(
                 client,
@@ -4486,10 +4775,19 @@ fn tidal_artist_detail(
                 &[("countryCode", country_code), ("limit", "50")],
             )
         });
+        let b_h = s.spawn(|| {
+            tidal_get_json(
+                client,
+                token,
+                &format!("/artists/{artist_id}/bio"),
+                &[("countryCode", country_code)],
+            )
+        });
         (
             i_h.join().unwrap_or_else(|_| Err(SonoraError::Network { reason: "artist worker panicked".to_string() })),
             t_h.join().unwrap_or_else(|_| Err(SonoraError::Network { reason: "artist worker panicked".to_string() })),
             a_h.join().unwrap_or_else(|_| Err(SonoraError::Network { reason: "artist worker panicked".to_string() })),
+            b_h.join().ok().and_then(Result::ok),
         )
     });
 
@@ -4506,6 +4804,8 @@ fn tidal_artist_detail(
     let albums = albums_res
         .map(|b| parse_tidal_albums(b.get("items")))
         .unwrap_or_default();
+    let biography = bio_res
+        .and_then(|b| b.get("text").and_then(Value::as_str).and_then(clean_biography_text));
     Ok(RemoteArtistDetail {
         artist: RemoteArtist {
             id: artist_id.to_string(),
@@ -4517,6 +4817,7 @@ fn tidal_artist_detail(
         top_tracks,
         albums,
         appears_on: Vec::new(),
+        biography,
     })
 }
 
@@ -5034,6 +5335,21 @@ fn subsonic_artist_detail(
             .map(|r| r.tracks)
             .unwrap_or_default();
     }
+    let biography = subsonic_get_json(
+        client,
+        server,
+        "getArtistInfo2.view",
+        username,
+        token,
+        salt,
+        &[("id", artist_id), ("count", "0")],
+    )
+    .ok()
+    .and_then(|b| {
+        b.pointer("/subsonic-response/artistInfo2/biography")
+            .and_then(Value::as_str)
+            .and_then(clean_biography_text)
+    });
     Ok(RemoteArtistDetail {
         artist: RemoteArtist {
             id: artist_id.to_string(),
@@ -5045,6 +5361,7 @@ fn subsonic_artist_detail(
         top_tracks,
         albums,
         appears_on: Vec::new(),
+        biography,
     })
 }
 
@@ -5619,6 +5936,10 @@ fn jellyfin_artist_detail(
         .and_then(Value::as_str)
         .unwrap_or("Artist")
         .to_string();
+    let biography = info
+        .get("Overview")
+        .and_then(Value::as_str)
+        .and_then(clean_biography_text);
     Ok(RemoteArtistDetail {
         artist: RemoteArtist {
             id: artist_id.to_string(),
@@ -5630,6 +5951,7 @@ fn jellyfin_artist_detail(
         top_tracks: top_res.unwrap_or_default(),
         albums: albums_res.unwrap_or_default(),
         appears_on: Vec::new(),
+        biography,
     })
 }
 
@@ -6181,11 +6503,17 @@ fn plex_artist_detail(
             provider: "plex".to_string(),
         });
 
+    let biography = info_body
+        .pointer("/MediaContainer/Metadata/0/summary")
+        .and_then(Value::as_str)
+        .and_then(clean_biography_text);
+
     Ok(RemoteArtistDetail {
         artist,
         top_tracks: top_res.unwrap_or_default(),
         albums: albums_res.unwrap_or_default(),
         appears_on: Vec::new(),
+        biography,
     })
 }
 
@@ -7667,5 +7995,20 @@ mod tests {
         );
         assert!(check_youtube_edit_playlist_status(&json!({ "status": "STATUS_SUCCEEDED" })).is_ok());
         assert!(check_youtube_edit_playlist_status(&json!({ "status": "STATUS_FAILED" })).is_err());
+    }
+
+    #[test]
+    fn clean_biography_strips_wimplink_html_and_lastfm_footer() {
+        let tidal = "Formed by [wimpLink artistId=\"1\"]Alice[/wimpLink] &amp; Bob.";
+        assert_eq!(
+            clean_biography_text(tidal).as_deref(),
+            Some("Formed by Alice & Bob.")
+        );
+        let subsonic = "Indie band from Oslo. <a href=\"https://last.fm\">Read more on Last.fm</a>.";
+        assert_eq!(
+            clean_biography_text(subsonic).as_deref(),
+            Some("Indie band from Oslo.")
+        );
+        assert!(clean_biography_text("   ").is_none());
     }
 }

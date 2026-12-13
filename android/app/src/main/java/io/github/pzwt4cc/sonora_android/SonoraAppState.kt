@@ -2,6 +2,8 @@ package io.github.pzwt4cc.sonora_android
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -33,6 +35,7 @@ import io.github.pzwt4cc.sonora_android.data.LocalMusicScanner
 import io.github.pzwt4cc.sonora_android.data.LocalTrack
 import io.github.pzwt4cc.sonora_android.data.OfflineDownloadsStore
 import io.github.pzwt4cc.sonora_android.data.PlayHistoryEntry
+import io.github.pzwt4cc.sonora_android.data.PlaylistTransfer
 import io.github.pzwt4cc.sonora_android.data.SmartPlaylist
 import io.github.pzwt4cc.sonora_android.data.remoteAlbumPinKey
 import io.github.pzwt4cc.sonora_android.data.remotePlaylistPinKey
@@ -40,8 +43,10 @@ import io.github.pzwt4cc.sonora_android.i18n.AppLanguage
 import io.github.pzwt4cc.sonora_android.i18n.AppStrings
 import io.github.pzwt4cc.sonora_android.i18n.Stage2Strings
 import io.github.pzwt4cc.sonora_android.i18n.Stage4Strings
+import io.github.pzwt4cc.sonora_android.i18n.Stage5Strings
 import io.github.pzwt4cc.sonora_android.i18n.stage2StringsFor
 import io.github.pzwt4cc.sonora_android.i18n.stage4StringsFor
+import io.github.pzwt4cc.sonora_android.i18n.stage5StringsFor
 import io.github.pzwt4cc.sonora_android.i18n.stringsForLanguage
 import io.github.pzwt4cc.sonora_android.player.AudioRouteDevice
 import io.github.pzwt4cc.sonora_android.player.AudioRouteMonitor
@@ -74,7 +79,10 @@ import io.github.pzwt4cc.sonora_android.ui.sortLocalPlaylists
 import io.github.pzwt4cc.sonora_android.ui.sortLocalTracks
 import io.github.pzwt4cc.sonora_android.ui.sortRemoteTracks
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uniffi.sonora_ffi.AudioTags
 import uniffi.sonora_ffi.EqStateSnapshot
 import uniffi.sonora_ffi.PlaylistRecord
@@ -85,7 +93,19 @@ import uniffi.sonora_ffi.RemoteSearchResults
 import uniffi.sonora_ffi.RemoteTrack
 import uniffi.sonora_ffi.ScrobbleTrackInput
 import uniffi.sonora_ffi.SponsorBlockSegment
+import uniffi.sonora_ffi.addTracksToPlaylist
+import uniffi.sonora_ffi.createPlaylist
 import kotlin.math.abs
+
+internal sealed interface PendingPlaylistDelete {
+    val name: String
+    data class Local(val playlist: PlaylistRecord) : PendingPlaylistDelete {
+        override val name: String get() = playlist.name
+    }
+    data class Smart(val playlist: SmartPlaylist) : PendingPlaylistDelete {
+        override val name: String get() = playlist.name
+    }
+}
 
 internal class ScrobbleRuntimeState {
     var key: String? = null
@@ -131,6 +151,8 @@ internal class SonoraAppState(
 ) {
     var onLaunchPermissions: (Array<String>) -> Unit = {}
     var onLaunchWriteRequest: (IntentSenderRequest) -> Unit = {}
+    var onLaunchImportPlaylist: () -> Unit = {}
+    var onLaunchExportPlaylist: (String) -> Unit = {}
 
     var settings by mutableStateOf(SonoraPrefs.load(context))
     var updateStatus by mutableStateOf<AppUpdateStatus>(AppUpdateStatus.Idle)
@@ -150,12 +172,17 @@ internal class SonoraAppState(
     var miniPlayerArtBounds by mutableStateOf<Rect?>(null)
     var searchQuery by mutableStateOf("")
     var searchExpanded by mutableStateOf(false)
+    var searchHistory by mutableStateOf<List<String>>(emptyList())
+    var coverViewerModel by mutableStateOf<Any?>(null)
     var mainSection by mutableStateOf(MainSection.Home)
     var selectedTab by mutableStateOf(LibraryTab.Tracks)
     var detailStack by mutableStateOf<List<LibraryDetail>>(emptyList())
     val activeDetail: LibraryDetail? get() = detailStack.lastOrNull()
 
     var playlists by mutableStateOf<List<PlaylistRecord>>(emptyList())
+    var editingPlaylist by mutableStateOf<PlaylistRecord?>(null)
+    var pendingPlaylistDelete by mutableStateOf<PendingPlaylistDelete?>(null)
+    var pendingExportPlaylist by mutableStateOf<Pair<PlaylistRecord, List<LocalTrack>>?>(null)
     var smartPlaylists by mutableStateOf<List<SmartPlaylist>>(emptyList())
     var editingSmartPlaylist by mutableStateOf<SmartPlaylist?>(null)
     var showSmartPlaylistEditor by mutableStateOf(false)
@@ -165,6 +192,11 @@ internal class SonoraAppState(
     var showCreatePlaylistDialog by mutableStateOf(false)
     var trackForPlaylistDialog by mutableStateOf<LocalTrack?>(null)
     var pendingTrackForNewPlaylist by mutableStateOf<LocalTrack?>(null)
+    var pendingTracksForNewPlaylist by mutableStateOf<List<LocalTrack>?>(null)
+    var batchAddToPlaylistTracks by mutableStateOf<List<LocalTrack>?>(null)
+    var selectedLocalTrackIds by mutableStateOf<Set<Long>>(emptySet())
+    var selectedRemoteTracks by mutableStateOf<Map<String, RemoteTrack>>(emptyMap())
+    var activeRemoteDetailTracks by mutableStateOf<List<RemoteTrack>>(emptyList())
     val scrobbleRuntime = ScrobbleRuntimeState()
     var scrobbleTransitionNonce by mutableIntStateOf(0)
 
@@ -273,6 +305,9 @@ internal class SonoraAppState(
     val s4: Stage4Strings by derivedStateOf {
         stage4StringsFor(strings.localeTag)
     }
+    val s5: Stage5Strings by derivedStateOf {
+        stage5StringsFor(strings.localeTag)
+    }
 
     val canUseNetwork: Boolean get() = isNetworkOnline && !settings.offlineMode
     val activeProvider: MusicProviderOption by derivedStateOf {
@@ -284,6 +319,10 @@ internal class SonoraAppState(
         get() = isOnlineAuthorized && (settings.offlineMode || (isNetworkOnline && !isLocalFallback))
     val showingOnlineLibrary: Boolean get() = isRemoteMode && canUseNetwork
     val showingRemoteOffline: Boolean get() = isRemoteMode && !canUseNetwork
+    val searchHistoryScope: String get() = if (isRemoteMode) activeProvider.slug else "local"
+    val hasTrackSelection: Boolean
+        get() = selectedLocalTrackIds.isNotEmpty() || selectedRemoteTracks.isNotEmpty()
+    val selectedRemoteTrackKeys: Set<String> get() = selectedRemoteTracks.keys
 
     val downloadedForProvider: List<RemoteTrack> by derivedStateOf {
         downloadedEntries.values
@@ -463,7 +502,11 @@ internal class SonoraAppState(
     val isSearchFiltering: Boolean get() = searchQuery.trim().isNotEmpty()
     val isRemoteSearchActive: Boolean get() = showingOnlineLibrary && isSearchFiltering
     val showLocalLibraryPager: Boolean
-        get() = !isRemoteMode && mainSection == MainSection.Library && !isSearchFiltering && activeDetail == null
+        get() = !isRemoteMode &&
+            mainSection == MainSection.Library &&
+            !searchExpanded &&
+            !isSearchFiltering &&
+            activeDetail == null
 
     val baseDisplayedRemoteTracks: List<RemoteTrack> by derivedStateOf {
         when {
@@ -526,7 +569,8 @@ internal class SonoraAppState(
         showNowPlaying && nowPlaying != null && playerExpandAnim.value >= 0.999f
     }
     val isHomeVisible: Boolean
-        get() = !isSearchFiltering &&
+        get() = !searchExpanded &&
+            !isSearchFiltering &&
             mainSection == MainSection.Home &&
             activeDetail == null &&
             !isNowPlayingCovering &&
@@ -611,8 +655,99 @@ internal fun rememberSonoraAppState(context: Context): SonoraAppState {
             state.persistEditedTags(pending.first, pending.second, false)
         }
     }
+    val importPlaylistLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val localTracks = state.visibleTracks
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val rawText = context.contentResolver.openInputStream(uri)
+                        ?.bufferedReader()
+                        ?.use { it.readText() }
+                        .orEmpty()
+                    val displayName = context.contentResolver.query(
+                        uri,
+                        arrayOf(OpenableColumns.DISPLAY_NAME),
+                        null,
+                        null,
+                        null,
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getString(0) else null
+                    }
+                    val playlistName = displayName
+                        ?.substringBeforeLast('.')
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: "Imported playlist"
+                    val entries = PlaylistTransfer.parsePlaylistText(rawText)
+                    val matched = PlaylistTransfer.matchLocalTracks(entries, localTracks)
+                    if (matched.isEmpty()) {
+                        Triple<String, Int, Int>(playlistName, 0, entries.size)
+                    } else {
+                        val created = createPlaylist(dataDir, playlistName)
+                        if (created != null) {
+                            addTracksToPlaylist(
+                                dataDir,
+                                created.id,
+                                matched.map { it.contentUri.toString() },
+                            )
+                        }
+                        Triple(created?.name ?: playlistName, matched.size, entries.size)
+                    }
+                }
+            }
+            result.onSuccess { (name, matchedCount, totalCount) ->
+                if (matchedCount == 0) {
+                    Toast.makeText(context, state.s5.importNoMatchesToast, Toast.LENGTH_SHORT).show()
+                } else {
+                    state.refreshPlaylists()
+                    Toast.makeText(
+                        context,
+                        state.s5.importedPlaylistToast(name, matchedCount, totalCount),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }.onFailure { err ->
+                Toast.makeText(
+                    context,
+                    err.localizedMessage ?: state.s5.importNoMatchesToast,
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+    val exportPlaylistLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("audio/x-mpegurl"),
+    ) { uri ->
+        val pending = state.pendingExportPlaylist
+        state.pendingExportPlaylist = null
+        if (uri == null || pending == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    val content = PlaylistTransfer.exportToM3u8(pending.first.name, pending.second)
+                    context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { writer ->
+                        writer.write(content)
+                    } ?: error("Cannot open output file")
+                }
+            }
+            outcome.onSuccess {
+                Toast.makeText(context, state.s5.exportedPlaylistToast, Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                Toast.makeText(
+                    context,
+                    err.localizedMessage ?: "Export failed",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
     state.onLaunchPermissions = { perms -> permissionsLauncher.launch(perms) }
     state.onLaunchWriteRequest = { req -> writeRequestLauncher.launch(req) }
+    state.onLaunchImportPlaylist = { importPlaylistLauncher.launch(arrayOf("*/*")) }
+    state.onLaunchExportPlaylist = { suggestedName -> exportPlaylistLauncher.launch(suggestedName) }
 
     return state
 }

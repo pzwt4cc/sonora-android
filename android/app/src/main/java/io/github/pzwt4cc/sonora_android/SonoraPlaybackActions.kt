@@ -523,6 +523,33 @@ internal fun SonoraAppState.addToQueueLocal(track: LocalTrack) {
     Toast.makeText(context, strings.addedToQueueToast(track.title), Toast.LENGTH_SHORT).show()
 }
 
+internal fun SonoraAppState.playNextLocalBatch(tracks: List<LocalTrack>) {
+    if (tracks.isEmpty()) return
+    val mc = controller ?: return
+    if (activeRemoteQueue.isNotEmpty() || mc.mediaItemCount == 0) {
+        playQueue(tracks, 0)
+        Toast.makeText(context, s5.addedCountToQueue(tracks.size), Toast.LENGTH_SHORT).show()
+        return
+    }
+    val insertIdx = (mc.currentMediaItemIndex + 1).coerceIn(0, mc.mediaItemCount)
+    mc.addMediaItems(insertIdx, tracks.map { it.toMediaItem() })
+    localQueueVersionState.intValue++
+    Toast.makeText(context, s5.addedCountToQueue(tracks.size), Toast.LENGTH_SHORT).show()
+}
+
+internal fun SonoraAppState.addToQueueLocalBatch(tracks: List<LocalTrack>) {
+    if (tracks.isEmpty()) return
+    val mc = controller ?: return
+    if (activeRemoteQueue.isNotEmpty() || mc.mediaItemCount == 0) {
+        playQueue(tracks, 0)
+        Toast.makeText(context, s5.addedCountToQueue(tracks.size), Toast.LENGTH_SHORT).show()
+        return
+    }
+    mc.addMediaItems(tracks.map { it.toMediaItem() })
+    localQueueVersionState.intValue++
+    Toast.makeText(context, s5.addedCountToQueue(tracks.size), Toast.LENGTH_SHORT).show()
+}
+
 internal fun SonoraAppState.playNextRemote(track: RemoteTrack) {
     if (activeRemoteQueue.isEmpty() || activeRemoteIndex !in activeRemoteQueue.indices) {
         playRemoteTrack(listOf(track), 0)
@@ -543,6 +570,32 @@ internal fun SonoraAppState.addToQueueRemote(track: RemoteTrack) {
     activeRemoteQueue = activeRemoteQueue + track
     remoteBaseQueue = remoteBaseQueue + track
     Toast.makeText(context, strings.addedToQueueToast(track.title), Toast.LENGTH_SHORT).show()
+}
+
+internal fun SonoraAppState.playNextRemoteBatch(tracks: List<RemoteTrack>) {
+    if (tracks.isEmpty()) return
+    if (activeRemoteQueue.isEmpty() || activeRemoteIndex !in activeRemoteQueue.indices) {
+        playRemoteTrack(tracks, 0)
+        Toast.makeText(context, s5.addedCountToQueue(tracks.size), Toast.LENGTH_SHORT).show()
+        return
+    }
+    val insertIdx = (activeRemoteIndex + 1).coerceIn(0, activeRemoteQueue.size)
+    val updated = activeRemoteQueue.toMutableList().apply { addAll(insertIdx, tracks) }
+    activeRemoteQueue = updated
+    remoteBaseQueue = remoteBaseQueue + tracks
+    Toast.makeText(context, s5.addedCountToQueue(tracks.size), Toast.LENGTH_SHORT).show()
+}
+
+internal fun SonoraAppState.addToQueueRemoteBatch(tracks: List<RemoteTrack>) {
+    if (tracks.isEmpty()) return
+    if (activeRemoteQueue.isEmpty() || activeRemoteIndex !in activeRemoteQueue.indices) {
+        playRemoteTrack(tracks, 0)
+        Toast.makeText(context, s5.addedCountToQueue(tracks.size), Toast.LENGTH_SHORT).show()
+        return
+    }
+    activeRemoteQueue = activeRemoteQueue + tracks
+    remoteBaseQueue = remoteBaseQueue + tracks
+    Toast.makeText(context, s5.addedCountToQueue(tracks.size), Toast.LENGTH_SHORT).show()
 }
 
 internal fun SonoraAppState.startRadioFromRemote(track: RemoteTrack) {

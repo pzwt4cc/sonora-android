@@ -471,6 +471,8 @@ internal fun NowPlayingScreen(
     onToggleFavorite: (() -> Unit)? = null,
     onArtistClick: (() -> Unit)? = null,
     onAlbumClick: (() -> Unit)? = null,
+    onCoverClick: ((Any) -> Unit)? = null,
+    onViewTrackDetails: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -886,6 +888,27 @@ internal fun NowPlayingScreen(
                         }
                     }
 
+                    if (onViewTrackDetails != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = onViewTrackDetails,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_sonora_info),
+                                contentDescription = null,
+                                tint = SonoraTextSecondary,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
+
                     Box(
                         modifier = Modifier
                             .size(38.dp)
@@ -972,6 +995,16 @@ internal fun NowPlayingScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .aspectRatio(1f)
+                                        .then(
+                                            if (onCoverClick != null && state.artworkUri != null) {
+                                                Modifier.clickable(
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null,
+                                                ) { onCoverClick(state.artworkUri) }
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
                                         .onGloballyPositioned { coords ->
                                             coverSlotHolder.rect = coords.boundsInRoot().translate(0f, -dragYHolder.value)
                                         },
