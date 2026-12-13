@@ -36,6 +36,7 @@ import io.github.pzwt4cc.sonora_android.data.LocalTrack
 import io.github.pzwt4cc.sonora_android.data.OfflineDownloadsStore
 import io.github.pzwt4cc.sonora_android.data.PlayHistoryEntry
 import io.github.pzwt4cc.sonora_android.data.PlaylistTransfer
+import io.github.pzwt4cc.sonora_android.data.RadioStationItem
 import io.github.pzwt4cc.sonora_android.data.SmartPlaylist
 import io.github.pzwt4cc.sonora_android.data.remoteAlbumPinKey
 import io.github.pzwt4cc.sonora_android.data.remotePlaylistPinKey
@@ -88,10 +89,12 @@ import uniffi.sonora_ffi.EqStateSnapshot
 import uniffi.sonora_ffi.PlaylistRecord
 import uniffi.sonora_ffi.ProviderSessionSummary
 import uniffi.sonora_ffi.RemoteAlbum
+import uniffi.sonora_ffi.RemoteGenre
 import uniffi.sonora_ffi.RemotePlaylist
 import uniffi.sonora_ffi.RemoteSearchResults
 import uniffi.sonora_ffi.RemoteTrack
 import uniffi.sonora_ffi.ScrobbleTrackInput
+import uniffi.sonora_ffi.ServerSmartPlaylist
 import uniffi.sonora_ffi.SponsorBlockSegment
 import uniffi.sonora_ffi.addTracksToPlaylist
 import uniffi.sonora_ffi.createPlaylist
@@ -103,6 +106,9 @@ internal sealed interface PendingPlaylistDelete {
         override val name: String get() = playlist.name
     }
     data class Smart(val playlist: SmartPlaylist) : PendingPlaylistDelete {
+        override val name: String get() = playlist.name
+    }
+    data class ServerSmart(val playlist: ServerSmartPlaylist) : PendingPlaylistDelete {
         override val name: String get() = playlist.name
     }
 }
@@ -165,6 +171,18 @@ internal class SonoraAppState(
     var showSleepTimerDialog by mutableStateOf(false)
     var showOutputPicker by mutableStateOf(false)
     var showDownloadsManager by mutableStateOf(false)
+    var showRadioOverlay by mutableStateOf(false)
+    var showLogsDialog by mutableStateOf(false)
+    var showSubsonicFoldersDialog by mutableStateOf(false)
+    var accountsRefreshNonce by mutableIntStateOf(0)
+    var radioRefreshNonce by mutableIntStateOf(0)
+    var serverSmartRefreshNonce by mutableIntStateOf(0)
+    var radioStations by mutableStateOf<List<RadioStationItem>>(emptyList())
+    var remoteGenres by mutableStateOf<List<RemoteGenre>>(emptyList())
+    var serverSmartPlaylists by mutableStateOf<List<ServerSmartPlaylist>>(emptyList())
+    var serverSmartSupported by mutableStateOf(false)
+    var editingServerSmartPlaylist by mutableStateOf<ServerSmartPlaylist?>(null)
+    var showServerSmartEditor by mutableStateOf(false)
     var eqEnabled by mutableStateOf(false)
     var showNowPlaying by mutableStateOf(false)
     var nowPlayingTab by mutableStateOf(NowPlayingTab.Artwork)
@@ -577,6 +595,7 @@ internal class SonoraAppState(
             !showSettings &&
             !showPlayHistory &&
             !showDownloadsManager &&
+            !showRadioOverlay &&
             !showEqualizer &&
             !showAccountScreen &&
             authTargetProvider == null

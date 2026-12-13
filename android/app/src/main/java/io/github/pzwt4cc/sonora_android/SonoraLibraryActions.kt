@@ -8,11 +8,16 @@ import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.result.IntentSenderRequest
 import androidx.core.content.ContextCompat
+import io.github.pzwt4cc.sonora_android.data.AppLogger
 import io.github.pzwt4cc.sonora_android.data.AppUpdateStatus
 import io.github.pzwt4cc.sonora_android.data.LocalTrack
 import io.github.pzwt4cc.sonora_android.data.OfflineDownloadsStore
 import io.github.pzwt4cc.sonora_android.data.PinnedPlaylistsStore
+import io.github.pzwt4cc.sonora_android.data.RadioStationItem
+import io.github.pzwt4cc.sonora_android.data.RadioStationsStore
 import io.github.pzwt4cc.sonora_android.data.SearchHistoryStore
+import io.github.pzwt4cc.sonora_android.data.SmartPlaylist
+import io.github.pzwt4cc.sonora_android.data.SmartPlaylistsStore
 import io.github.pzwt4cc.sonora_android.data.cachedAvailableUpdate
 import io.github.pzwt4cc.sonora_android.data.cachedReleaseApk
 import io.github.pzwt4cc.sonora_android.data.checkLatestRelease
@@ -39,14 +44,22 @@ import uniffi.sonora_ffi.RemoteAlbum
 import uniffi.sonora_ffi.RemoteArtist
 import uniffi.sonora_ffi.RemotePlaylist
 import uniffi.sonora_ffi.RemoteTrack
+import uniffi.sonora_ffi.ServerSmartPlaylist
 import uniffi.sonora_ffi.addTrackToRemotePlaylist
+import uniffi.sonora_ffi.createRadioStation
+import uniffi.sonora_ffi.deleteProviderSession
+import uniffi.sonora_ffi.deleteRadioStation as ffiDeleteRadioStation
+import uniffi.sonora_ffi.deleteServerSmartPlaylist
 import uniffi.sonora_ffi.fetchProviderFavoriteIds
 import uniffi.sonora_ffi.fetchProviderPlaylistTracks
 import uniffi.sonora_ffi.getPlaylists
-import uniffi.sonora_ffi.deleteProviderSession
 import uniffi.sonora_ffi.getSignedInProviders
+import uniffi.sonora_ffi.removeProviderAccount
+import uniffi.sonora_ffi.saveServerSmartPlaylist
 import uniffi.sonora_ffi.searchProvider
 import uniffi.sonora_ffi.setProviderTrackFavorite
+import uniffi.sonora_ffi.switchProviderAccount
+import uniffi.sonora_ffi.updateRadioStation
 import uniffi.sonora_ffi.writeAudioTagsFd
 
 internal fun SonoraAppState.requestAllPlayerPermissionsNow() {
@@ -126,13 +139,14 @@ internal fun SonoraAppState.persistEditedTags(
 
 internal fun SonoraAppState.checkForUpdates(force: Boolean = true) {
     if (updateStatus is AppUpdateStatus.Checking || updateStatus is AppUpdateStatus.Downloading) return
+    val channel = settings.updateChannel
     if (!force && !shouldAutoCheckUpdates(context)) {
-        cachedAvailableUpdate(context, appVersion)?.let { updateStatus = it }
+        cachedAvailableUpdate(context, appVersion, channel = channel)?.let { updateStatus = it }
         return
     }
     updateStatus = AppUpdateStatus.Checking
     scope.launch {
-        val res = checkLatestRelease(appVersion)
+        val res = checkLatestRelease(appVersion, channel = channel)
         val resolved = if (res is AppUpdateStatus.Available) {
             val cached = cachedReleaseApk(context, res.release)
             if (cached != null) AppUpdateStatus.ReadyToInstall(res.release, cached) else res
@@ -560,6 +574,146 @@ internal fun SonoraAppState.signOutMusicProvider(option: MusicProviderOption) {
             runCatching { deleteProviderSession(dataDir, option.slug) }
         }
         refreshSignedInProviders()
+        accountsRefreshNonce++
+    }
+}
+
+internal fun SonoraAppState.switchProviderAccountAction(option: MusicProviderOption, accountId: String) {
+    scope.launch {
+        val ok = withContext(Dispatchers.IO) {
+            runCatching { switchProviderAccount(dataDir, option.slug, accountId) }.getOrDefault(false)
+        }
+        if (ok) {
+            refreshSignedInProviders()
+            accountsRefreshNonce++
+            if (option == activeProvider) {
+                remoteRefreshNonce++
+            } else {
+                selectMusicProvider(option)
+            }
+            if (option == MusicProviderOption.Subsonic) {
+                radioRefreshNonce++
+                serverSmartRefreshNonce++
+            }
+        }
+    }
+}
+
+internal fun SonoraAppState.removeProviderAccountAction(option: MusicProviderOption, accountId: String) {
+    scope.launch {
+        val remainingSessions = withContext(Dispatchers.IO) {
+            runCatching { removeProviderAccount(dataDir, option.slug, accountId) }
+            runCatching { getSignedInProviders(dataDir).associateBy { it.provider } }.getOrNull()
+        }
+        if (remainingSessions != null) {
+            providerSessions = remainingSessions
+            signedInProviders = remainingSessions.keys
+            if (option == activeProvider && option.slug !in remainingSessions) {
+                selectMusicProvider(MusicProviderOption.Offline)
+            } else if (option == activeProvider) {
+                remoteRefreshNonce++
+            }
+        } else {
+            refreshSignedInProviders()
+        }
+        accountsRefreshNonce++
+    }
+}
+
+internal fun SonoraAppState.saveRadioStation(
+    existing: RadioStationItem?,
+    name: String,
+    streamUrl: String,
+    homepageUrl: String?,
+    saveToServer: Boolean,
+) {
+    scope.launch {
+        val res = withContext(Dispatchers.IO) {
+            runCatching {
+                when {
+                    existing?.isServerStation == true -> {
+                        updateRadioStation(dataDir, "subsonic", existing.id, name, streamUrl, homepageUrl)
+                    }
+                    existing == null && saveToServer -> {
+                        createRadioStation(dataDir, "subsonic", name, streamUrl, homepageUrl)
+                    }
+                    else -> {
+                        RadioStationsStore.upsert(context, existing?.id, name, streamUrl, homepageUrl)
+                    }
+                }
+            }
+        }
+        res.onSuccess {
+            radioRefreshNonce++
+        }.onFailure { err ->
+            AppLogger.log("Radio", "Save failed: ${err.message}")
+            Toast.makeText(context, formatSonoraError(err, strings), Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+
+internal fun SonoraAppState.deleteRadioStation(station: RadioStationItem) {
+    scope.launch {
+        val res = withContext(Dispatchers.IO) {
+            runCatching {
+                if (station.isServerStation) {
+                    ffiDeleteRadioStation(dataDir, "subsonic", station.id)
+                } else {
+                    RadioStationsStore.delete(context, station.id)
+                }
+            }
+        }
+        res.onSuccess {
+            radioRefreshNonce++
+        }.onFailure { err ->
+            AppLogger.log("Radio", "Delete failed: ${err.message}")
+            Toast.makeText(context, formatSonoraError(err, strings), Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+
+internal fun SonoraAppState.saveServerSmartPlaylistAction(
+    existing: ServerSmartPlaylist?,
+    playlist: SmartPlaylist,
+) {
+    scope.launch {
+        val rulesJson = SmartPlaylistsStore.toNavidromeRulesJson(playlist)
+        val res = withContext(Dispatchers.IO) {
+            runCatching {
+                saveServerSmartPlaylist(
+                    dataDir = dataDir,
+                    provider = "subsonic",
+                    id = existing?.id,
+                    name = playlist.name,
+                    comment = existing?.comment.orEmpty(),
+                    public = existing?.public ?: false,
+                    rulesJson = rulesJson,
+                )
+            }
+        }
+        res.onSuccess {
+            serverSmartRefreshNonce++
+        }.onFailure { err ->
+            AppLogger.log("ServerSmart", "Save failed: ${err.message}")
+            Toast.makeText(context, formatSonoraError(err, strings), Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+
+internal fun SonoraAppState.deleteServerSmartPlaylistAction(playlist: ServerSmartPlaylist) {
+    scope.launch {
+        val res = withContext(Dispatchers.IO) {
+            runCatching { deleteServerSmartPlaylist(dataDir, "subsonic", playlist.id) }
+        }
+        res.onSuccess {
+            detailStack = detailStack.filterNot {
+                it is LibraryDetail.RemotePlaylist && it.playlist.id == playlist.id && it.playlist.provider == "subsonic"
+            }
+            serverSmartRefreshNonce++
+        }.onFailure { err ->
+            AppLogger.log("ServerSmart", "Delete failed: ${err.message}")
+            Toast.makeText(context, formatSonoraError(err, strings), Toast.LENGTH_SHORT).show()
+        }
     }
 }
 

@@ -8,9 +8,11 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import io.github.pzwt4cc.sonora_android.data.AppLogger
 import io.github.pzwt4cc.sonora_android.data.LocalTrack
 import io.github.pzwt4cc.sonora_android.data.OfflineDownloadsStore
 import io.github.pzwt4cc.sonora_android.data.PlayHistoryStore
+import io.github.pzwt4cc.sonora_android.data.RadioStationItem
 import io.github.pzwt4cc.sonora_android.player.PlaybackService
 import io.github.pzwt4cc.sonora_android.player.SonoraMediaCache
 import io.github.pzwt4cc.sonora_android.ui.formatSonoraError
@@ -136,12 +138,18 @@ internal suspend fun SonoraAppState.buildRemoteMediaItem(
                 PlaybackService.registerStreamHeaders(streamInfo.url, streamInfo.headers)
                 resolvedUri = Uri.parse(streamInfo.url)
                 resolvedMime = streamInfo.mimeType
-                customCacheKey = SonoraMediaCache.cacheKeyFor(
-                    track,
-                    settings.streamQuality,
-                    settings.subsonicFormat,
-                    settings.subsonicBitrate,
-                )
+                val isHls = streamInfo.mimeType?.equals("application/vnd.apple.mpegurl", ignoreCase = true) == true ||
+                    streamInfo.url.contains(".m3u8", ignoreCase = true)
+                customCacheKey = if (isHls) {
+                    null
+                } else {
+                    SonoraMediaCache.cacheKeyFor(
+                        track,
+                        settings.streamQuality,
+                        settings.subsonicFormat,
+                        settings.subsonicBitrate,
+                    )
+                }
                 lufs = streamInfo.loudnessLufs
                 peak = streamInfo.loudnessPeak
             } else if (cachedKey != null) {
@@ -624,4 +632,39 @@ internal fun SonoraAppState.startRadioFromRemote(track: RemoteTrack) {
             upNextTracks = station
         }
     }
+}
+
+internal fun SonoraAppState.playRadioStation(station: RadioStationItem) {
+    val mediaController = controller ?: return
+    val mediaId = "radio:${station.id}"
+    if (nowPlaying?.mediaId == mediaId && mediaController.mediaItemCount > 0) {
+        if (mediaController.isPlaying) {
+            mediaController.pause()
+        } else {
+            mediaController.play()
+        }
+        return
+    }
+    remotePlayJob?.cancel()
+    localQueueFillJob?.cancel()
+    resolvingRemoteTrackId = null
+    activeRemoteQueue = emptyList()
+    remoteBaseQueue = emptyList()
+    activeRemoteIndex = -1
+    upNextSeedId = null
+    upNextTracks = emptyList()
+    val metadata = MediaMetadata.Builder()
+        .setTitle(station.name)
+        .setArtist(s5.radioLiveBadge)
+        .build()
+    val item = MediaItem.Builder()
+        .setMediaId(mediaId)
+        .setUri(Uri.parse(station.streamUrl))
+        .setMediaMetadata(metadata)
+        .build()
+    AppLogger.log("Radio", "Playing ${station.name}")
+    mediaController.setMediaItem(item)
+    mediaController.prepare()
+    mediaController.play()
+    localQueueVersionState.intValue++
 }

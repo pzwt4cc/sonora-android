@@ -4,6 +4,7 @@ import android.content.Context
 import io.github.pzwt4cc.sonora_android.i18n.Stage4Strings
 import org.json.JSONArray
 import org.json.JSONObject
+import uniffi.sonora_ffi.ServerSmartPlaylist
 import java.util.UUID
 
 internal enum class SmartRuleField(val id: String) {
@@ -142,6 +143,82 @@ internal object SmartPlaylistsStore {
             }
         }
         return if (playlist.limit > 0) matched.take(playlist.limit) else matched
+    }
+
+    fun fromNavidrome(sp: ServerSmartPlaylist): SmartPlaylist {
+        val parsed = runCatching { JSONObject(sp.rulesJson) }.getOrNull()
+        val allArr = parsed?.optJSONArray("all")
+        val anyArr = parsed?.optJSONArray("any")
+        val matchAll = anyArr == null || allArr != null
+        val arr = allArr ?: anyArr ?: JSONArray()
+        val rules = buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val opKey = obj.keys().asSequence().firstOrNull() ?: continue
+                val op = when (opKey) {
+                    "contains" -> SmartRuleOp.Contains
+                    "is" -> SmartRuleOp.Equals
+                    "gt" -> SmartRuleOp.GreaterThan
+                    "lt" -> SmartRuleOp.LessThan
+                    else -> continue
+                }
+                val inner = obj.optJSONObject(opKey) ?: continue
+                val fieldKey = inner.keys().asSequence().firstOrNull() ?: continue
+                val field = when (fieldKey) {
+                    "title" -> SmartRuleField.Title
+                    "artist" -> SmartRuleField.Artist
+                    "album" -> SmartRuleField.Album
+                    "year" -> SmartRuleField.Year
+                    "duration" -> SmartRuleField.DurationSec
+                    "playcount" -> SmartRuleField.PlayCount
+                    else -> continue
+                }
+                val value = inner.opt(fieldKey)?.toString().orEmpty()
+                add(SmartPlaylistRule(field = field, op = op, value = value))
+            }
+        }
+        val limit = parsed?.optInt("limit", 0)?.coerceAtLeast(0) ?: 0
+        return SmartPlaylist(
+            id = sp.id,
+            name = sp.name,
+            matchAll = matchAll,
+            rules = rules.ifEmpty { listOf(SmartPlaylistRule()) },
+            limit = limit,
+        )
+    }
+
+    fun toNavidromeRulesJson(playlist: SmartPlaylist): String {
+        val arr = JSONArray()
+        playlist.rules.filter { it.value.trim().isNotEmpty() }.forEach { rule ->
+            val opKey = when (rule.op) {
+                SmartRuleOp.Contains -> "contains"
+                SmartRuleOp.Equals -> "is"
+                SmartRuleOp.GreaterThan -> "gt"
+                SmartRuleOp.LessThan -> "lt"
+            }
+            val fieldKey = when (rule.field) {
+                SmartRuleField.Title -> "title"
+                SmartRuleField.Artist -> "artist"
+                SmartRuleField.Album -> "album"
+                SmartRuleField.Year -> "year"
+                SmartRuleField.DurationSec -> "duration"
+                SmartRuleField.PlayCount -> "playcount"
+            }
+            val raw = rule.value.trim()
+            val inner = JSONObject()
+            if (rule.field.isNumeric) {
+                inner.put(fieldKey, raw.toLongOrNull() ?: 0L)
+            } else {
+                inner.put(fieldKey, raw)
+            }
+            arr.put(JSONObject().put(opKey, inner))
+        }
+        val root = JSONObject()
+        root.put(if (playlist.matchAll) "all" else "any", arr)
+        if (playlist.limit > 0) {
+            root.put("limit", playlist.limit)
+        }
+        return root.toString()
     }
 
     private fun matchesRule(rule: SmartPlaylistRule, track: LocalTrack, playCount: Int): Boolean {

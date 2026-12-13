@@ -161,8 +161,8 @@ internal val SonoraDanger: Color get() = SonoraThemeState.palette.danger
 
 internal val SonoraButtonShape = RoundedCornerShape(8.dp)
 
-internal val FAVORITE_PROVIDERS = setOf("youtube", "deezer", "tidal", "subsonic", "jellyfin", "plex")
-internal val LIBRARY_IS_FAVORITES_PROVIDERS = setOf("deezer", "tidal")
+internal val FAVORITE_PROVIDERS = setOf("youtube", "deezer", "tidal", "soundcloud", "subsonic", "jellyfin", "plex")
+internal val LIBRARY_IS_FAVORITES_PROVIDERS = setOf("deezer", "tidal", "soundcloud")
 
 internal fun favoriteTrackKey(provider: String, id: String): String = "$provider:$id"
 

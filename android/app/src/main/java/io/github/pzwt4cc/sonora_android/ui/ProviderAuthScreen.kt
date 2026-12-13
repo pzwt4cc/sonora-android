@@ -3,6 +3,7 @@ package io.github.pzwt4cc.sonora_android.ui
 import io.github.pzwt4cc.sonora_android.R
 import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
 import io.github.pzwt4cc.sonora_android.i18n.stage4StringsFor
+import io.github.pzwt4cc.sonora_android.i18n.stage5StringsFor
 
 import android.annotation.SuppressLint
 import android.content.Intent
@@ -134,6 +135,12 @@ internal fun clearSonoraWebViewData(webView: WebView? = null, providerSlug: Stri
                     "https://connect.deezer.com/",
                     "https://login.deezer.com/",
                 )
+                "soundcloud" -> listOf(
+                    "https://soundcloud.com/",
+                    "https://m.soundcloud.com/",
+                    "https://secure.soundcloud.com/",
+                    "https://api-v2.soundcloud.com/",
+                )
                 "youtube" -> listOf(
                     "https://music.youtube.com/",
                     "https://www.youtube.com/",
@@ -196,6 +203,19 @@ private fun hasDeezerArlCookie(cookieHeader: String?): Boolean {
             val name = raw.substring(0, idx).trim()
             val value = raw.substring(idx + 1).trim()
             name == "arl" && value.length >= 32
+        }
+}
+
+private fun hasSoundCloudOauthCookie(cookieHeader: String?): Boolean {
+    if (cookieHeader.isNullOrBlank()) return false
+    return cookieHeader
+        .split(';')
+        .any { raw ->
+            val idx = raw.indexOf('=')
+            if (idx <= 0) return@any false
+            val name = raw.substring(0, idx).trim()
+            val value = raw.substring(idx + 1).trim()
+            name == "oauth_token" && value.length >= 16
         }
 }
 
@@ -336,6 +356,10 @@ internal fun ProviderAuthScreen(
                     dataDir = dataDir,
                     onSuccess = onSuccess,
                 )
+                MusicProviderOption.SoundCloud -> SoundCloudWebSignInContent(
+                    dataDir = dataDir,
+                    onSuccess = onSuccess,
+                )
                 MusicProviderOption.Tidal,
                 MusicProviderOption.Plex -> ChallengeBrowserSignInContent(
                     provider = provider,
@@ -350,6 +374,243 @@ internal fun ProviderAuthScreen(
                 )
                 MusicProviderOption.Offline -> Unit
             }
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun SoundCloudWebSignInContent(
+    dataDir: String,
+    onSuccess: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    val s4 = remember(strings.localeTag) { stage4StringsFor(strings.localeTag) }
+    val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
+    val scope = rememberCoroutineScope()
+    val captured = remember { AtomicBoolean(false) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var pageProgress by remember { mutableIntStateOf(0) }
+    var isSaving by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var manualMode by remember { mutableStateOf(false) }
+    var manualToken by remember { mutableStateOf("") }
+
+    fun findOauthCookies(currentUrl: String? = null, flush: Boolean = false): String? {
+        val cm = runCatching { CookieManager.getInstance() }.getOrNull() ?: return null
+        if (flush) runCatching { cm.flush() }
+        val root = cm.getCookie("https://soundcloud.com/")
+        val mobile = cm.getCookie("https://m.soundcloud.com/")
+        val current = currentUrl?.takeIf { it.startsWith("https://") }?.let { cm.getCookie(it) }
+        return when {
+            hasSoundCloudOauthCookie(root) -> root
+            hasSoundCloudOauthCookie(mobile) -> mobile
+            hasSoundCloudOauthCookie(current) -> current
+            else -> null
+        }
+    }
+
+    fun submitToken(raw: String) {
+        if (isSaving || !captured.compareAndSet(false, true)) return
+        isSaving = true
+        errorMessage = null
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                saveCookieProviderSession(dataDir, "soundcloud", raw.trim())
+            }
+            if (res.ok) {
+                clearSonoraWebViewData(webViewRef, "soundcloud")
+                onSuccess()
+            } else {
+                captured.set(false)
+                isSaving = false
+                errorMessage = res.error ?: "Invalid SoundCloud session"
+            }
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isLifecycleStarted by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            isLifecycleStarted = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(manualMode, isLifecycleStarted) {
+        if (manualMode || !isLifecycleStarted) return@LaunchedEffect
+        while (isActive && !captured.get()) {
+            delay(500L)
+            findOauthCookies(webViewRef?.url)?.let { submitToken(it) }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            val view = webViewRef
+            webViewRef = null
+            clearSonoraWebViewData(view, "soundcloud")
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (isSaving) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().height(2.dp),
+                color = SonoraTextPrimary,
+                trackColor = SonoraMuted,
+            )
+            Text(
+                text = strings.providerAuthCapturing,
+                fontSize = 12.sp,
+                color = SonoraTextSecondary,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            )
+        } else if (!manualMode && pageProgress in 1..99) {
+            LinearProgressIndicator(
+                progress = { pageProgress / 100f },
+                modifier = Modifier.fillMaxWidth().height(2.dp),
+                color = SonoraTextPrimary,
+                trackColor = SonoraMuted,
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(SonoraPopover)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "oauth_token",
+                fontSize = 12.sp,
+                color = SonoraTextSecondary,
+            )
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = SonoraSurface,
+                border = BorderStroke(1.dp, SonoraBorder),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { manualMode = !manualMode },
+            ) {
+                Text(
+                    text = s4.loginConnectCookies,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = SonoraTextPrimary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+            }
+        }
+        HorizontalDivider(color = SonoraRowDivider, thickness = 1.dp)
+
+        errorMessage?.let { err ->
+            Text(
+                text = err,
+                fontSize = 12.sp,
+                color = SonoraDanger,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            )
+        }
+
+        if (manualMode) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = s5.soundCloudSignInHint,
+                    fontSize = 12.sp,
+                    color = SonoraTextSecondary,
+                )
+                OutlinedTextField(
+                    value = manualToken,
+                    onValueChange = { manualToken = it },
+                    label = { Text(s5.soundCloudTokenPlaceholder) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = SonoraSurface,
+                        unfocusedContainerColor = SonoraSurface,
+                        focusedBorderColor = SonoraTextPrimary,
+                        unfocusedBorderColor = SonoraBorder,
+                        focusedTextColor = SonoraTextPrimary,
+                        unfocusedTextColor = SonoraTextPrimary,
+                        cursorColor = SonoraTextPrimary,
+                        focusedLabelColor = SonoraTextSecondary,
+                        unfocusedLabelColor = SonoraTextMuted,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Surface(
+                    shape = RoundedCornerShape(7.dp),
+                    color = if (manualToken.trim().length >= 16 && !isSaving) SonoraTextPrimary else SonoraMuted,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .clickable(enabled = manualToken.trim().length >= 16 && !isSaving) {
+                            val trimmed = manualToken.trim()
+                            val payload = if ('=' in trimmed) trimmed else "oauth_token=$trimmed"
+                            submitToken(payload)
+                        },
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = if (isSaving) strings.providerConnectingStatus else strings.providerConnectAction,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (manualToken.trim().length >= 16 && !isSaving) SonoraBg else SonoraTextSecondary,
+                        )
+                    }
+                }
+            }
+        } else {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    clearSonoraWebViewData(providerSlug = "soundcloud")
+                    WebView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                        CookieManager.getInstance().setAcceptCookie(true)
+                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.cacheMode = WebSettings.LOAD_DEFAULT
+                        settings.userAgentString = settings.userAgentString.replace("; wv)", ")")
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                pageProgress = newProgress
+                            }
+                        }
+                        webViewClient = object : WebViewClient() {
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                findOauthCookies(url, flush = true)?.let { submitToken(it) }
+                            }
+                        }
+                        webViewRef = this
+                        loadUrl("https://soundcloud.com/signin")
+                    }
+                },
+                onRelease = { view ->
+                    if (webViewRef === view) webViewRef = null
+                    view.stopLoading()
+                    view.destroy()
+                },
+            )
         }
     }
 }
@@ -1241,6 +1502,7 @@ private fun ServerCredentialsContent(
                                                 username = username,
                                                 token = token,
                                                 salt = salt,
+                                                password = password,
                                             )
                                         }
                                         else -> null

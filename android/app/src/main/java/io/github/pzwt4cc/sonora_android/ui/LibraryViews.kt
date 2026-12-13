@@ -33,6 +33,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items as lazyRowItems
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -115,6 +117,7 @@ internal sealed interface LibraryDetail {
     data class RemotePlaylist(val playlist: uniffi.sonora_ffi.RemotePlaylist) : LibraryDetail
     data class RemoteAlbum(val album: uniffi.sonora_ffi.RemoteAlbum) : LibraryDetail
     data class RemoteArtist(val artist: uniffi.sonora_ffi.RemoteArtist) : LibraryDetail
+    data class RemoteGenre(val genre: uniffi.sonora_ffi.RemoteGenre) : LibraryDetail
     data class LocalSong(val track: LocalTrack) : LibraryDetail
     data class RemoteSong(val track: RemoteTrack) : LibraryDetail
 }
@@ -1969,6 +1972,8 @@ internal fun RemoteArtistDetailView(
     var errorMessage by remember(artist.id) { mutableStateOf<String?>(null) }
     var reloadNonce by remember(artist.id) { mutableIntStateOf(0) }
     var showFullBio by remember(artist.id) { mutableStateOf(false) }
+    var releaseFilter by remember(artist.id) { mutableStateOf("all") }
+    val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
 
     LaunchedEffect(dataDir, artist.provider, artist.id, reloadNonce) {
         loading = true
@@ -2189,22 +2194,60 @@ internal fun RemoteArtistDetailView(
                     }
 
                     if (albums.isNotEmpty()) {
-                        item(key = "artist_albums_header") {
-                            Text(
-                                text = strings.libraryTabAlbums,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = SonoraTextPrimary,
-                                modifier = Modifier.padding(
-                                    start = 14.dp,
-                                    end = 14.dp,
-                                    top = 18.dp,
-                                    bottom = 10.dp,
-                                ),
-                            )
+                        val releaseKinds = albums.map { it.releaseType.lowercase().ifBlank { "album" } }.distinct()
+                        val filteredAlbums = if (releaseFilter == "all" || releaseKinds.size <= 1) {
+                            albums
+                        } else {
+                            albums.filter { it.releaseType.lowercase().ifBlank { "album" } == releaseFilter }
                         }
-                        val rows = albums.chunked(2)
-                        itemsIndexed(rows, key = { idx, _ -> "ar_alb_row_$idx" }) { _, rowAlbums ->
+                        item(key = "artist_albums_header") {
+                            Column(
+                                modifier = Modifier.padding(top = 18.dp, bottom = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = strings.libraryTabAlbums,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = SonoraTextPrimary,
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                )
+                                if (releaseKinds.size > 1) {
+                                    val filterOptions = buildList {
+                                        add("all" to s5.releaseFilterAll)
+                                        if ("album" in releaseKinds) add("album" to s5.releaseFilterAlbums)
+                                        if ("single" in releaseKinds) add("single" to s5.releaseFilterSingles)
+                                        if ("ep" in releaseKinds) add("ep" to s5.releaseFilterEps)
+                                    }
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 14.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        lazyRowItems(filterOptions, key = { it.first }) { (key, label) ->
+                                            val active = releaseFilter == key
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = if (active) SonoraPrimary else SonoraSurface,
+                                                border = BorderStroke(1.dp, if (active) SonoraPrimary else SonoraBorder),
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable { releaseFilter = key },
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                                    color = if (active) SonoraOnPrimary else SonoraTextSecondary,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        val rows = filteredAlbums.chunked(2)
+                        itemsIndexed(rows, key = { idx, _ -> "ar_alb_row_${releaseFilter}_$idx" }) { _, rowAlbums ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()

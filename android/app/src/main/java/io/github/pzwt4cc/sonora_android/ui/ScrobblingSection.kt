@@ -166,6 +166,7 @@ internal fun ScrobblingSection(
             "youtube" to "YouTube Music",
             "tidal" to "TIDAL",
             "deezer" to "Deezer",
+            "soundcloud" to "SoundCloud",
             "subsonic" to "Subsonic",
             "jellyfin" to "Jellyfin",
             "plex" to "Plex",

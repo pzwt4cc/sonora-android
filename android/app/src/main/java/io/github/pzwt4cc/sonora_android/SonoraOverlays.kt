@@ -95,6 +95,8 @@ internal fun SonoraOverlays(state: SonoraAppState) {
             },
             onOpenDownloadsManager = { state.showDownloadsManager = true },
             discoveredFolders = state.discoveredFolders,
+            onOpenRadio = { state.showRadioOverlay = true },
+            onOpenLogs = { state.showLogsDialog = true },
         )
     }
 
@@ -104,12 +106,17 @@ internal fun SonoraOverlays(state: SonoraAppState) {
         exit = slideOutVertically(targetOffsetY = { it / 6 }) + fadeOut(),
     ) {
         AccountScreen(
+            dataDir = dataDir,
             activeProvider = state.activeProvider,
             sessions = state.providerSessions,
+            accountsRefreshNonce = state.accountsRefreshNonce,
             onBack = { state.showAccountScreen = false },
             onSelectProvider = { option -> state.selectMusicProvider(option) },
             onSignInProvider = { option -> state.authTargetProvider = option },
             onSignOutProvider = { option -> state.signOutMusicProvider(option) },
+            onSwitchAccount = state::switchProviderAccountAction,
+            onRemoveAccount = state::removeProviderAccountAction,
+            onOpenSubsonicFolders = { state.showSubsonicFoldersDialog = true },
         )
     }
 
@@ -126,6 +133,8 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                     state.authTargetProvider = null
                     state.selectMusicProvider(target)
                     state.refreshSignedInProviders()
+                    state.accountsRefreshNonce++
+                    state.remoteRefreshNonce++
                 },
                 onCancel = {
                     state.authTargetProvider = null
@@ -168,13 +177,14 @@ internal fun SonoraOverlays(state: SonoraAppState) {
 
     if (state.isNowPlayingMounted) {
         state.nowPlaying?.let { current ->
+            val isRadio = current.mediaId.startsWith("radio:")
             val activeRemote = state.activeRemoteQueue.getOrNull(state.activeRemoteIndex)
-            val localTrack = if (activeRemote == null) {
+            val localTrack = if (activeRemote == null && !isRadio) {
                 state.trackById[current.mediaId] ?: state.trackByUri[current.mediaId]
             } else {
                 null
             }
-            val activeFavoriteRemote = activeRemote?.takeIf { it.provider in FAVORITE_PROVIDERS }
+            val activeFavoriteRemote = activeRemote?.takeIf { !isRadio && it.provider in FAVORITE_PROVIDERS }
             NowPlayingScreen(
                 state = current,
                 isPlaying = state.isPlaying,
@@ -188,9 +198,9 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                 keepScreenOn = state.settings.keepScreenOn,
                 coverTint = state.activeCoverTint,
                 trackId = activeRemote?.id ?: current.mediaId,
-                trackProvider = activeRemote?.provider ?: "offline",
+                trackProvider = if (isRadio) "radio" else (activeRemote?.provider ?: "offline"),
                 localContentUri = localTrack?.contentUri,
-                lyricsEnabled = state.settings.lyricsEnabled,
+                lyricsEnabled = state.settings.lyricsEnabled && !isRadio,
                 karaokeLyrics = state.settings.karaokeLyrics,
                 blurLyrics = state.settings.blurLyrics,
                 scrollPlainLyrics = state.settings.scrollPlainLyrics,
@@ -202,7 +212,7 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                 lyricsProviderOrder = state.settings.lyricsProviderOrder,
                 enabledLyricsProviders = state.settings.enabledLyricsProviders,
                 isOpen = state.showNowPlaying,
-                isObscured = state.showEqualizer || state.showDownloadsManager || state.showSettings || state.showPlayHistory || state.showAccountScreen || state.authTargetProvider != null || state.coverViewerModel != null,
+                isObscured = state.showEqualizer || state.showDownloadsManager || state.showRadioOverlay || state.showSettings || state.showPlayHistory || state.showAccountScreen || state.authTargetProvider != null || state.coverViewerModel != null,
                 expandProgressProvider = { state.playerExpandAnim.value },
                 miniArtBounds = state.miniPlayerArtBounds,
                 activeTab = state.nowPlayingTab,
@@ -317,10 +327,16 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                                     val moved = mutable.removeAt(fromIdx)
                                     mutable.add(toIdx, moved)
                                     state.activeRemoteQueue = mutable
+                                    if (!state.remoteShuffleEnabled) {
+                                        state.remoteBaseQueue = mutable
+                                    }
                                 }
                             } else {
-                                state.controller?.moveMediaItem(fromIdx, toIdx)
-                                state.localQueueVersionState.intValue++
+                                val mc = state.controller
+                                if (mc != null && fromIdx in 0 until mc.mediaItemCount && toIdx in 0 until mc.mediaItemCount && fromIdx != toIdx) {
+                                    mc.moveMediaItem(fromIdx, toIdx)
+                                    state.localQueueVersionState.intValue++
+                                }
                             }
                         },
                         onRemoveQueueItem = { idx ->
@@ -366,7 +382,7 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                 } else {
                     null
                 },
-                onArtistClick = if (current.artist.isNotBlank() && current.artist != "Unknown Artist") {
+                onArtistClick = if (!isRadio && current.artist.isNotBlank() && current.artist != "Unknown Artist") {
                     {
                         state.showNowPlaying = false
                         val remoteTrack = state.activeRemoteQueue.getOrNull(state.activeRemoteIndex)
@@ -380,7 +396,7 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                 } else {
                     null
                 },
-                onAlbumClick = if (current.album.isNotBlank()) {
+                onAlbumClick = if (!isRadio && current.album.isNotBlank()) {
                     {
                         state.showNowPlaying = false
                         val remoteTrack = state.activeRemoteQueue.getOrNull(state.activeRemoteIndex)
@@ -403,7 +419,7 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                     null
                 },
                 onCoverClick = { model -> state.coverViewerModel = model },
-                onViewTrackDetails = if (activeRemote != null || localTrack != null) {
+                onViewTrackDetails = if (!isRadio && (activeRemote != null || localTrack != null)) {
                     {
                         state.showNowPlaying = false
                         if (activeRemote != null) {
@@ -488,6 +504,23 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                 }
             },
             onDismiss = { state.showDownloadsManager = false },
+        )
+    }
+
+    AnimatedVisibility(
+        visible = state.showRadioOverlay,
+        enter = slideInVertically(initialOffsetY = { it / 6 }) + fadeIn(),
+        exit = slideOutVertically(targetOffsetY = { it / 6 }) + fadeOut(),
+    ) {
+        RadioStationsOverlay(
+            stations = state.radioStations,
+            currentMediaId = state.nowPlaying?.mediaId,
+            isPlaying = state.isPlaying,
+            subsonicSignedIn = "subsonic" in state.signedInProviders && state.canUseNetwork,
+            onPlayStation = state::playRadioStation,
+            onSaveStation = state::saveRadioStation,
+            onDeleteStation = state::deleteRadioStation,
+            onDismiss = { state.showRadioOverlay = false },
         )
     }
 

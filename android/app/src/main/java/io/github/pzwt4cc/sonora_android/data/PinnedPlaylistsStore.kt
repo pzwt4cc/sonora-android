@@ -105,6 +105,7 @@ internal object PinnedPlaylistsStore {
                             year = yearVal.takeIf { it > 0L }?.toUInt(),
                             artworkUrl = obj.optString("artworkUrl", "").takeIf { it.isNotBlank() },
                             provider = provider,
+                            releaseType = obj.optString("releaseType", "album").ifBlank { "album" },
                         ),
                     )
                 }
@@ -136,6 +137,7 @@ internal object PinnedPlaylistsStore {
                         put("year", al.year?.toLong() ?: -1L)
                         put("artworkUrl", al.artworkUrl.orEmpty())
                         put("provider", al.provider)
+                        put("releaseType", al.releaseType)
                     },
                 )
             }

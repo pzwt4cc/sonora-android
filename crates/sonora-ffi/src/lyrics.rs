@@ -25,7 +25,7 @@ use crate::provider::{
 };
 use crate::romanize;
 
-const LYRICS_CACHE_VERSION: u32 = 2;
+const LYRICS_CACHE_VERSION: u32 = 3;
 const LYRICS_CACHE_LIMIT: usize = 250;
 
 const LRCLIB_GET_URL: &str = "https://lrclib.net/api/get";
@@ -36,6 +36,10 @@ const LRCRED_SEARCH_URL: &str = "https://lrc.red/api/v1";
 const LRCRED_TRUST: u32 = 180;
 const LRCRED_CREDIT_NAME: &str = "lrc.red";
 const LRCRED_CREDIT_URL: &str = "https://lrc.red";
+const UNISON_NAME: &str = "Unison";
+const UNISON_URL: &str = "https://unison.betterlyrics.org/lyrics";
+const UNISON_SITE: &str = "https://unison.betterlyrics.org";
+const UNISON_TRUST: u32 = 120;
 const LRCRED_AGENT: &str = concat!(
     "sonora/",
     env!("CARGO_PKG_VERSION"),
@@ -95,6 +99,7 @@ const DEFAULT_PROVIDERS: &[&str] = &[
     "Plex",
     "YouTube Music",
     "Apple Music",
+    "Unison",
     "LrcLib",
     "Kugou",
     "NetEase",
@@ -165,6 +170,8 @@ struct Hit {
     artist: String,
     album: Option<String>,
     duration_secs: Option<u64>,
+    credit_name: Option<String>,
+    credit_url: Option<String>,
 }
 
 impl Hit {
@@ -199,10 +206,17 @@ impl Hit {
         if !already_romanized {
             romanize::apply(&mut self.lines);
         }
-        let (credit_name, credit_url) = if self.source == LRCRED_NAME {
+        let (credit_name, credit_url) = if self.credit_name.is_some() || self.credit_url.is_some() {
+            (self.credit_name, self.credit_url)
+        } else if self.source == LRCRED_NAME {
             (
                 Some(LRCRED_CREDIT_NAME.to_owned()),
                 Some(LRCRED_CREDIT_URL.to_owned()),
+            )
+        } else if self.source == UNISON_NAME {
+            (
+                Some(UNISON_NAME.to_owned()),
+                Some(UNISON_SITE.to_owned()),
             )
         } else {
             (None, None)
@@ -463,6 +477,7 @@ fn hit_from_cached(data: LyricsData, query: &Query<'_>) -> Hit {
         source,
         trust: match source {
             "Apple Music" => LRCRED_TRUST,
+            "Unison" => UNISON_TRUST,
             "Subsonic" | "Jellyfin" | "Plex" | "Local" => LOCAL_TRUST,
             "YouTube Music" => CATALOG_TRUST,
             _ => 0,
@@ -474,6 +489,8 @@ fn hit_from_cached(data: LyricsData, query: &Query<'_>) -> Hit {
         artist: query.artist.to_owned(),
         album: query.album.map(str::to_owned),
         duration_secs: (query.duration_secs > 0).then_some(query.duration_secs),
+        credit_name: data.credit_name,
+        credit_url: data.credit_url,
     }
 }
 
@@ -527,11 +544,187 @@ fn fetch_provider(name: &'static str, query: &Query<'_>) -> Vec<Hit> {
         "Plex" => fetch_plex(query),
         "YouTube Music" => fetch_youtube(query),
         "Apple Music" => fetch_lrcred(query),
+        "Unison" => fetch_unison(query),
         "LrcLib" => fetch_lrclib(query),
         "Kugou" => fetch_kugou(query),
         "NetEase" => fetch_netease(query),
         _ => Vec::new(),
     }
+}
+
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UnisonFound {
+    data: Option<UnisonAnswer>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UnisonAnswer {
+    video_id: Option<String>,
+    song: Option<String>,
+    artist: Option<String>,
+    album: Option<String>,
+    lyrics: Option<String>,
+    format: Option<String>,
+    submitter: Option<UnisonSubmitter>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UnisonSubmitter {
+    display_name: Option<String>,
+}
+
+fn fetch_unison(query: &Query<'_>) -> Vec<Hit> {
+    let Some(client) = http_client() else {
+        return Vec::new();
+    };
+    let mut named: Vec<(&str, String)> = vec![
+        ("song", query.title.to_owned()),
+        ("artist", query.artist.to_owned()),
+    ];
+    if query.duration_secs > 0 {
+        named.push(("duration", query.duration_secs.to_string()));
+    }
+    let provider_id_param: Option<(&str, String)> = match (query.track_provider, query.track_id) {
+        (Some("youtube"), Some(id)) if !id.is_empty() => Some(("v", id.to_owned())),
+        (Some("spotify"), Some(id)) if !id.is_empty() => Some(("spotify", id.to_owned())),
+        (Some("apple"), Some(id)) if !id.is_empty() => Some(("apple_music", id.to_owned())),
+        (Some("tidal"), Some(id)) if !id.is_empty() => Some(("tidal", id.to_owned())),
+        _ => None,
+    };
+
+    let mut params = named.clone();
+    let used_youtube_v = matches!(provider_id_param, Some(("v", _)));
+    if let Some((k, v)) = provider_id_param {
+        params.push((k, v));
+    }
+
+    let answer = match request_unison(client, &params) {
+        UnisonStatus::Found(a) => Some(a),
+        UnisonStatus::Pending => match request_unison(client, &named) {
+            UnisonStatus::Found(a) => Some(a),
+            _ => None,
+        },
+        UnisonStatus::Missing if used_youtube_v => match request_unison(client, &named) {
+            UnisonStatus::Found(a) => Some(a),
+            _ => None,
+        },
+        _ => None,
+    };
+
+    answer
+        .and_then(|ans| parse_unison_answer(ans, query))
+        .into_iter()
+        .collect()
+}
+
+enum UnisonStatus {
+    Found(UnisonAnswer),
+    Missing,
+    Pending,
+    Error,
+}
+
+fn request_unison(client: &reqwest::blocking::Client, params: &[(&str, String)]) -> UnisonStatus {
+    let Ok(resp) = client
+        .get(UNISON_URL)
+        .header("User-Agent", LRCRED_AGENT)
+        .timeout(Duration::from_secs(10))
+        .query(params)
+        .send()
+    else {
+        return UnisonStatus::Error;
+    };
+    match resp.status().as_u16() {
+        404 => UnisonStatus::Missing,
+        503 => UnisonStatus::Pending,
+        200..=299 => resp
+            .json::<UnisonFound>()
+            .ok()
+            .and_then(|f| f.data)
+            .map_or(UnisonStatus::Missing, UnisonStatus::Found),
+        _ => UnisonStatus::Error,
+    }
+}
+
+fn parse_unison_answer(ans: UnisonAnswer, query: &Query<'_>) -> Option<Hit> {
+    let raw = ans.lyrics.as_deref()?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let fmt = ans
+        .format
+        .as_deref()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let (lines, is_synced) = match fmt.as_str() {
+        "ttml" => {
+            if let Some((lines, synced, _)) = parse_ttml(raw)
+                && !lines.is_empty()
+            {
+                (lines, synced)
+            } else {
+                let plain = parse_plain(raw);
+                (plain, false)
+            }
+        }
+        "lrc" => {
+            let lrc = parse_lrc(raw);
+            if !lrc.is_empty() {
+                (lrc, true)
+            } else {
+                (parse_plain(raw), false)
+            }
+        }
+        _ => (parse_plain(raw), false),
+    };
+    if lines.is_empty() {
+        return None;
+    }
+    let video_id = ans
+        .video_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let credit_url = Some(match video_id {
+        Some(vid) => format!("{UNISON_SITE}/song/{vid}"),
+        None => UNISON_SITE.to_owned(),
+    });
+    let submitter = ans
+        .submitter
+        .and_then(|s| s.display_name)
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    let credit_name = Some(match submitter {
+        Some(name) => format!("{UNISON_NAME} · {name}"),
+        None => UNISON_NAME.to_owned(),
+    });
+    Some(Hit {
+        source: UNISON_NAME,
+        trust: UNISON_TRUST,
+        lines,
+        is_synced,
+        instrumental: false,
+        title: ans
+            .song
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| query.title.to_owned()),
+        artist: ans
+            .artist
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| query.artist.to_owned()),
+        album: ans
+            .album
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| query.album.map(str::to_owned)),
+        duration_secs: (query.duration_secs > 0).then_some(query.duration_secs),
+        credit_name,
+        credit_url,
+    })
 }
 
 fn read_local_fd(mut file: File, query: &Query<'_>) -> Option<Hit> {
@@ -643,6 +836,8 @@ fn local_hit(
         artist: query.artist.to_owned(),
         album: query.album.map(str::to_owned),
         duration_secs: (query.duration_secs > 0).then_some(query.duration_secs),
+        credit_name: None,
+        credit_url: None,
     }
 }
 
@@ -734,6 +929,7 @@ fn fetch_subsonic(query: &Query<'_>) -> Vec<Hit> {
         username,
         token,
         salt,
+        ..
     }) = load_session(data_dir, "subsonic")
     else {
         return Vec::new();
@@ -794,6 +990,8 @@ fn fetch_subsonic(query: &Query<'_>) -> Vec<Hit> {
                 artist: query.artist.to_owned(),
                 album: query.album.map(str::to_owned),
                 duration_secs: (query.duration_secs > 0).then_some(query.duration_secs),
+                credit_name: None,
+                credit_url: None,
             }];
         }
         let plain = parse_plain(trimmed);
@@ -808,6 +1006,8 @@ fn fetch_subsonic(query: &Query<'_>) -> Vec<Hit> {
                 artist: query.artist.to_owned(),
                 album: query.album.map(str::to_owned),
                 duration_secs: (query.duration_secs > 0).then_some(query.duration_secs),
+                credit_name: None,
+                credit_url: None,
             }];
         }
     }
@@ -970,6 +1170,8 @@ fn parse_subsonic_structured(entry: &Value, query: &Query<'_>) -> Option<Hit> {
                 artist: query.artist.to_owned(),
                 album: query.album.map(str::to_owned),
                 duration_secs: (query.duration_secs > 0).then_some(query.duration_secs),
+                credit_name: None,
+                credit_url: None,
             });
         }
     }
@@ -993,6 +1195,8 @@ fn parse_subsonic_structured(entry: &Value, query: &Query<'_>) -> Option<Hit> {
         artist: query.artist.to_owned(),
         album: query.album.map(str::to_owned),
         duration_secs: (query.duration_secs > 0).then_some(query.duration_secs),
+        credit_name: None,
+        credit_url: None,
     })
 }
 
@@ -1110,6 +1314,8 @@ fn fetch_jellyfin(query: &Query<'_>) -> Vec<Hit> {
                 artist: query.artist.to_owned(),
                 album: query.album.map(str::to_owned),
                 duration_secs: (query.duration_secs > 0).then_some(query.duration_secs),
+                credit_name: None,
+                credit_url: None,
             }];
         }
     }
@@ -1133,6 +1339,8 @@ fn fetch_jellyfin(query: &Query<'_>) -> Vec<Hit> {
         artist: query.artist.to_owned(),
         album: query.album.map(str::to_owned),
         duration_secs: (query.duration_secs > 0).then_some(query.duration_secs),
+        credit_name: None,
+        credit_url: None,
     }]
 }
 
@@ -1218,6 +1426,8 @@ fn fetch_plex(query: &Query<'_>) -> Vec<Hit> {
             artist: query.artist.to_owned(),
             album: query.album.map(str::to_owned),
             duration_secs: (query.duration_secs > 0).then_some(query.duration_secs),
+            credit_name: None,
+            credit_url: None,
         }];
     }
     let plain = parse_plain(text);
@@ -1234,6 +1444,8 @@ fn fetch_plex(query: &Query<'_>) -> Vec<Hit> {
         artist: query.artist.to_owned(),
         album: query.album.map(str::to_owned),
         duration_secs: (query.duration_secs > 0).then_some(query.duration_secs),
+        credit_name: None,
+        credit_url: None,
     }]
 }
 
@@ -1255,6 +1467,8 @@ fn fetch_youtube(query: &Query<'_>) -> Vec<Hit> {
             artist: query.artist.to_owned(),
             album: query.album.map(str::to_owned),
             duration_secs: (query.duration_secs > 0).then_some(query.duration_secs),
+            credit_name: None,
+            credit_url: None,
         }];
     }
 
@@ -1305,6 +1519,8 @@ fn fetch_youtube(query: &Query<'_>) -> Vec<Hit> {
                 artist: cand.2.clone(),
                 album: cand.3.clone(),
                 duration_secs: cand.4,
+                credit_name: None,
+                credit_url: None,
             };
             if matched(query, &probe) {
                 let sc = score_hit(query, &probe);
@@ -1574,6 +1790,8 @@ fn fetch_lrcred(query: &Query<'_>) -> Vec<Hit> {
         artist: best.artist_name.clone(),
         album: (!best.album_name.is_empty()).then(|| best.album_name.clone()),
         duration_secs: (best.duration > 0).then_some(best.duration),
+        credit_name: None,
+        credit_url: None,
     }]
 }
 
@@ -1705,6 +1923,8 @@ fn parse_lrclib_item(item: LrcLibItem, query: &Query<'_>) -> Option<Hit> {
             artist: item_artist,
             album: item.album_name,
             duration_secs: item_dur,
+            credit_name: None,
+            credit_url: None,
         });
     }
     if let Some(synced) = item.synced_lyrics.as_deref() {
@@ -1721,6 +1941,8 @@ fn parse_lrclib_item(item: LrcLibItem, query: &Query<'_>) -> Option<Hit> {
                 artist: item_artist,
                 album: item.album_name,
                 duration_secs: item_dur,
+                credit_name: None,
+                credit_url: None,
             });
         }
     }
@@ -1736,6 +1958,8 @@ fn parse_lrclib_item(item: LrcLibItem, query: &Query<'_>) -> Option<Hit> {
                 artist: item_artist,
                 album: item.album_name,
                 duration_secs: item_dur,
+                credit_name: None,
+                credit_url: None,
             });
         }
         let lines = parse_plain(plain);
@@ -1750,6 +1974,8 @@ fn parse_lrclib_item(item: LrcLibItem, query: &Query<'_>) -> Option<Hit> {
                 artist: item_artist,
                 album: item.album_name,
                 duration_secs: item_dur,
+                credit_name: None,
+                credit_url: None,
             });
         }
     }
@@ -1950,6 +2176,8 @@ fn parse_kugou_hit(song: &KugouSong, krc: &str, query_title: &str) -> Option<Hit
         artist: song.singer.clone(),
         album: (!song.album.is_empty()).then(|| song.album.clone()),
         duration_secs: (song.duration > 0).then_some(song.duration),
+        credit_name: None,
+        credit_url: None,
     })
 }
 
@@ -2173,6 +2401,8 @@ fn parse_netease_hit(song: &NetEaseSong, sheet: &NetEaseSheet) -> Option<Hit> {
             .join(", "),
         album: song.album.as_ref().and_then(|a| a.name.clone()),
         duration_secs: (song.duration > 0).then(|| (song.duration + 500) / 1000),
+        credit_name: None,
+        credit_url: None,
     })
 }
 
@@ -3993,6 +4223,8 @@ mod tests {
             artist: "Spiritbox".to_owned(),
             album: None,
             duration_secs: Some(263),
+            credit_name: None,
+            credit_url: None,
         };
         let worded = Hit {
             source: "Kugou",
@@ -4017,6 +4249,8 @@ mod tests {
             artist: "Spiritbox".to_owned(),
             album: None,
             duration_secs: Some(263),
+            credit_name: None,
+            credit_url: None,
         };
         let priority = vec!["LrcLib".to_owned(), "Kugou".to_owned()];
 
@@ -4059,6 +4293,8 @@ mod tests {
             artist: "YOASOBI".to_owned(),
             album: None,
             duration_secs: Some(260),
+            credit_name: None,
+            credit_url: None,
         };
         let data = hit.into_data();
         assert_eq!(data.lines[0].romanized.as_deref(), Some("konnichiwa sekai"));
@@ -4155,5 +4391,44 @@ mod tests {
         assert_eq!(lines[0].secondary_lines[0].words[0].text, "(Oh");
         assert_eq!(lines[0].secondary_lines[0].words[1].text, "yeah)");
         assert_eq!(lines[0].secondary_lines[1].text, "(Oh yeah)");
+    }
+
+    #[test]
+    fn unison_answer_parses_lrc_with_attribution_and_preserves_instrumental_gap() {
+        let query = Query {
+            title: "Explorer",
+            artist: "Justice",
+            album: None,
+            duration_secs: 240,
+            track_id: Some("Ugr4KKK_SqY"),
+            track_provider: Some("youtube"),
+            data_dir: None,
+        };
+        let found: UnisonFound = serde_json::from_str(
+            r#"{
+                "success": true,
+                "data": {
+                    "videoId": "Ugr4KKK_SqY",
+                    "song": "Explorer",
+                    "artist": "Justice",
+                    "lyrics": "[00:10.00]First line\n[00:14.00]\n[00:25.00]After break",
+                    "format": "lrc",
+                    "submitter": { "displayName": "omnyx" }
+                }
+            }"#,
+        )
+        .unwrap();
+        let hit = parse_unison_answer(found.data.unwrap(), &query).unwrap();
+        assert_eq!(hit.source, UNISON_NAME);
+        assert!(hit.is_synced);
+        assert_eq!(hit.lines.len(), 2);
+        assert_eq!(hit.lines[0].end_ms, Some(14_000));
+        assert_eq!(hit.lines[1].time_ms, 25_000);
+        let data = hit.into_data();
+        assert_eq!(data.credit_name.as_deref(), Some("Unison · omnyx"));
+        assert_eq!(
+            data.credit_url.as_deref(),
+            Some("https://unison.betterlyrics.org/song/Ugr4KKK_SqY")
+        );
     }
 }

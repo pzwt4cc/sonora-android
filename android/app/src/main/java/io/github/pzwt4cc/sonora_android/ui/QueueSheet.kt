@@ -16,7 +16,10 @@ import android.os.SystemClock
 import androidx.annotation.DrawableRes
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
 
@@ -25,7 +28,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -73,7 +78,13 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -104,6 +115,21 @@ internal fun QueueDeck(
     onAppendSimilarTrack: (RemoteTrack) -> Unit,
 ) {
     val strings = LocalAppStrings.current
+    val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
+    val density = LocalDensity.current
+    val rowStepPx = remember(density) { with(density) { 56.dp.toPx() } }
+    var draggingKey by remember { mutableStateOf<String?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    val latestMove by rememberUpdatedState(onMoveQueueItem)
+    val keyedItems = remember(upcomingItems) {
+        val counts = HashMap<String, Int>()
+        upcomingItems.map { item ->
+            val occ = (counts[item.id] ?: 0)
+            counts[item.id] = occ + 1
+            "upcoming_${item.id}_$occ" to item
+        }
+    }
+    val latestKeyedItems by rememberUpdatedState(keyedItems)
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -175,23 +201,84 @@ internal fun QueueDeck(
                 }
             } else {
                 itemsIndexed(
-                    upcomingItems,
-                    key = { idx, item -> "upcoming_${item.queueIndex}_${item.id}_$idx" },
+                    keyedItems,
+                    key = { _, pair -> pair.first },
                     contentType = { _, _ -> "queue_upcoming_row" },
-                ) { idx, item ->
+                ) { idx, (rowKey, item) ->
                     val canMoveUp = idx > 0
                     val canMoveDown = idx < upcomingItems.lastIndex
                     val prevIndex = if (canMoveUp) upcomingItems[idx - 1].queueIndex else item.queueIndex
                     val nextIndex = if (canMoveDown) upcomingItems[idx + 1].queueIndex else item.queueIndex
+                    val isDragging = draggingKey == rowKey
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .zIndex(if (isDragging) 1f else 0f)
+                            .graphicsLayer {
+                                if (isDragging) {
+                                    translationY = dragOffsetY
+                                    alpha = 0.94f
+                                }
+                            }
                             .clip(RoundedCornerShape(8.dp))
+                            .background(if (isDragging) SonoraSurface else Color.Transparent)
                             .clickable { onSelectQueueIndex(item.queueIndex) }
                             .padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (upcomingItems.size > 1) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 24.dp, height = 38.dp)
+                                    .semantics { contentDescription = s5.dragToReorderDesc }
+                                    .pointerInput(rowKey) {
+                                        detectDragGestures(
+                                            onDragStart = {
+                                                draggingKey = rowKey
+                                                dragOffsetY = 0f
+                                            },
+                                            onDragEnd = {
+                                                draggingKey = null
+                                                dragOffsetY = 0f
+                                            },
+                                            onDragCancel = {
+                                                draggingKey = null
+                                                dragOffsetY = 0f
+                                            },
+                                            onDrag = { change, dragAmount ->
+                                                change.consume()
+                                                dragOffsetY += dragAmount.y
+                                                val list = latestKeyedItems
+                                                val curIdx = list.indexOfFirst { it.first == rowKey }
+                                                if (curIdx >= 0) {
+                                                    if (dragOffsetY > rowStepPx * 0.6f && curIdx < list.lastIndex) {
+                                                        latestMove(list[curIdx].second.queueIndex, list[curIdx + 1].second.queueIndex)
+                                                        dragOffsetY -= rowStepPx
+                                                    } else if (dragOffsetY < -rowStepPx * 0.6f && curIdx > 0) {
+                                                        latestMove(list[curIdx].second.queueIndex, list[curIdx - 1].second.queueIndex)
+                                                        dragOffsetY += rowStepPx
+                                                    }
+                                                }
+                                            },
+                                        )
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                val dotColor = if (isDragging) SonoraPrimary else SonoraTextMuted
+                                Canvas(modifier = Modifier.size(width = 10.dp, height = 16.dp)) {
+                                    val r = 1.4.dp.toPx()
+                                    val xs = floatArrayOf(size.width * 0.28f, size.width * 0.72f)
+                                    val ys = floatArrayOf(size.height * 0.2f, size.height * 0.5f, size.height * 0.8f)
+                                    for (y in ys) {
+                                        for (x in xs) {
+                                            drawCircle(color = dotColor, radius = r, center = Offset(x, y))
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
                         AlbumArt(
                             uri = item.artworkUri,
                             modifier = Modifier.size(40.dp),
