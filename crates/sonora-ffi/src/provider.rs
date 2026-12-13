@@ -105,6 +105,60 @@ pub struct RemoteAlbum {
     pub year: Option<u32>,
     pub artwork_url: Option<String>,
     pub provider: String,
+    pub release_type: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct RemoteGenre {
+    pub id: String,
+    pub name: String,
+    pub artwork_url: Option<String>,
+    pub provider: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct RemoteGenreSection {
+    pub title: String,
+    pub tracks: Vec<RemoteTrack>,
+    pub albums: Vec<RemoteAlbum>,
+    pub playlists: Vec<RemotePlaylist>,
+    pub artists: Vec<RemoteArtist>,
+    pub genres: Vec<RemoteGenre>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct RemoteGenreDetail {
+    pub id: String,
+    pub name: String,
+    pub sections: Vec<RemoteGenreSection>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct RadioStationRecord {
+    pub id: String,
+    pub name: String,
+    pub stream_url: String,
+    pub homepage_url: Option<String>,
+    pub provider: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SubsonicMusicFolder {
+    pub id: String,
+    pub name: String,
+    pub supports_multi: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ServerSmartPlaylist {
+    pub id: String,
+    pub name: String,
+    pub comment: String,
+    pub public: bool,
+    pub song_count: u32,
+    pub rules_json: String,
+    pub synced: bool,
+    pub owned: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -206,8 +260,11 @@ pub(crate) fn fetch_provider_library_impl(
                 username,
                 token,
                 salt,
+                music_folder_ids,
+                ..
             },
-        ) => subsonic_library(client, &server, &username, &token, &salt),
+        ) => subsonic_library(client, &server, &username, &token, &salt, &music_folder_ids),
+        ("soundcloud", StoredSession::SoundCloud { .. }) => crate::soundcloud::soundcloud_library(data_dir),
         (
             "jellyfin",
             StoredSession::Jellyfin {
@@ -270,8 +327,10 @@ pub(crate) fn fetch_provider_playlists_impl(
                 username,
                 token,
                 salt,
+                ..
             },
         ) => subsonic_playlists(client, &server, &username, &token, &salt),
+        ("soundcloud", StoredSession::SoundCloud { .. }) => crate::soundcloud::soundcloud_playlists(data_dir),
         (
             "jellyfin",
             StoredSession::Jellyfin {
@@ -333,8 +392,12 @@ pub(crate) fn fetch_provider_playlist_tracks_impl(
                 username,
                 token,
                 salt,
+                ..
             },
         ) => subsonic_playlist_tracks(client, &server, &username, &token, &salt, playlist_id),
+        ("soundcloud", StoredSession::SoundCloud { .. }) => {
+            crate::soundcloud::soundcloud_playlist_tracks(data_dir, playlist_id)
+        }
         (
             "jellyfin",
             StoredSession::Jellyfin {
@@ -404,8 +467,13 @@ pub(crate) fn fetch_up_next_tracks_impl(
                 username,
                 token,
                 salt,
+                music_folder_ids,
+                ..
             },
-        ) => subsonic_radio(client, &server, &username, &token, &salt, tid),
+        ) => subsonic_radio(client, &server, &username, &token, &salt, &music_folder_ids, tid),
+        ("soundcloud", StoredSession::SoundCloud { .. }) => {
+            crate::soundcloud::soundcloud_radio(data_dir, tid)
+        }
         (
             "jellyfin",
             StoredSession::Jellyfin {
@@ -540,6 +608,7 @@ fn subsonic_radio(
     username: &str,
     token: &str,
     salt: &str,
+    music_folder_ids: &[String],
     track_id: &str,
 ) -> Result<Vec<RemoteTrack>, SonoraError> {
     let mut tracks: Vec<RemoteTrack> = subsonic_get_json(
@@ -566,6 +635,10 @@ fn subsonic_radio(
     .filter(|t| t.id != track_id)
     .collect();
     if tracks.is_empty() {
+        let mut extra: Vec<(&str, &str)> = vec![("size", "20")];
+        for fid in music_folder_ids {
+            extra.push(("musicFolderId", fid.as_str()));
+        }
         tracks = subsonic_get_json(
             client,
             server,
@@ -573,7 +646,7 @@ fn subsonic_radio(
             username,
             token,
             salt,
-            &[("size", "20")],
+            &extra,
         )
         .ok()
         .map(|b| {
@@ -738,8 +811,13 @@ pub(crate) fn search_provider_impl(
                 username,
                 token,
                 salt,
+                music_folder_ids,
+                ..
             },
-        ) => subsonic_search_all(client, &server, &username, &token, &salt, trimmed),
+        ) => subsonic_search_all(client, &server, &username, &token, &salt, &music_folder_ids, trimmed),
+        ("soundcloud", StoredSession::SoundCloud { .. }) => {
+            crate::soundcloud::soundcloud_search_all(data_dir, trimmed)
+        }
         (
             "jellyfin",
             StoredSession::Jellyfin {
@@ -811,8 +889,12 @@ pub(crate) fn fetch_provider_album_tracks_impl(
                 username,
                 token,
                 salt,
+                ..
             },
         ) => subsonic_album_tracks(client, &server, &username, &token, &salt, aid),
+        ("soundcloud", StoredSession::SoundCloud { .. }) => {
+            crate::soundcloud::soundcloud_album_tracks(data_dir, aid)
+        }
         (
             "jellyfin",
             StoredSession::Jellyfin {
@@ -884,8 +966,13 @@ pub(crate) fn fetch_provider_artist_detail_impl(
                 username,
                 token,
                 salt,
+                music_folder_ids,
+                ..
             },
-        ) => subsonic_artist_detail(client, &server, &username, &token, &salt, aid),
+        ) => subsonic_artist_detail(client, &server, &username, &token, &salt, &music_folder_ids, aid),
+        ("soundcloud", StoredSession::SoundCloud { .. }) => {
+            crate::soundcloud::soundcloud_artist_detail(data_dir, aid)
+        }
         (
             "jellyfin",
             StoredSession::Jellyfin {
@@ -959,8 +1046,12 @@ pub(crate) fn resolve_track_stream_impl(
                 username,
                 token,
                 salt,
+                ..
             },
         ) => subsonic_stream(&server, &username, &token, &salt, tid, transcode_format, transcode_bitrate),
+        ("soundcloud", StoredSession::SoundCloud { .. }) => {
+            crate::soundcloud::soundcloud_stream(data_dir, tid, stream_quality)
+        }
         (
             "jellyfin",
             StoredSession::Jellyfin {
@@ -1035,8 +1126,12 @@ pub(crate) fn fetch_provider_favorite_ids_impl(
                 username,
                 token,
                 salt,
+                ..
             },
         ) => subsonic_favorite_ids(client, &server, &username, &token, &salt),
+        ("soundcloud", StoredSession::SoundCloud { .. }) => {
+            crate::soundcloud::soundcloud_favorite_ids(data_dir)
+        }
         (
             "jellyfin",
             StoredSession::Jellyfin {
@@ -1121,6 +1216,7 @@ pub(crate) fn set_provider_track_favorite_impl(
                 username,
                 token,
                 salt,
+                ..
             },
         ) => {
             let endpoint = if liked { "star.view" } else { "unstar.view" };
@@ -1147,6 +1243,9 @@ pub(crate) fn set_provider_track_favorite_impl(
         ) => jellyfin_set_track_favorite(client, &server, &user_id, &token, &device_id, tid, liked),
         ("plex", StoredSession::Plex { token, .. }) => {
             plex_set_track_favorite(client, data_dir, &token, tid, liked)
+        }
+        ("soundcloud", StoredSession::SoundCloud { .. }) => {
+            crate::soundcloud::soundcloud_set_track_favorite(data_dir, tid, liked)
         }
         _ => Err(SonoraError::UnsupportedProvider {
             provider: provider.to_string(),
@@ -1245,6 +1344,7 @@ pub(crate) fn add_track_to_remote_playlist_impl(
                 username,
                 token,
                 salt,
+                ..
             },
         ) => {
             let body = subsonic_get_json(
@@ -1270,6 +1370,9 @@ pub(crate) fn add_track_to_remote_playlist_impl(
         ) => jellyfin_add_track_to_playlist(client, &server, &user_id, &token, &device_id, pid, tid),
         ("plex", StoredSession::Plex { token, .. }) => {
             plex_add_track_to_playlist(client, data_dir, &token, pid, tid)
+        }
+        ("soundcloud", StoredSession::SoundCloud { .. }) => {
+            crate::soundcloud::soundcloud_add_track_to_playlist(data_dir, pid, tid)
         }
         _ => Err(SonoraError::UnsupportedProvider {
             provider: provider.to_string(),
@@ -2327,6 +2430,7 @@ fn parse_yt_responsive_album(r: &Value) -> Option<RemoteAlbum> {
         .get(1)
         .and_then(|c| c.pointer("/musicResponsiveListItemFlexColumnRenderer/text/runs"));
     let (artist, year) = parse_yt_album_meta(runs, None);
+    let release_type = yt_release_type_from_runs(runs);
     let artwork_url = youtube_last_thumbnail(r, "/thumbnail/musicThumbnailRenderer/thumbnail/thumbnails");
     Some(RemoteAlbum {
         id: browse_id.to_string(),
@@ -2335,6 +2439,7 @@ fn parse_yt_responsive_album(r: &Value) -> Option<RemoteAlbum> {
         year,
         artwork_url,
         provider: "youtube".to_string(),
+        release_type,
     })
 }
 
@@ -2350,7 +2455,9 @@ fn parse_yt_two_row_album(r: &Value, default_artist: Option<&str>) -> Option<Rem
     if title.is_empty() {
         return None;
     }
-    let (artist, year) = parse_yt_album_meta(r.pointer("/subtitle/runs"), default_artist);
+    let sub_runs = r.pointer("/subtitle/runs");
+    let (artist, year) = parse_yt_album_meta(sub_runs, default_artist);
+    let release_type = yt_release_type_from_runs(sub_runs);
     let artwork_url =
         youtube_last_thumbnail(r, "/thumbnailRenderer/musicThumbnailRenderer/thumbnail/thumbnails");
     Some(RemoteAlbum {
@@ -2360,6 +2467,7 @@ fn parse_yt_two_row_album(r: &Value, default_artist: Option<&str>) -> Option<Rem
         year,
         artwork_url,
         provider: "youtube".to_string(),
+        release_type,
     })
 }
 
@@ -2573,7 +2681,19 @@ fn youtube_artist_detail(
     let mut carousels = Vec::new();
     collect_objects_by_key(&body, "musicCarouselShelfRenderer", &mut carousels);
     for carousel in carousels {
+        let shelf_title = extract_runs_text(
+            carousel.pointer("/header/musicCarouselShelfBasicHeaderRenderer/title/runs"),
+        )
+        .to_ascii_lowercase();
+        let before = albums.len();
         collect_youtube_albums(carousel, Some(&name), &mut albums, &mut seen_albums);
+        if shelf_title.contains("single") || shelf_title.contains("ep") {
+            for alb in &mut albums[before..] {
+                if alb.release_type == "album" {
+                    alb.release_type = "single".to_string();
+                }
+            }
+        }
     }
 
     Ok(RemoteArtistDetail {
@@ -4095,6 +4215,7 @@ fn parse_deezer_gw_appears_on(body: &Value) -> Vec<RemoteAlbum> {
             if !seen.insert((title.to_lowercase(), artist.to_lowercase())) {
                 return None;
             }
+            let release_type = deezer_release_type(item.get("TYPE").or_else(|| item.get("record_type")));
             Some(RemoteAlbum {
                 id,
                 title,
@@ -4102,6 +4223,7 @@ fn parse_deezer_gw_appears_on(body: &Value) -> Vec<RemoteAlbum> {
                 year,
                 artwork_url,
                 provider: "deezer".to_string(),
+                release_type,
             })
         })
         .collect()
@@ -4253,6 +4375,7 @@ fn parse_deezer_public_albums(body: &Value, fallback_artist: &str) -> Vec<Remote
                 .or_else(|| item.get("cover"))
                 .and_then(Value::as_str)
                 .map(str::to_string);
+            let release_type = deezer_release_type(item.get("record_type"));
             Some(RemoteAlbum {
                 id,
                 title,
@@ -4260,6 +4383,7 @@ fn parse_deezer_public_albums(body: &Value, fallback_artist: &str) -> Vec<Remote
                 year,
                 artwork_url,
                 provider: "deezer".to_string(),
+                release_type,
             })
         })
         .collect()
@@ -4696,6 +4820,13 @@ fn parse_tidal_albums(items: Option<&Value>) -> Vec<RemoteAlbum> {
                 .and_then(|d| d.get(..4))
                 .and_then(|y| y.parse::<u32>().ok());
             let artwork_url = tidal_image_url(album.get("cover").and_then(Value::as_str));
+            let release_type = match album.get("type").and_then(Value::as_str) {
+                Some("SINGLE") => "single",
+                Some("EP") => "ep",
+                Some("COMPILATION") => "compilation",
+                _ => "album",
+            }
+            .to_string();
             Some(RemoteAlbum {
                 id,
                 title,
@@ -4703,6 +4834,7 @@ fn parse_tidal_albums(items: Option<&Value>) -> Vec<RemoteAlbum> {
                 year,
                 artwork_url,
                 provider: "tidal".to_string(),
+                release_type,
             })
         })
         .collect()
@@ -4801,9 +4933,30 @@ fn tidal_artist_detail(
     let top_tracks = top_res
         .map(|b| parse_tidal_tracks(b.get("items"), false))
         .unwrap_or_default();
-    let albums = albums_res
+    let mut albums = albums_res
         .map(|b| parse_tidal_albums(b.get("items")))
         .unwrap_or_default();
+    if let Ok(singles_body) = tidal_get_json(
+        client,
+        token,
+        &format!("/artists/{artist_id}/albums"),
+        &[
+            ("countryCode", country_code),
+            ("filter", "EPSANDSINGLES"),
+            ("limit", "50"),
+        ],
+    ) {
+        let mut seen: std::collections::HashSet<String> =
+            albums.iter().map(|a| a.id.clone()).collect();
+        for mut item in parse_tidal_albums(singles_body.get("items")) {
+            if item.release_type == "album" {
+                item.release_type = "single".to_string();
+            }
+            if seen.insert(item.id.clone()) {
+                albums.push(item);
+            }
+        }
+    }
     let biography = bio_res
         .and_then(|b| b.get("text").and_then(Value::as_str).and_then(clean_biography_text));
     Ok(RemoteArtistDetail {
@@ -4885,25 +5038,21 @@ fn subsonic_library(
     username: &str,
     token: &str,
     salt: &str,
+    music_folder_ids: &[String],
 ) -> Result<Vec<RemoteTrack>, SonoraError> {
-    let body: Value = client
-        .get(format!("{server}/rest/getStarred2.view"))
-        .query(&[
-            ("u", username),
-            ("t", token),
-            ("s", salt),
-            ("v", "1.16.1"),
-            ("c", "sonora"),
-            ("f", "json"),
-        ])
-        .send()
-        .map_err(|e| SonoraError::Network {
-            reason: format!("Subsonic library request failed: {e}"),
-        })?
-        .json()
-        .map_err(|e| SonoraError::Parse {
-            reason: format!("Subsonic JSON error: {e}"),
-        })?;
+    let mut extra: Vec<(&str, &str)> = Vec::new();
+    for fid in music_folder_ids {
+        extra.push(("musicFolderId", fid.as_str()));
+    }
+    let body = subsonic_get_json(
+        client,
+        server,
+        "getStarred2.view",
+        username,
+        token,
+        salt,
+        &extra,
+    )?;
     let starred = parse_subsonic_songs(
         body.pointer("/subsonic-response/starred2/song"),
         server,
@@ -4914,7 +5063,7 @@ fn subsonic_library(
     if !starred.is_empty() {
         return Ok(starred);
     }
-    Ok(subsonic_search_all(client, server, username, token, salt, "")?.tracks)
+    Ok(subsonic_search_all(client, server, username, token, salt, music_folder_ids, "")?.tracks)
 }
 
 fn check_subsonic_response(body: &Value) -> Result<(), SonoraError> {
@@ -5091,10 +5240,20 @@ fn subsonic_search_all(
     username: &str,
     token: &str,
     salt: &str,
+    music_folder_ids: &[String],
     query: &str,
 ) -> Result<RemoteSearchResults, SonoraError> {
     let (search_res, playlists_res) = std::thread::scope(|s| {
         let s_h = s.spawn(|| {
+            let mut extra: Vec<(&str, &str)> = vec![
+                ("query", query),
+                ("songCount", "50"),
+                ("artistCount", "30"),
+                ("albumCount", "30"),
+            ];
+            for fid in music_folder_ids {
+                extra.push(("musicFolderId", fid.as_str()));
+            }
             subsonic_get_json(
                 client,
                 server,
@@ -5102,12 +5261,7 @@ fn subsonic_search_all(
                 username,
                 token,
                 salt,
-                &[
-                    ("query", query),
-                    ("songCount", "50"),
-                    ("artistCount", "30"),
-                    ("albumCount", "30"),
-                ],
+                &extra,
             )
         });
         let p_h = s.spawn(|| subsonic_playlists(client, server, username, token, salt));
@@ -5187,6 +5341,7 @@ fn parse_subsonic_albums(
                 salt,
                 item.get("coverArt").and_then(Value::as_str),
             );
+            let release_type = subsonic_release_type(item);
             Some(RemoteAlbum {
                 id,
                 title,
@@ -5194,6 +5349,7 @@ fn parse_subsonic_albums(
                 year,
                 artwork_url,
                 provider: "subsonic".to_string(),
+                release_type,
             })
         })
         .collect()
@@ -5270,6 +5426,7 @@ fn subsonic_artist_detail(
     username: &str,
     token: &str,
     salt: &str,
+    music_folder_ids: &[String],
     artist_id: &str,
 ) -> Result<RemoteArtistDetail, SonoraError> {
     let body = subsonic_get_json(
@@ -5331,7 +5488,7 @@ fn subsonic_artist_detail(
     })
     .unwrap_or_default();
     if top_tracks.is_empty() && !name.is_empty() {
-        top_tracks = subsonic_search_all(client, server, username, token, salt, &name)
+        top_tracks = subsonic_search_all(client, server, username, token, salt, music_folder_ids, &name)
             .map(|r| r.tracks)
             .unwrap_or_default();
     }
@@ -5535,6 +5692,12 @@ fn parse_jellyfin_albums(server: &str, items: Option<&Value>) -> Vec<RemoteAlbum
                 .and_then(Value::as_u64)
                 .and_then(|y| u32::try_from(y).ok());
             let artwork_url = Some(format!("{server}/Items/{id}/Images/Primary?maxWidth=300"));
+            let release_type = if item.get("IsCompilation").and_then(Value::as_bool) == Some(true) {
+                "compilation"
+            } else {
+                "album"
+            }
+            .to_string();
             Some(RemoteAlbum {
                 id,
                 title,
@@ -5542,6 +5705,7 @@ fn parse_jellyfin_albums(server: &str, items: Option<&Value>) -> Vec<RemoteAlbum
                 year,
                 artwork_url,
                 provider: "jellyfin".to_string(),
+                release_type,
             })
         })
         .collect()
@@ -6144,6 +6308,7 @@ fn parse_plex_albums(uri: &str, srv_token: &str, body: &Value) -> Vec<RemoteAlbu
                 year,
                 artwork_url,
                 provider: "plex".to_string(),
+                release_type: "album".to_string(),
             })
         })
         .collect()
@@ -7267,6 +7432,1067 @@ fn plex_stream(
     })
 }
 
+
+fn yt_release_type_from_runs(runs: Option<&Value>) -> String {
+    let text = extract_runs_text(runs).to_ascii_lowercase();
+    if text.starts_with("single") || text.contains("• single") {
+        "single".to_string()
+    } else if text.starts_with("ep") || text.contains("• ep") {
+        "ep".to_string()
+    } else {
+        "album".to_string()
+    }
+}
+
+fn deezer_release_type(val: Option<&Value>) -> String {
+    match val
+        .and_then(Value::as_str)
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("single") => "single".to_string(),
+        Some("ep") => "ep".to_string(),
+        Some("compile") | Some("compilation") => "compilation".to_string(),
+        _ => "album".to_string(),
+    }
+}
+
+fn subsonic_release_type(item: &Value) -> String {
+    let mut tokens: Vec<String> = Vec::new();
+    if let Some(arr) = item.get("releaseTypes").and_then(Value::as_array) {
+        for v in arr {
+            if let Some(s) = v.as_str() {
+                for part in s.split([';', '/', ',', '\0']) {
+                    let t = part.trim().to_ascii_lowercase();
+                    if !t.is_empty() {
+                        tokens.push(t);
+                    }
+                }
+            }
+        }
+    }
+    if tokens.iter().any(|t| t == "ep") {
+        return "ep".to_string();
+    }
+    if tokens.iter().any(|t| t == "single") {
+        return "single".to_string();
+    }
+    if tokens.iter().any(|t| t == "compilation")
+        || item.get("isCompilation").and_then(Value::as_bool) == Some(true)
+    {
+        return "compilation".to_string();
+    }
+    "album".to_string()
+}
+
+pub(crate) fn fetch_provider_genres_impl(
+    data_dir: &str,
+    provider: &str,
+) -> Result<Vec<RemoteGenre>, SonoraError> {
+    let Some(session) = load_session(data_dir, provider) else {
+        return Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        });
+    };
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    match (provider, session) {
+        (
+            "tidal",
+            StoredSession::Tidal {
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            },
+        ) => {
+            let (token, _, cc) = tidal_valid_token(
+                client,
+                data_dir,
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            )?;
+            tidal_genres(client, &token, &cc)
+        }
+        ("soundcloud", StoredSession::SoundCloud { .. }) => {
+            crate::soundcloud::soundcloud_genres(data_dir)
+        }
+        _ => Ok(Vec::new()),
+    }
+}
+
+pub(crate) fn fetch_provider_genre_detail_impl(
+    data_dir: &str,
+    provider: &str,
+    genre_id: &str,
+) -> Result<RemoteGenreDetail, SonoraError> {
+    let gid = genre_id.trim();
+    if gid.is_empty() {
+        return Err(SonoraError::Parse {
+            reason: "empty genre id".to_string(),
+        });
+    }
+    let Some(session) = load_session(data_dir, provider) else {
+        return Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        });
+    };
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    match (provider, session) {
+        (
+            "tidal",
+            StoredSession::Tidal {
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            },
+        ) => {
+            let (token, _, cc) = tidal_valid_token(
+                client,
+                data_dir,
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            )?;
+            tidal_genre_detail(client, &token, &cc, gid)
+        }
+        ("soundcloud", StoredSession::SoundCloud { .. }) => {
+            crate::soundcloud::soundcloud_genre_detail(data_dir, gid)
+        }
+        _ => Err(SonoraError::UnsupportedProvider {
+            provider: provider.to_string(),
+        }),
+    }
+}
+
+fn tidal_genre_image_url(uuid: Option<&str>) -> Option<String> {
+    let raw = uuid?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "https://resources.tidal.com/images/{}/640x426.jpg",
+        raw.replace('-', "/")
+    ))
+}
+
+fn merge_tidal_genres(primary: Vec<RemoteGenre>, explore: Vec<RemoteGenre>) -> Vec<RemoteGenre> {
+    let mut out = Vec::new();
+    let mut seen_ids = std::collections::HashSet::new();
+    let mut seen_names = std::collections::HashSet::new();
+    let mut seen_paths = std::collections::HashSet::new();
+
+    for g in primary {
+        if seen_ids.insert(g.id.clone()) {
+            seen_names.insert(g.name.to_ascii_lowercase());
+            seen_paths.insert(g.id.to_ascii_lowercase());
+            out.push(g);
+        }
+    }
+    for g in explore {
+        let folded_name = g.name.to_ascii_lowercase();
+        let folded_path = g
+            .id
+            .to_ascii_lowercase()
+            .trim_start_matches("pages/")
+            .trim_start_matches("genre_")
+            .to_string();
+        if seen_names.contains(&folded_name) || seen_paths.contains(&folded_path) {
+            continue;
+        }
+        if seen_ids.insert(g.id.clone()) {
+            seen_names.insert(folded_name);
+            seen_paths.insert(folded_path);
+            out.push(g);
+        }
+    }
+    out
+}
+
+fn tidal_genres(
+    client: &reqwest::blocking::Client,
+    token: &str,
+    country_code: &str,
+) -> Result<Vec<RemoteGenre>, SonoraError> {
+    let (genres_res, explore_res) = std::thread::scope(|s| {
+        let g_h = s.spawn(|| {
+            tidal_get_json(
+                client,
+                token,
+                "/genres",
+                &[("countryCode", country_code)],
+            )
+        });
+        let e_h = s.spawn(|| {
+            tidal_get_json(
+                client,
+                token,
+                "/pages/explore",
+                &[("countryCode", country_code), ("deviceType", "BROWSER")],
+            )
+        });
+        (
+            g_h.join().unwrap_or_else(|_| {
+                Err(SonoraError::Network {
+                    reason: "tidal genres worker panicked".to_string(),
+                })
+            }),
+            e_h.join().ok().and_then(Result::ok),
+        )
+    });
+
+    let primary: Vec<RemoteGenre> = genres_res?
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let id = item.get("path").and_then(Value::as_str)?.trim().to_string();
+                    let name = item.get("name").and_then(Value::as_str)?.trim().to_string();
+                    if id.is_empty() || name.is_empty() {
+                        return None;
+                    }
+                    let artwork_url = tidal_genre_image_url(item.get("image").and_then(Value::as_str));
+                    Some(RemoteGenre {
+                        id,
+                        name,
+                        artwork_url,
+                        provider: "tidal".to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut explore = Vec::new();
+    if let Some(body) = explore_res
+        && let Some(rows) = body.get("rows").and_then(Value::as_array)
+    {
+        for row in rows {
+            let Some(modules) = row.get("modules").and_then(Value::as_array) else {
+                continue;
+            };
+            for module in modules {
+                let Some(items) = module
+                    .pointer("/pagedList/items")
+                    .and_then(Value::as_array)
+                else {
+                    continue;
+                };
+                for item in items {
+                    let Some(api_path) = item
+                        .get("apiPath")
+                        .and_then(Value::as_str)
+                        .map(|s| s.trim().trim_start_matches('/'))
+                        .filter(|s| s.starts_with("pages/"))
+                    else {
+                        continue;
+                    };
+                    let Some(title) = item
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    else {
+                        continue;
+                    };
+                    explore.push(RemoteGenre {
+                        id: api_path.to_string(),
+                        name: title.to_string(),
+                        artwork_url: None,
+                        provider: "tidal".to_string(),
+                    });
+                }
+            }
+        }
+    }
+
+    Ok(merge_tidal_genres(primary, explore))
+}
+
+fn tidal_genre_detail(
+    client: &reqwest::blocking::Client,
+    token: &str,
+    country_code: &str,
+    genre_id: &str,
+) -> Result<RemoteGenreDetail, SonoraError> {
+    if genre_id.starts_with("pages/") {
+        if genre_id.split('/').any(|seg| seg == "..") {
+            return Err(SonoraError::Parse {
+                reason: "invalid TIDAL page path".to_string(),
+            });
+        }
+        let body = tidal_get_json(
+            client,
+            token,
+            &format!("/{genre_id}"),
+            &[("countryCode", country_code), ("deviceType", "BROWSER")],
+        )?;
+        let page_title = body
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("Explore")
+            .to_string();
+        let mut sections = Vec::new();
+        if let Some(rows) = body.get("rows").and_then(Value::as_array) {
+            for row in rows {
+                let Some(modules) = row.get("modules").and_then(Value::as_array) else {
+                    continue;
+                };
+                for module in modules {
+                    let mtype = module.get("type").and_then(Value::as_str).unwrap_or("");
+                    let title = module
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&page_title)
+                        .to_string();
+                    let items_val = module.pointer("/pagedList/items");
+                    let Some(items) = items_val.and_then(Value::as_array) else {
+                        continue;
+                    };
+                    let mut genres = Vec::new();
+                    for item in items {
+                        if let Some(api_path) = item
+                            .get("apiPath")
+                            .and_then(Value::as_str)
+                            .map(|s| s.trim().trim_start_matches('/'))
+                            .filter(|s| s.starts_with("pages/"))
+                            && let Some(gtitle) = item
+                                .get("title")
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                        {
+                            genres.push(RemoteGenre {
+                                id: api_path.to_string(),
+                                name: gtitle.to_string(),
+                                artwork_url: None,
+                                provider: "tidal".to_string(),
+                            });
+                        }
+                    }
+                    if !genres.is_empty() {
+                        sections.push(RemoteGenreSection {
+                            title,
+                            tracks: Vec::new(),
+                            albums: Vec::new(),
+                            playlists: Vec::new(),
+                            artists: Vec::new(),
+                            genres,
+                        });
+                        continue;
+                    }
+                    let mut sec = RemoteGenreSection {
+                        title,
+                        tracks: Vec::new(),
+                        albums: Vec::new(),
+                        playlists: Vec::new(),
+                        artists: Vec::new(),
+                        genres: Vec::new(),
+                    };
+                    match mtype {
+                        "TRACK_LIST" => sec.tracks = parse_tidal_tracks(items_val, false),
+                        "ALBUM_LIST" => sec.albums = parse_tidal_albums(items_val),
+                        "PLAYLIST_LIST" => sec.playlists = parse_tidal_playlists(items_val, false),
+                        "ARTIST_LIST" => sec.artists = parse_tidal_artists(items_val),
+                        _ => {}
+                    }
+                    if !sec.tracks.is_empty()
+                        || !sec.albums.is_empty()
+                        || !sec.playlists.is_empty()
+                        || !sec.artists.is_empty()
+                    {
+                        sections.push(sec);
+                    }
+                }
+            }
+        }
+        return Ok(RemoteGenreDetail {
+            id: genre_id.to_string(),
+            name: page_title,
+            sections,
+        });
+    }
+
+    let (meta_res, pl_res, alb_res, tr_res) = std::thread::scope(|s| {
+        let m_h = s.spawn(|| {
+            tidal_get_json(
+                client,
+                token,
+                &format!("/genres/{genre_id}"),
+                &[("countryCode", country_code)],
+            )
+            .ok()
+        });
+        let p_h = s.spawn(|| {
+            tidal_get_json(
+                client,
+                token,
+                &format!("/genres/{genre_id}/playlists"),
+                &[("countryCode", country_code), ("limit", "50")],
+            )
+            .ok()
+        });
+        let a_h = s.spawn(|| {
+            tidal_get_json(
+                client,
+                token,
+                &format!("/genres/{genre_id}/albums"),
+                &[("countryCode", country_code), ("limit", "50")],
+            )
+            .ok()
+        });
+        let t_h = s.spawn(|| {
+            tidal_get_json(
+                client,
+                token,
+                &format!("/genres/{genre_id}/tracks"),
+                &[("countryCode", country_code), ("limit", "50")],
+            )
+            .ok()
+        });
+        (
+            m_h.join().ok().flatten(),
+            p_h.join().ok().flatten(),
+            a_h.join().ok().flatten(),
+            t_h.join().ok().flatten(),
+        )
+    });
+
+    let name = meta_res
+        .as_ref()
+        .and_then(|b| b.get("name"))
+        .and_then(Value::as_str)
+        .unwrap_or(genre_id)
+        .to_string();
+    let mut sections = Vec::new();
+    if let Some(body) = pl_res {
+        let playlists = parse_tidal_playlists(body.get("items"), false);
+        if !playlists.is_empty() {
+            sections.push(RemoteGenreSection {
+                title: "Playlists".to_string(),
+                tracks: Vec::new(),
+                albums: Vec::new(),
+                playlists,
+                artists: Vec::new(),
+                genres: Vec::new(),
+            });
+        }
+    }
+    if let Some(body) = alb_res {
+        let mut seen = std::collections::HashSet::new();
+        let albums: Vec<RemoteAlbum> = parse_tidal_albums(body.get("items"))
+            .into_iter()
+            .filter(|a| seen.insert(a.id.clone()))
+            .collect();
+        if !albums.is_empty() {
+            sections.push(RemoteGenreSection {
+                title: "Albums".to_string(),
+                tracks: Vec::new(),
+                albums,
+                playlists: Vec::new(),
+                artists: Vec::new(),
+                genres: Vec::new(),
+            });
+        }
+    }
+    if let Some(body) = tr_res {
+        let tracks = parse_tidal_tracks(body.get("items"), false);
+        if !tracks.is_empty() {
+            sections.push(RemoteGenreSection {
+                title: "Tracks".to_string(),
+                tracks,
+                albums: Vec::new(),
+                playlists: Vec::new(),
+                artists: Vec::new(),
+                genres: Vec::new(),
+            });
+        }
+    }
+
+    Ok(RemoteGenreDetail {
+        id: genre_id.to_string(),
+        name,
+        sections,
+    })
+}
+
+fn parse_navidrome_version(raw: &str) -> Option<(u32, u32)> {
+    let mut parts = raw.trim().split('.');
+    let major = parts.next()?.parse::<u32>().ok()?;
+    let minor_str: String = parts
+        .next()?
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    let minor = minor_str.parse::<u32>().ok()?;
+    Some((major, minor))
+}
+
+fn navidrome_ping_version(
+    client: &reqwest::blocking::Client,
+    server: &str,
+    username: &str,
+    token: &str,
+    salt: &str,
+) -> Option<(u32, u32)> {
+    let body = subsonic_get_json(client, server, "ping.view", username, token, salt, &[]).ok()?;
+    let resp = body.get("subsonic-response")?;
+    let server_type = resp.get("type").and_then(Value::as_str).unwrap_or("");
+    if !server_type.eq_ignore_ascii_case("navidrome") {
+        return None;
+    }
+    let ver = resp.get("serverVersion").and_then(Value::as_str)?;
+    parse_navidrome_version(ver)
+}
+
+pub(crate) fn fetch_subsonic_music_folders_impl(
+    data_dir: &str,
+) -> Result<Vec<SubsonicMusicFolder>, SonoraError> {
+    let Some(StoredSession::Subsonic {
+        server,
+        username,
+        token,
+        salt,
+        ..
+    }) = load_session(data_dir, "subsonic")
+    else {
+        return Err(SonoraError::NotSignedIn {
+            provider: "subsonic".to_string(),
+        });
+    };
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    let supports_multi = navidrome_ping_version(client, &server, &username, &token, &salt)
+        .is_some_and(|v| v >= (0, 58));
+    let body = subsonic_get_json(
+        client,
+        &server,
+        "getMusicFolders.view",
+        &username,
+        &token,
+        &salt,
+        &[],
+    )?;
+    check_subsonic_response(&body)?;
+    let mut out: Vec<SubsonicMusicFolder> = body
+        .pointer("/subsonic-response/musicFolders/musicFolder")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let id = json_id(item.get("id")?)?;
+                    let name = item
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&id)
+                        .to_string();
+                    Some(SubsonicMusicFolder {
+                        id,
+                        name,
+                        supports_multi,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort_by_key(|a| a.name.to_lowercase());
+    Ok(out)
+}
+
+pub(crate) fn fetch_radio_stations_impl(
+    data_dir: &str,
+    provider: &str,
+) -> Result<Vec<RadioStationRecord>, SonoraError> {
+    if provider != "subsonic" {
+        return Ok(Vec::new());
+    }
+    let Some(StoredSession::Subsonic {
+        server,
+        username,
+        token,
+        salt,
+        ..
+    }) = load_session(data_dir, "subsonic")
+    else {
+        return Ok(Vec::new());
+    };
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    let body = subsonic_get_json(
+        client,
+        &server,
+        "getInternetRadioStations.view",
+        &username,
+        &token,
+        &salt,
+        &[],
+    )?;
+    check_subsonic_response(&body)?;
+    let stations = body
+        .pointer("/subsonic-response/internetRadioStations/internetRadioStation")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let id = json_id(item.get("id")?)?;
+                    let name = item.get("name").and_then(Value::as_str)?.trim().to_string();
+                    let stream_url = item
+                        .get("streamUrl")
+                        .and_then(Value::as_str)?
+                        .trim()
+                        .to_string();
+                    if name.is_empty() || stream_url.is_empty() {
+                        return None;
+                    }
+                    let homepage_url = item
+                        .get("homePageUrl")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    Some(RadioStationRecord {
+                        id,
+                        name,
+                        stream_url,
+                        homepage_url,
+                        provider: "subsonic".to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(stations)
+}
+
+pub(crate) fn create_radio_station_impl(
+    data_dir: &str,
+    provider: &str,
+    name: &str,
+    stream_url: &str,
+    homepage_url: Option<&str>,
+) -> Result<(), SonoraError> {
+    if provider != "subsonic" {
+        return Err(SonoraError::UnsupportedProvider {
+            provider: provider.to_string(),
+        });
+    }
+    let Some(StoredSession::Subsonic {
+        server,
+        username,
+        token,
+        salt,
+        ..
+    }) = load_session(data_dir, "subsonic")
+    else {
+        return Err(SonoraError::NotSignedIn {
+            provider: "subsonic".to_string(),
+        });
+    };
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    let mut extra: Vec<(&str, &str)> = vec![("name", name.trim()), ("streamUrl", stream_url.trim())];
+    if let Some(hp) = homepage_url.map(str::trim).filter(|s| !s.is_empty()) {
+        extra.push(("homepageUrl", hp));
+    }
+    let body = subsonic_get_json(
+        client,
+        &server,
+        "createInternetRadioStation.view",
+        &username,
+        &token,
+        &salt,
+        &extra,
+    )?;
+    check_subsonic_response(&body)
+}
+
+pub(crate) fn update_radio_station_impl(
+    data_dir: &str,
+    provider: &str,
+    id: &str,
+    name: &str,
+    stream_url: &str,
+    homepage_url: Option<&str>,
+) -> Result<(), SonoraError> {
+    if provider != "subsonic" {
+        return Err(SonoraError::UnsupportedProvider {
+            provider: provider.to_string(),
+        });
+    }
+    let Some(StoredSession::Subsonic {
+        server,
+        username,
+        token,
+        salt,
+        ..
+    }) = load_session(data_dir, "subsonic")
+    else {
+        return Err(SonoraError::NotSignedIn {
+            provider: "subsonic".to_string(),
+        });
+    };
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    let mut extra: Vec<(&str, &str)> = vec![
+        ("id", id.trim()),
+        ("name", name.trim()),
+        ("streamUrl", stream_url.trim()),
+    ];
+    if let Some(hp) = homepage_url.map(str::trim).filter(|s| !s.is_empty()) {
+        extra.push(("homepageUrl", hp));
+    }
+    let body = subsonic_get_json(
+        client,
+        &server,
+        "updateInternetRadioStation.view",
+        &username,
+        &token,
+        &salt,
+        &extra,
+    )?;
+    check_subsonic_response(&body)
+}
+
+pub(crate) fn delete_radio_station_impl(
+    data_dir: &str,
+    provider: &str,
+    id: &str,
+) -> Result<(), SonoraError> {
+    if provider != "subsonic" {
+        return Err(SonoraError::UnsupportedProvider {
+            provider: provider.to_string(),
+        });
+    }
+    let Some(StoredSession::Subsonic {
+        server,
+        username,
+        token,
+        salt,
+        ..
+    }) = load_session(data_dir, "subsonic")
+    else {
+        return Err(SonoraError::NotSignedIn {
+            provider: "subsonic".to_string(),
+        });
+    };
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    let body = subsonic_get_json(
+        client,
+        &server,
+        "deleteInternetRadioStation.view",
+        &username,
+        &token,
+        &salt,
+        &[("id", id.trim())],
+    )?;
+    check_subsonic_response(&body)
+}
+
+static NAVIDROME_JWT_CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+
+fn navidrome_jwt(
+    client: &reqwest::blocking::Client,
+    server: &str,
+    username: &str,
+    password: &str,
+    force_fresh: bool,
+) -> Result<String, SonoraError> {
+    let key = format!("{server}|{username}");
+    let cache = NAVIDROME_JWT_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if !force_fresh
+        && let Some(tok) = cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&key)
+            .cloned()
+    {
+        return Ok(tok);
+    }
+    let resp = client
+        .post(format!("{server}/auth/login"))
+        .json(&json!({ "username": username, "password": password }))
+        .send()
+        .map_err(|e| SonoraError::Network {
+            reason: format!("Navidrome login failed: {e}"),
+        })?;
+    if !resp.status().is_success() {
+        return Err(SonoraError::AuthExpired {
+            reason: format!("Navidrome login rejected ({})", resp.status()),
+        });
+    }
+    let body: Value = resp
+        .json()
+        .map_err(|e| SonoraError::Parse { reason: e.to_string() })?;
+    let token = body
+        .get("token")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| SonoraError::Parse {
+            reason: "missing Navidrome JWT token".to_string(),
+        })?
+        .to_string();
+    cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(key, token.clone());
+    Ok(token)
+}
+
+fn navidrome_request(
+    client: &reqwest::blocking::Client,
+    server: &str,
+    username: &str,
+    password: &str,
+    method: reqwest::Method,
+    path: &str,
+    body_json: Option<&Value>,
+) -> Result<Value, SonoraError> {
+    let mut retried = false;
+    loop {
+        let jwt = navidrome_jwt(client, server, username, password, retried)?;
+        let mut req = client
+            .request(method.clone(), format!("{server}{path}"))
+            .header("X-ND-Authorization", format!("Bearer {jwt}"));
+        if let Some(payload) = body_json {
+            req = req.json(payload);
+        }
+        let resp = req
+            .send()
+            .map_err(|e| SonoraError::Network { reason: e.to_string() })?;
+        if resp.status().as_u16() == 401 && !retried {
+            retried = true;
+            continue;
+        }
+        if !resp.status().is_success() {
+            return Err(SonoraError::Network {
+                reason: format!("Navidrome API error ({})", resp.status()),
+            });
+        }
+        let text = resp
+            .text()
+            .map_err(|e| SonoraError::Parse { reason: e.to_string() })?;
+        if text.trim().is_empty() {
+            return Ok(Value::Null);
+        }
+        return serde_json::from_str(&text)
+            .map_err(|e| SonoraError::Parse { reason: e.to_string() });
+    }
+}
+
+fn parse_navidrome_smart_playlist(item: &Value, username: &str) -> Option<ServerSmartPlaylist> {
+    let rules = item.get("rules")?;
+    if rules.is_null() {
+        return None;
+    }
+    let id = json_id(item.get("id")?)?;
+    let name = item.get("name").and_then(Value::as_str)?.trim().to_string();
+    if name.is_empty() {
+        return None;
+    }
+    let comment = item
+        .get("comment")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let public = item.get("public").and_then(Value::as_bool).unwrap_or(false);
+    let song_count = item
+        .get("songCount")
+        .and_then(Value::as_u64)
+        .and_then(|c| u32::try_from(c).ok())
+        .unwrap_or(0);
+    let synced = item.get("sync").and_then(Value::as_bool).unwrap_or(false)
+        && item
+            .get("path")
+            .and_then(Value::as_str)
+            .is_some_and(|p| !p.trim().is_empty());
+    let owned = item
+        .get("ownerName")
+        .and_then(Value::as_str)
+        .is_none_or(|owner| owner.eq_ignore_ascii_case(username));
+    let rules_json = serde_json::to_string(rules).ok()?;
+    Some(ServerSmartPlaylist {
+        id,
+        name,
+        comment,
+        public,
+        song_count,
+        rules_json,
+        synced,
+        owned,
+    })
+}
+
+pub(crate) fn fetch_server_smart_playlists_impl(
+    data_dir: &str,
+    provider: &str,
+) -> Result<Vec<ServerSmartPlaylist>, SonoraError> {
+    if provider != "subsonic" {
+        return Ok(Vec::new());
+    }
+    let Some(StoredSession::Subsonic {
+        server,
+        username,
+        token,
+        salt,
+        password,
+        ..
+    }) = load_session(data_dir, "subsonic")
+    else {
+        return Ok(Vec::new());
+    };
+    let Some(password) = password.filter(|p| !p.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    let Some(ver) = navidrome_ping_version(client, &server, &username, &token, &salt) else {
+        return Ok(Vec::new());
+    };
+    if ver < (0, 64) {
+        return Ok(Vec::new());
+    }
+    let body = navidrome_request(
+        client,
+        &server,
+        &username,
+        &password,
+        reqwest::Method::GET,
+        "/api/playlist?_start=0&_end=200",
+        None,
+    )?;
+    let items = body.as_array().cloned().unwrap_or_default();
+    Ok(items
+        .iter()
+        .filter_map(|item| parse_navidrome_smart_playlist(item, &username))
+        .collect())
+}
+
+pub(crate) fn save_server_smart_playlist_impl(
+    data_dir: &str,
+    provider: &str,
+    id: Option<&str>,
+    name: &str,
+    comment: &str,
+    public: bool,
+    rules_json: &str,
+) -> Result<ServerSmartPlaylist, SonoraError> {
+    if provider != "subsonic" {
+        return Err(SonoraError::UnsupportedProvider {
+            provider: provider.to_string(),
+        });
+    }
+    let Some(StoredSession::Subsonic {
+        server,
+        username,
+        token,
+        salt,
+        password,
+        ..
+    }) = load_session(data_dir, "subsonic")
+    else {
+        return Err(SonoraError::NotSignedIn {
+            provider: "subsonic".to_string(),
+        });
+    };
+    let Some(password) = password.filter(|p| !p.is_empty()) else {
+        return Err(SonoraError::AuthExpired {
+            reason: "re-sign into Navidrome to manage server smart playlists".to_string(),
+        });
+    };
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    let Some(ver) = navidrome_ping_version(client, &server, &username, &token, &salt) else {
+        return Err(SonoraError::UnsupportedProvider {
+            provider: "server smart playlists require Navidrome 0.64+".to_string(),
+        });
+    };
+    if ver < (0, 64) {
+        return Err(SonoraError::UnsupportedProvider {
+            provider: "server smart playlists require Navidrome 0.64+".to_string(),
+        });
+    }
+    let rules_val: Value = serde_json::from_str(rules_json)
+        .map_err(|e| SonoraError::Parse { reason: e.to_string() })?;
+    let payload = json!({
+        "name": name.trim(),
+        "comment": comment.trim(),
+        "public": public,
+        "rules": rules_val,
+    });
+    let resp = if let Some(existing_id) = id.map(str::trim).filter(|s| !s.is_empty()) {
+        navidrome_request(
+            client,
+            &server,
+            &username,
+            &password,
+            reqwest::Method::PUT,
+            &format!("/api/playlist/{existing_id}"),
+            Some(&payload),
+        )?
+    } else {
+        navidrome_request(
+            client,
+            &server,
+            &username,
+            &password,
+            reqwest::Method::POST,
+            "/api/playlist",
+            Some(&payload),
+        )?
+    };
+    parse_navidrome_smart_playlist(&resp, &username).ok_or_else(|| SonoraError::Parse {
+        reason: "unexpected Navidrome smart playlist response".to_string(),
+    })
+}
+
+pub(crate) fn delete_server_smart_playlist_impl(
+    data_dir: &str,
+    provider: &str,
+    id: &str,
+) -> Result<(), SonoraError> {
+    if provider != "subsonic" {
+        return Err(SonoraError::UnsupportedProvider {
+            provider: provider.to_string(),
+        });
+    }
+    let Some(StoredSession::Subsonic {
+        server,
+        username,
+        password,
+        ..
+    }) = load_session(data_dir, "subsonic")
+    else {
+        return Err(SonoraError::NotSignedIn {
+            provider: "subsonic".to_string(),
+        });
+    };
+    let Some(password) = password.filter(|p| !p.is_empty()) else {
+        return Err(SonoraError::AuthExpired {
+            reason: "re-sign into Navidrome to delete server smart playlists".to_string(),
+        });
+    };
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    navidrome_request(
+        client,
+        &server,
+        &username,
+        &password,
+        reqwest::Method::DELETE,
+        &format!("/api/playlist/{}", id.trim()),
+        None,
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -8010,5 +9236,51 @@ mod tests {
             Some("Indie band from Oslo.")
         );
         assert!(clean_biography_text("   ").is_none());
+    }
+
+    #[test]
+    fn tidal_genre_merge_deduplicates_explore_against_primary() {
+        let primary = vec![RemoteGenre {
+            id: "pop".to_string(),
+            name: "Pop".to_string(),
+            artwork_url: None,
+            provider: "tidal".to_string(),
+        }];
+        let explore = vec![
+            RemoteGenre {
+                id: "pages/genre_pop".to_string(),
+                name: "Pop".to_string(),
+                artwork_url: None,
+                provider: "tidal".to_string(),
+            },
+            RemoteGenre {
+                id: "pages/mood_chill".to_string(),
+                name: "Chill".to_string(),
+                artwork_url: None,
+                provider: "tidal".to_string(),
+            },
+        ];
+        let merged = merge_tidal_genres(primary, explore);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].id, "pop");
+        assert_eq!(merged[1].id, "pages/mood_chill");
+    }
+
+    #[test]
+    fn release_type_and_navidrome_version_parsing() {
+        assert_eq!(
+            subsonic_release_type(&json!({ "releaseTypes": ["album; ep"] })),
+            "ep"
+        );
+        assert_eq!(
+            subsonic_release_type(&json!({ "releaseTypes": ["single"] })),
+            "single"
+        );
+        assert_eq!(
+            subsonic_release_type(&json!({ "isCompilation": true })),
+            "compilation"
+        );
+        assert_eq!(parse_navidrome_version("0.64.2-beta"), Some((0, 64)));
+        assert_eq!(parse_navidrome_version("0.58.0"), Some((0, 58)));
     }
 }

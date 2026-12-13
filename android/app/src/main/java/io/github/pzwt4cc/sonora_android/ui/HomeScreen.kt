@@ -2,6 +2,8 @@ package io.github.pzwt4cc.sonora_android.ui
 
 import io.github.pzwt4cc.sonora_android.R
 import io.github.pzwt4cc.sonora_android.data.LocalTrack
+import io.github.pzwt4cc.sonora_android.data.RadioStationItem
+import io.github.pzwt4cc.sonora_android.i18n.stage5StringsFor
 import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
 import io.github.pzwt4cc.sonora_android.i18n.stage2StringsFor
 
@@ -57,7 +59,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uniffi.sonora_ffi.PlaylistRecord
 import uniffi.sonora_ffi.RemoteAlbum
+import uniffi.sonora_ffi.RemoteGenre
 import uniffi.sonora_ffi.RemotePlaylist
+import uniffi.sonora_ffi.ServerSmartPlaylist
 import uniffi.sonora_ffi.RemoteTrack
 import kotlin.random.Random
 
@@ -210,10 +214,22 @@ internal fun HomeScreenContent(
     onCreatePlaylist: () -> Unit,
     onOpenLibraryTab: (LibraryTab) -> Unit,
     onOpenDownloadsManager: (() -> Unit)? = null,
+    radioStations: List<RadioStationItem> = emptyList(),
+    onPlayRadioStation: (RadioStationItem) -> Unit = {},
+    onOpenRadioManager: () -> Unit = {},
+    remoteGenres: List<RemoteGenre> = emptyList(),
+    onOpenGenre: (RemoteGenre) -> Unit = {},
+    serverSmartPlaylists: List<ServerSmartPlaylist> = emptyList(),
+    showServerSmartSection: Boolean = false,
+    onOpenServerSmartPlaylist: (ServerSmartPlaylist) -> Unit = {},
+    onCreateServerSmartPlaylist: () -> Unit = {},
+    onEditServerSmartPlaylist: (ServerSmartPlaylist) -> Unit = {},
+    onDeleteServerSmartPlaylist: (ServerSmartPlaylist) -> Unit = {},
     topPadding: Dp = 0.dp,
 ) {
     val strings = LocalAppStrings.current
     val s2 = remember(strings.localeTag) { stage2StringsFor(strings.localeTag) }
+    val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
     var pickSeed by remember { mutableIntStateOf(0) }
 
     if (showingOnlineLibrary) {
@@ -312,7 +328,10 @@ internal fun HomeScreenContent(
             pinnedRemoteAlbums.isEmpty() &&
             remotePlaylists.isEmpty() &&
             !remotePlaylistsLoading &&
-            quickPicks.isEmpty()
+            quickPicks.isEmpty() &&
+            remoteGenres.isEmpty() &&
+            radioStations.isEmpty() &&
+            !showServerSmartSection
         ) {
             Box(
                 modifier = Modifier
@@ -370,6 +389,44 @@ internal fun HomeScreenContent(
                 }
             }
 
+            if (showServerSmartSection) {
+                item(key = "home_server_smart_playlists") {
+                    ServerSmartPlaylistsShelf(
+                        title = s5.serverSmartPlaylistsSection,
+                        playlists = serverSmartPlaylists,
+                        readonlyBadge = s5.syncedReadonlyBadge,
+                        onOpen = onOpenServerSmartPlaylist,
+                        onCreate = onCreateServerSmartPlaylist,
+                        onEdit = onEditServerSmartPlaylist,
+                        onDelete = onDeleteServerSmartPlaylist,
+                    )
+                }
+            }
+
+            if (remoteGenres.isNotEmpty()) {
+                item(key = "home_remote_genres") {
+                    GenresAndMoodsShelf(
+                        title = s5.genresAndMoodsTitle,
+                        genres = remoteGenres,
+                        onOpenGenre = onOpenGenre,
+                    )
+                }
+            }
+
+            if (radioStations.isNotEmpty()) {
+                item(key = "home_remote_radio") {
+                    RadioStationsShelf(
+                        title = s5.internetRadioTitle,
+                        manageLabel = s5.manageRadioAction,
+                        liveBadge = s5.radioLiveBadge,
+                        stations = radioStations,
+                        nowPlayingId = nowPlayingId,
+                        onPlayStation = onPlayRadioStation,
+                        onManage = onOpenRadioManager,
+                    )
+                }
+            }
+
             if (pinnedRemotePlaylists.isNotEmpty() || pinnedRemoteAlbums.isNotEmpty()) {
                 item(key = "home_remote_pinned") {
                     PinnedRemoteShelf(
@@ -396,6 +453,7 @@ internal fun HomeScreenContent(
                                     year = null,
                                     artworkUrl = album.artworkUri?.toString(),
                                     provider = album.tracks.firstOrNull()?.provider.orEmpty(),
+                                    releaseType = "album",
                                 ),
                             )
                         },
@@ -511,7 +569,21 @@ internal fun HomeScreenContent(
             }
         }
 
-        if (hasAudioPermission && localPlaylists.isEmpty() && quickPicks.isEmpty() && downloadedRemoteTracks.isEmpty()) {
+        if (radioStations.isNotEmpty()) {
+            item(key = "home_local_radio") {
+                RadioStationsShelf(
+                    title = s5.internetRadioTitle,
+                    manageLabel = s5.manageRadioAction,
+                    liveBadge = s5.radioLiveBadge,
+                    stations = radioStations,
+                    nowPlayingId = nowPlayingId,
+                    onPlayStation = onPlayRadioStation,
+                    onManage = onOpenRadioManager,
+                )
+            }
+        }
+
+        if (hasAudioPermission && localPlaylists.isEmpty() && quickPicks.isEmpty() && downloadedRemoteTracks.isEmpty() && radioStations.isEmpty()) {
             item(key = "home_empty") {
                 Box(
                     modifier = Modifier
@@ -1095,6 +1167,241 @@ private fun RemoteAlbumsShelf(
                     artworkUri = album.artworkUri,
                     onClick = { onAlbumClick(album) },
                 )
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun RadioStationsShelf(
+    title: String,
+    manageLabel: String,
+    liveBadge: String,
+    stations: List<RadioStationItem>,
+    nowPlayingId: String?,
+    onPlayStation: (RadioStationItem) -> Unit,
+    onManage: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        HomeSectionHeader(
+            title = title,
+            actionLabel = manageLabel,
+            onActionClick = onManage,
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(stations, key = { "${it.isServerStation}:${it.id}" }) { station ->
+                val isCurrent = nowPlayingId == "radio:${station.id}"
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isCurrent) SonoraTableActive else SonoraSurface,
+                    border = BorderStroke(1.dp, if (isCurrent) SonoraPrimary else SonoraBorder),
+                    modifier = Modifier
+                        .width(156.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onPlayStation(station) },
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_sonora_music_note),
+                                contentDescription = null,
+                                tint = if (isCurrent) SonoraPrimary else SonoraTextSecondary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = liveBadge,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isCurrent) SonoraPrimary else SonoraTextMuted,
+                            )
+                        }
+                        Text(
+                            text = station.name,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = SonoraTextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GenresAndMoodsShelf(
+    title: String,
+    genres: List<RemoteGenre>,
+    onOpenGenre: (RemoteGenre) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        HomeSectionHeader(title = title)
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(genres, key = { "${it.provider}:${it.id}" }) { genre ->
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = SonoraSurface,
+                    border = BorderStroke(1.dp, SonoraBorder),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onOpenGenre(genre) },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val artUri = remember(genre.artworkUrl) {
+                            genre.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+                        }
+                        if (artUri != null) {
+                            AlbumArt(
+                                uri = artUri,
+                                modifier = Modifier.size(28.dp),
+                                cornerRadius = 6.dp,
+                                iconSize = 14.dp,
+                                isActive = false,
+                            )
+                        }
+                        Text(
+                            text = genre.name,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = SonoraTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ServerSmartPlaylistsShelf(
+    title: String,
+    playlists: List<ServerSmartPlaylist>,
+    readonlyBadge: String,
+    onOpen: (ServerSmartPlaylist) -> Unit,
+    onCreate: () -> Unit,
+    onEdit: (ServerSmartPlaylist) -> Unit,
+    onDelete: (ServerSmartPlaylist) -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        HomeSectionHeader(
+            title = title,
+            trailingControl = {
+                IconButton(
+                    onClick = onCreate,
+                    modifier = Modifier.size(30.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_sonora_plus),
+                        contentDescription = null,
+                        tint = SonoraTextPrimary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            },
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(playlists, key = { it.id }) { pl ->
+                val editable = pl.owned && !pl.synced
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = SonoraSurface,
+                    border = BorderStroke(1.dp, SonoraBorder),
+                    modifier = Modifier
+                        .width(178.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onOpen(pl) },
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = pl.name,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SonoraTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (pl.synced) {
+                                Text(
+                                    text = readonlyBadge,
+                                    fontSize = 10.sp,
+                                    color = SonoraTextMuted,
+                                    modifier = Modifier.padding(start = 4.dp),
+                                )
+                            } else if (editable) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .clickable { onEdit(pl) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_sonora_edit),
+                                            contentDescription = null,
+                                            tint = SonoraTextSecondary,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .clickable { onDelete(pl) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_sonora_trash),
+                                            contentDescription = null,
+                                            tint = SonoraTextMuted,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Text(
+                            text = strings.formatTracksCount(pl.songCount.toInt()),
+                            fontSize = 11.sp,
+                            color = SonoraTextSecondary,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
     }

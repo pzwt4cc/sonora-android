@@ -328,6 +328,9 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
                                     }
                                 }
                             }
+                            is PendingPlaylistDelete.ServerSmart -> {
+                                state.deleteServerSmartPlaylistAction(pendingDelete.playlist)
+                            }
                         }
                     },
                 ) {
@@ -377,6 +380,40 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
                     }
                 }
             },
+        )
+    }
+
+    if (state.showServerSmartEditor) {
+        val editingServer = state.editingServerSmartPlaylist
+        val initialMapped = remember(editingServer) {
+            editingServer?.let { SmartPlaylistsStore.fromNavidrome(it) }
+        }
+        SmartPlaylistEditorDialog(
+            initial = initialMapped,
+            onDismiss = {
+                state.showServerSmartEditor = false
+                state.editingServerSmartPlaylist = null
+            },
+            onSave = { saved ->
+                state.showServerSmartEditor = false
+                state.editingServerSmartPlaylist = null
+                state.saveServerSmartPlaylistAction(editingServer, saved)
+            },
+        )
+    }
+
+    if (state.showLogsDialog) {
+        AppLogsDialog(
+            appVersion = state.appVersion,
+            onDismiss = { state.showLogsDialog = false },
+        )
+    }
+
+    if (state.showSubsonicFoldersDialog) {
+        SubsonicMusicFoldersDialog(
+            dataDir = dataDir,
+            onSaved = { state.remoteRefreshNonce++ },
+            onDismiss = { state.showSubsonicFoldersDialog = false },
         )
     }
 

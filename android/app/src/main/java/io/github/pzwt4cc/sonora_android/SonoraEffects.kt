@@ -26,12 +26,15 @@ import androidx.media3.session.SessionToken
 import coil.Coil
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import io.github.pzwt4cc.sonora_android.data.AppLogger
 import io.github.pzwt4cc.sonora_android.data.AppUpdateStatus
 import io.github.pzwt4cc.sonora_android.data.LocalMusicScanner
 import io.github.pzwt4cc.sonora_android.data.OfflineDownloadsStore
 import io.github.pzwt4cc.sonora_android.data.PinnedPlaylistsStore
 import io.github.pzwt4cc.sonora_android.data.PlayHistoryEntry
 import io.github.pzwt4cc.sonora_android.data.PlayHistoryStore
+import io.github.pzwt4cc.sonora_android.data.RadioStationItem
+import io.github.pzwt4cc.sonora_android.data.RadioStationsStore
 import io.github.pzwt4cc.sonora_android.data.SearchHistoryStore
 import io.github.pzwt4cc.sonora_android.data.SmartPlaylist
 import io.github.pzwt4cc.sonora_android.data.SmartPlaylistsStore
@@ -66,9 +69,12 @@ import uniffi.sonora_ffi.eqGetState
 import uniffi.sonora_ffi.eqSetNormalisation
 import uniffi.sonora_ffi.eqSetTrackLoudness
 import uniffi.sonora_ffi.fetchProviderFavoriteIds
+import uniffi.sonora_ffi.fetchProviderGenres
 import uniffi.sonora_ffi.fetchProviderLibrary
 import uniffi.sonora_ffi.fetchProviderPlaylistTracks
 import uniffi.sonora_ffi.fetchProviderPlaylists
+import uniffi.sonora_ffi.fetchRadioStations
+import uniffi.sonora_ffi.fetchServerSmartPlaylists
 import uniffi.sonora_ffi.fetchSponsorblockSegments
 import uniffi.sonora_ffi.fetchUpNextTracks
 import uniffi.sonora_ffi.getPlaylists
@@ -308,6 +314,9 @@ internal fun SonoraAppEffects(
         state.favoriteTrackKeys = emptySet()
         state.remoteLibraryTracks = emptyList()
         state.remotePlaylists = emptyList()
+        state.remoteGenres = emptyList()
+        state.serverSmartPlaylists = emptyList()
+        state.serverSmartSupported = false
         state.remoteSearchResults = RemoteSearchResults(emptyList(), emptyList(), emptyList(), emptyList())
         state.remoteSearchTab = RemoteSearchTab.Tracks
         state.remoteError = null
@@ -508,6 +517,65 @@ internal fun SonoraAppEffects(
         state.remoteSearching = false
     }
 
+    LaunchedEffect(context, dataDir, state.signedInProviders, state.canUseNetwork, state.radioRefreshNonce) {
+        val custom = withContext(Dispatchers.IO) {
+            RadioStationsStore.load(context)
+        }
+        val server = if ("subsonic" in state.signedInProviders && state.canUseNetwork) {
+            withContext(Dispatchers.IO) {
+                runCatching { fetchRadioStations(dataDir, "subsonic") }
+                    .getOrDefault(emptyList())
+                    .map { rec ->
+                        RadioStationItem(
+                            id = rec.id,
+                            name = rec.name,
+                            streamUrl = rec.streamUrl,
+                            homepageUrl = rec.homepageUrl,
+                            isServerStation = true,
+                        )
+                    }
+            }
+        } else {
+            emptyList()
+        }
+        state.radioStations = custom + server
+    }
+
+    LaunchedEffect(dataDir, state.activeProvider.slug, state.showingOnlineLibrary, state.remoteRefreshNonce) {
+        val slug = state.activeProvider.slug
+        if (!state.showingOnlineLibrary || slug !in setOf("tidal", "soundcloud")) {
+            state.remoteGenres = emptyList()
+            return@LaunchedEffect
+        }
+        state.remoteGenres = withContext(Dispatchers.IO) {
+            runCatching { fetchProviderGenres(dataDir, slug) }.getOrDefault(emptyList())
+        }
+    }
+
+    LaunchedEffect(
+        dataDir,
+        state.activeProvider.slug,
+        state.showingOnlineLibrary,
+        state.remoteRefreshNonce,
+        state.serverSmartRefreshNonce,
+    ) {
+        if (!state.showingOnlineLibrary || state.activeProvider.slug != "subsonic") {
+            state.serverSmartPlaylists = emptyList()
+            state.serverSmartSupported = false
+            return@LaunchedEffect
+        }
+        val res = withContext(Dispatchers.IO) {
+            runCatching { fetchServerSmartPlaylists(dataDir, "subsonic") }
+        }
+        res.onSuccess { list ->
+            state.serverSmartPlaylists = list
+            state.serverSmartSupported = true
+        }.onFailure {
+            state.serverSmartPlaylists = emptyList()
+            state.serverSmartSupported = false
+        }
+    }
+
     LaunchedEffect(state.hasAudioPermission, state.localRefreshNonce) {
         if (state.hasAudioPermission) {
             state.isLocalRefreshing = true
@@ -654,6 +722,7 @@ internal fun SonoraAppEffects(
 
             override fun onPlayerError(error: PlaybackException) {
                 Log.e("SonoraPlayer", "Playback error: ${error.errorCodeName} (${error.errorCode})", error)
+                AppLogger.log("Player", "${error.errorCodeName}: ${error.cause?.localizedMessage ?: error.localizedMessage}")
                 val track = state.activeRemoteQueue.getOrNull(state.activeRemoteIndex)
                 val retryKey = track?.let { "${it.provider}:${it.id}:${state.activeRemoteIndex}" }
                 val isRetryableError = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
@@ -740,7 +809,7 @@ internal fun SonoraAppEffects(
         }
 
         val currentNp = state.nowPlaying
-        if (currentNp == null) {
+        if (currentNp == null || currentNp.mediaId.startsWith("radio:")) {
             scrobbleRuntime.key = null
             scrobbleRuntime.providerSlug = "local"
             scrobbleRuntime.input = null
@@ -1041,6 +1110,7 @@ internal fun SonoraAppEffects(
         enabled = state.searchExpanded &&
             state.activeDetail == null &&
             !state.showSettings &&
+            !state.showRadioOverlay &&
             !state.showNowPlaying &&
             !state.showAccountScreen &&
             state.authTargetProvider == null,
@@ -1052,6 +1122,7 @@ internal fun SonoraAppEffects(
     BackHandler(
         enabled = state.activeDetail != null &&
             !state.showSettings &&
+            !state.showRadioOverlay &&
             !state.showNowPlaying &&
             !state.showAccountScreen &&
             state.authTargetProvider == null,
@@ -1064,6 +1135,7 @@ internal fun SonoraAppEffects(
             state.activeDetail == null &&
             !state.searchExpanded &&
             !state.showSettings &&
+            !state.showRadioOverlay &&
             !state.showNowPlaying &&
             !state.showAccountScreen &&
             state.authTargetProvider == null,
@@ -1074,6 +1146,7 @@ internal fun SonoraAppEffects(
     BackHandler(
         enabled = state.hasTrackSelection &&
             !state.showSettings &&
+            !state.showRadioOverlay &&
             !state.showNowPlaying &&
             !state.showAccountScreen &&
             state.authTargetProvider == null &&

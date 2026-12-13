@@ -69,6 +69,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.sonora_ffi.RemotePlaylist
 import uniffi.sonora_ffi.removeTrackFromPlaylist
 import uniffi.sonora_ffi.removeTracksFromPlaylist
 
@@ -113,6 +114,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
         val detailRemotePlaylist = (detail as? LibraryDetail.RemotePlaylist)?.playlist
         val detailRemoteAlbum = (detail as? LibraryDetail.RemoteAlbum)?.album
         val detailRemoteArtist = (detail as? LibraryDetail.RemoteArtist)?.artist
+        val detailRemoteGenre = (detail as? LibraryDetail.RemoteGenre)?.genre
         val detailLocalSong = (detail as? LibraryDetail.LocalSong)?.track
         val detailRemoteSong = (detail as? LibraryDetail.RemoteSong)?.track
 
@@ -382,6 +384,33 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                 selectedTrackKeys = state.selectedRemoteTrackKeys,
                 onToggleSelectTrack = state::toggleSelectRemoteTrack,
                 onTracksLoaded = { loaded -> state.activeRemoteDetailTracks = loaded },
+            )
+        } else if (detailRemoteGenre != null) {
+            RemoteGenreDetailView(
+                dataDir = dataDir,
+                genre = detailRemoteGenre,
+                currentTrackKey = state.nowPlaying?.mediaId,
+                isPlaying = state.isPlaying,
+                resolvingTrackId = state.resolvingRemoteTrackId,
+                compactRows = state.settings.compactTrackList,
+                showCovers = state.settings.showListCovers,
+                favoriteTrackIds = state.favoriteTrackKeys,
+                pinnedPlaylistIds = state.pinnedRemoteKeySet,
+                pinnedAlbumIds = state.pinnedRemoteAlbumKeySet,
+                onBack = { state.detailStack = state.detailStack.dropLast(1) },
+                onPlayTrack = { track, list ->
+                    val idx = list.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                    state.playRemoteTrack(list, idx, toggleIfCurrent = true)
+                },
+                onOpenAlbum = { alb -> state.detailStack = state.detailStack + LibraryDetail.RemoteAlbum(alb) },
+                onOpenPlaylist = { pl -> state.detailStack = state.detailStack + LibraryDetail.RemotePlaylist(pl) },
+                onOpenArtist = { ar -> state.detailStack = state.detailStack + LibraryDetail.RemoteArtist(ar) },
+                onOpenGenre = { g -> state.detailStack = state.detailStack + LibraryDetail.RemoteGenre(g) },
+                onToggleFavorite = if (state.canUseNetwork) state::toggleRemoteFavorite else null,
+                onTogglePinPlaylist = { pl -> state.togglePinRemotePlaylist(pl) },
+                onTogglePinAlbum = { alb -> state.togglePinRemoteAlbum(alb) },
+                onTrackMenu = { track -> state.remoteTrackForMenu = track },
+                bottomPadding = listBottomPadding,
             )
         } else {
             val density = LocalDensity.current
@@ -697,6 +726,44 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                                     state.mainSection = MainSection.Library
                                 },
                                 onOpenDownloadsManager = { state.showDownloadsManager = true },
+                                radioStations = state.radioStations,
+                                onPlayRadioStation = state::playRadioStation,
+                                onOpenRadioManager = { state.showRadioOverlay = true },
+                                remoteGenres = if (state.showingOnlineLibrary) state.remoteGenres else emptyList(),
+                                onOpenGenre = { genre -> state.detailStack = listOf(LibraryDetail.RemoteGenre(genre)) },
+                                serverSmartPlaylists = if (state.showingOnlineLibrary && state.activeProvider == MusicProviderOption.Subsonic) {
+                                    state.serverSmartPlaylists
+                                } else {
+                                    emptyList()
+                                },
+                                showServerSmartSection = state.showingOnlineLibrary &&
+                                    state.activeProvider == MusicProviderOption.Subsonic &&
+                                    state.serverSmartSupported,
+                                onOpenServerSmartPlaylist = { sp ->
+                                    state.detailStack = listOf(
+                                        LibraryDetail.RemotePlaylist(
+                                            RemotePlaylist(
+                                                id = sp.id,
+                                                title = sp.name,
+                                                subtitle = sp.comment,
+                                                trackCount = sp.songCount,
+                                                artworkUrl = null,
+                                                provider = "subsonic",
+                                            ),
+                                        ),
+                                    )
+                                },
+                                onCreateServerSmartPlaylist = {
+                                    state.editingServerSmartPlaylist = null
+                                    state.showServerSmartEditor = true
+                                },
+                                onEditServerSmartPlaylist = { sp ->
+                                    state.editingServerSmartPlaylist = sp
+                                    state.showServerSmartEditor = true
+                                },
+                                onDeleteServerSmartPlaylist = { sp ->
+                                    state.pendingPlaylistDelete = PendingPlaylistDelete.ServerSmart(sp)
+                                },
                                 topPadding = topBarHeightDp,
                             )
                         } else if (state.isRemoteMode) {

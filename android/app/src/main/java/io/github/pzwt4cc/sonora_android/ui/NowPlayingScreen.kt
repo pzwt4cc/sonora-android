@@ -1500,6 +1500,43 @@ internal fun NowPlayingScreen(
     }
 }
 
+private const val INSTRUMENTAL_BREAK_MIN_MS = 5_000L
+
+private sealed interface LyricDisplayItem {
+    data class Line(val lineIndex: Int, val line: uniffi.sonora_ffi.LyricsLine) : LyricDisplayItem
+    data class Break(val startMs: Long, val endMs: Long) : LyricDisplayItem
+}
+
+private fun buildLyricDisplayItems(data: LyricsData): List<LyricDisplayItem> {
+    if (!data.isSynced || data.lines.isEmpty()) {
+        return data.lines.mapIndexed { idx, line -> LyricDisplayItem.Line(idx, line) }
+    }
+    return buildList(data.lines.size + 4) {
+        val firstStart = data.lines.first().timeMs.toLong()
+        if (firstStart >= INSTRUMENTAL_BREAK_MIN_MS) {
+            add(LyricDisplayItem.Break(0L, firstStart))
+        }
+        data.lines.forEachIndexed { idx, line ->
+            val startMs = line.timeMs.toLong()
+            val nextStartMs = data.lines.getOrNull(idx + 1)?.timeMs?.toLong()
+            if (line.text.isBlank()) {
+                if (nextStartMs != null && nextStartMs - startMs >= INSTRUMENTAL_BREAK_MIN_MS) {
+                    add(LyricDisplayItem.Break(startMs, nextStartMs))
+                }
+                return@forEachIndexed
+            }
+            add(LyricDisplayItem.Line(idx, line))
+            if (nextStartMs != null) {
+                val sungEndMs = line.endMs?.toLong()?.takeIf { it > startMs }
+                    ?: line.words.lastOrNull()?.endMs?.toLong()?.takeIf { it > startMs }
+                if (sungEndMs != null && nextStartMs - sungEndMs >= INSTRUMENTAL_BREAK_MIN_MS) {
+                    add(LyricDisplayItem.Break(sungEndMs, nextStartMs))
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun LyricsDeck(
     state: LyricsUiState,
@@ -1629,31 +1666,41 @@ private fun LyricsDeck(
                     }
                 }
             }
-            val activeIndex by remember(data) {
+            val displayItems = remember(data) { buildLyricDisplayItems(data) }
+            val activeIndex by remember(displayItems, data.isSynced) {
                 derivedStateOf {
-                    if (!data.isSynced || data.lines.isEmpty()) {
+                    if (!data.isSynced || displayItems.isEmpty()) {
                         -1
                     } else {
                         val pos = smoothPositionMs
                         var found = -1
-                        for (i in data.lines.indices) {
-                            if (data.lines[i].timeMs.toLong() <= pos) {
-                                found = i
-                            } else {
-                                break
+                        for (i in displayItems.indices) {
+                            when (val item = displayItems[i]) {
+                                is LyricDisplayItem.Break -> {
+                                    if (pos >= item.startMs && pos < item.endMs) {
+                                        return@derivedStateOf i
+                                    }
+                                }
+                                is LyricDisplayItem.Line -> {
+                                    if (item.line.timeMs.toLong() <= pos) {
+                                        found = i
+                                    } else {
+                                        break
+                                    }
+                                }
                             }
                         }
                         found
                     }
                 }
             }
-            val plainTargetIndex by remember(data, totalDurationMs, scrollPlainLyrics) {
+            val plainTargetIndex by remember(displayItems, data.isSynced, totalDurationMs, scrollPlainLyrics) {
                 derivedStateOf {
-                    if (data.isSynced || !scrollPlainLyrics || data.lines.isEmpty() || totalDurationMs <= 0L) {
+                    if (data.isSynced || !scrollPlainLyrics || displayItems.isEmpty() || totalDurationMs <= 0L) {
                         -1
                     } else {
                         val frac = (smoothPositionMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
-                        (frac * (data.lines.size - 1)).roundToInt().coerceIn(0, data.lines.lastIndex)
+                        (frac * (displayItems.size - 1)).roundToInt().coerceIn(0, displayItems.lastIndex)
                     }
                 }
             }
@@ -1697,7 +1744,7 @@ private fun LyricsDeck(
                             val preJumpIndex = if (firstVis < scrollTargetIndex) {
                                 (scrollTargetIndex - 3).coerceAtLeast(0)
                             } else {
-                                (scrollTargetIndex + 3).coerceAtMost(data.lines.lastIndex)
+                                (scrollTargetIndex + 3).coerceAtMost(displayItems.lastIndex)
                             }
                             listState.scrollToItem(index = preJumpIndex, scrollOffset = -targetOffset)
                             withFrameNanos { }
@@ -1758,7 +1805,59 @@ private fun LyricsDeck(
                     contentPadding = PaddingValues(top = 44.dp, bottom = 160.dp),
                     verticalArrangement = Arrangement.spacedBy((16f * scale).coerceAtLeast(12f).dp),
                 ) {
-                    itemsIndexed(data.lines, key = { idx, _ -> idx }) { index, line ->
+                    itemsIndexed(displayItems, key = { idx, item ->
+                        when (item) {
+                            is LyricDisplayItem.Line -> "line_${item.lineIndex}"
+                            is LyricDisplayItem.Break -> "break_${item.startMs}_${item.endMs}_$idx"
+                        }
+                    }) { index, displayItem ->
+                    if (displayItem is LyricDisplayItem.Break) {
+                        val isActiveBreak = data.isSynced && index == activeIndex
+                        val span = (displayItem.endMs - displayItem.startMs).coerceAtLeast(1L).toFloat()
+                        val progress = if (isActiveBreak) {
+                            ((smoothPositionMs - displayItem.startMs).toFloat() / span).coerceIn(0f, 1f)
+                        } else if (activeIndex > index) {
+                            1f
+                        } else {
+                            0f
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) {
+                                    if (isUserBrowsing) needsReturnSnap = true
+                                    isUserBrowsing = false
+                                    onSeekTo(displayItem.startMs)
+                                }
+                                .padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            for (dot in 0 until 3) {
+                                val seg = ((progress - dot / 3f) * 3f).coerceIn(0f, 1f)
+                                val dotAlpha = if (isActiveBreak) 0.24f + 0.76f * seg else 0.24f
+                                val dotScale = if (isActiveBreak) 0.9f + 0.2f * seg else 0.9f
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_sonora_music_note),
+                                    contentDescription = null,
+                                    tint = SonoraTextPrimary.copy(alpha = dotAlpha),
+                                    modifier = Modifier
+                                        .size((18f * scale).coerceIn(14f, 26f).dp)
+                                        .graphicsLayer {
+                                            scaleX = dotScale
+                                            scaleY = dotScale
+                                        },
+                                )
+                            }
+                        }
+                        return@itemsIndexed
+                    }
+                    val lineEntry = displayItem as LyricDisplayItem.Line
+                    val line = lineEntry.line
+                    val lineIdx = lineEntry.lineIndex
                     val isActive = data.isSynced && index == activeIndex
                     val lineScale by animateFloatAsState(
                         targetValue = if (isActive) 1.05f else 1.0f,
@@ -1786,8 +1885,8 @@ private fun LyricsDeck(
 
                     val lineStartMs = line.timeMs.toLong()
                     val nextLineStartMs = line.endMs?.toLong()?.takeIf { it > lineStartMs }
-                        ?: if (index + 1 < data.lines.size) {
-                            data.lines[index + 1].timeMs.toLong()
+                        ?: if (lineIdx + 1 < data.lines.size) {
+                            data.lines[lineIdx + 1].timeMs.toLong()
                         } else if (totalDurationMs > lineStartMs) {
                             totalDurationMs
                         } else {

@@ -4,6 +4,7 @@
 -keep class * implements com.sun.jna.Structure { *; }
 -keep class * implements com.sun.jna.Callback { *; }
 -keepclassmembers class * extends com.sun.jna.Structure { public *; }
+-keep class androidx.media3.exoplayer.hls.HlsMediaSource$Factory { *; }
 -dontwarn com.sun.jna.**
 -dontwarn java.awt.**
 -dontwarn javax.naming.**

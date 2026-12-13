@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const SESSION_KEY_PREFIX: &str = "provider_session:";
+const ACCOUNTS_KEY_PREFIX: &str = "provider_accounts:";
 const PLEX_CLIENT_ID_KEY: &str = "plex_client_id";
 
 const YOUTUBE_PROOF: &[&str] = &["SAPISID", "__Secure-3PAPISID"];
@@ -38,6 +39,17 @@ pub struct ProviderSessionSummary {
     pub account_label: Option<String>,
     pub account_detail: Option<String>,
     pub avatar_url: Option<String>,
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ProviderAccountSummary {
+    pub account_id: String,
+    pub provider: String,
+    pub account_label: Option<String>,
+    pub account_detail: Option<String>,
+    pub avatar_url: Option<String>,
+    pub is_active: bool,
     pub updated_at: i64,
 }
 
@@ -126,7 +138,28 @@ pub(crate) enum StoredSession {
         username: String,
         token: String,
         salt: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        password: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        music_folder_ids: Vec<String>,
     },
+    SoundCloud {
+        cookies: String,
+        oauth_token: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        datadome: Option<String>,
+        user_id: u64,
+        username: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        avatar_url: Option<String>,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct SavedAccountRecord {
+    id: String,
+    updated_at: i64,
+    session: StoredSession,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -136,12 +169,63 @@ struct StoredRecord {
 }
 
 impl StoredSession {
+    pub(crate) fn account_id(&self) -> String {
+        match self {
+            Self::Youtube {
+                authuser,
+                page_id,
+                account_detail,
+                account_name,
+                ..
+            } => {
+                let tag = page_id
+                    .as_deref()
+                    .or(account_detail.as_deref())
+                    .or(account_name.as_deref())
+                    .unwrap_or("default");
+                format!("youtube:{authuser}:{tag}")
+            }
+            Self::Apple { user_token } => {
+                let prefix: String = user_token.chars().take(12).collect();
+                format!("apple:{prefix}")
+            }
+            Self::Deezer { arl } => {
+                let prefix: String = arl.chars().take(12).collect();
+                format!("deezer:{prefix}")
+            }
+            Self::Spotify { refresh_token, .. } => {
+                let prefix: String = refresh_token.chars().take(12).collect();
+                format!("spotify:{prefix}")
+            }
+            Self::Tidal { user_id, .. } => format!("tidal:{user_id}"),
+            Self::Plex {
+                username, token, ..
+            } => {
+                let tag = username
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| token.chars().take(12).collect());
+                format!("plex:{tag}")
+            }
+            Self::Jellyfin {
+                server, user_id, ..
+            } => format!("jellyfin:{server}|{user_id}"),
+            Self::Subsonic {
+                server, username, ..
+            } => format!("subsonic:{server}|{username}"),
+            Self::SoundCloud { user_id, .. } => format!("soundcloud:{user_id}"),
+        }
+    }
+
     fn account_label(&self) -> Option<String> {
         match self {
             Self::Youtube { account_name, .. } => account_name.clone().filter(|s| !s.is_empty()),
             Self::Plex { username, .. } => username.clone().filter(|s| !s.is_empty()),
             Self::Jellyfin { username, .. } => (!username.is_empty()).then(|| username.clone()),
             Self::Subsonic { username, .. } => (!username.is_empty()).then(|| username.clone()),
+            Self::SoundCloud { username, .. } => (!username.is_empty()).then(|| username.clone()),
+            Self::Tidal { user_id, .. } => (!user_id.is_empty()).then(|| format!("TIDAL #{user_id}")),
             _ => None,
         }
     }
@@ -152,6 +236,7 @@ impl StoredSession {
             Self::Plex { account_detail, .. } => account_detail.clone().filter(|s| !s.is_empty()),
             Self::Jellyfin { server, .. } => (!server.is_empty()).then(|| server.clone()),
             Self::Subsonic { server, .. } => (!server.is_empty()).then(|| server.clone()),
+            Self::Tidal { country_code, .. } => (!country_code.is_empty()).then(|| country_code.clone()),
             _ => None,
         }
     }
@@ -161,6 +246,7 @@ impl StoredSession {
             Self::Youtube { avatar_url, .. } => avatar_url.clone().filter(|s| !s.is_empty()),
             Self::Plex { avatar_url, .. } => avatar_url.clone().filter(|s| !s.is_empty()),
             Self::Jellyfin { avatar_url, .. } => avatar_url.clone().filter(|s| !s.is_empty()),
+            Self::SoundCloud { avatar_url, .. } => avatar_url.clone().filter(|s| !s.is_empty()),
             _ => None,
         }
     }
@@ -257,10 +343,84 @@ fn session_key(provider: &str) -> String {
     format!("{SESSION_KEY_PREFIX}{provider}")
 }
 
+fn accounts_key(provider: &str) -> String {
+    format!("{ACCOUNTS_KEY_PREFIX}{provider}")
+}
+
+fn load_saved_accounts(conn: &rusqlite::Connection, provider: &str) -> Vec<SavedAccountRecord> {
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT value FROM app_state WHERE key = ?1",
+            params![accounts_key(provider)],
+            |row| row.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    raw.and_then(|j| serde_json::from_str::<Vec<SavedAccountRecord>>(&j).ok())
+        .unwrap_or_default()
+}
+
+fn store_saved_accounts(
+    conn: &rusqlite::Connection,
+    provider: &str,
+    accounts: &[SavedAccountRecord],
+) -> Result<(), String> {
+    if accounts.is_empty() {
+        let _ = conn.execute(
+            "DELETE FROM app_state WHERE key = ?1",
+            params![accounts_key(provider)],
+        );
+        return Ok(());
+    }
+    let json = serde_json::to_string(accounts).map_err(|e| format!("serialize error: {e}"))?;
+    conn.execute(
+        "INSERT INTO app_state (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![accounts_key(provider), json],
+    )
+    .map_err(|e| format!("SQLite write error: {e}"))?;
+    Ok(())
+}
+
 pub(crate) fn save_session(data_dir: &str, provider: &str, session: StoredSession) -> Result<(), String> {
     let conn = crate::open_database(data_dir)?;
+    let ts = now_secs();
+    let acc_id = session.account_id();
+    let mut accounts = load_saved_accounts(&conn, provider);
+    if accounts.is_empty()
+        && let Ok(Some(prev_json)) = conn
+            .query_row(
+                "SELECT value FROM app_state WHERE key = ?1",
+                params![session_key(provider)],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+        && let Ok(prev_rec) = serde_json::from_str::<StoredRecord>(&prev_json)
+    {
+        let prev_id = prev_rec.session.account_id();
+        if prev_id != acc_id {
+            accounts.push(SavedAccountRecord {
+                id: prev_id,
+                updated_at: prev_rec.updated_at,
+                session: prev_rec.session,
+            });
+        }
+    }
+    if let Some(existing) = accounts.iter_mut().find(|a| a.id == acc_id) {
+        existing.updated_at = ts;
+        existing.session = session.clone();
+    } else {
+        accounts.push(SavedAccountRecord {
+            id: acc_id,
+            updated_at: ts,
+            session: session.clone(),
+        });
+    }
+    store_saved_accounts(&conn, provider, &accounts)?;
+
     let record = StoredRecord {
-        updated_at: now_secs(),
+        updated_at: ts,
         session,
     };
     let json = serde_json::to_string(&record).map_err(|e| format!("serialize error: {e}"))?;
@@ -339,9 +499,165 @@ pub(crate) fn delete_provider_session_impl(data_dir: &str, provider: &str) -> bo
     let Ok(conn) = crate::open_database(data_dir) else {
         return false;
     };
+    let _ = conn.execute(
+        "DELETE FROM app_state WHERE key = ?1",
+        params![accounts_key(provider)],
+    );
     conn.execute(
         "DELETE FROM app_state WHERE key = ?1",
         params![session_key(provider)],
+    )
+    .is_ok()
+}
+
+pub(crate) fn list_provider_accounts_impl(
+    data_dir: &str,
+    provider: &str,
+) -> Vec<ProviderAccountSummary> {
+    let Ok(conn) = crate::open_database(data_dir) else {
+        return Vec::new();
+    };
+    let active_rec: Option<StoredRecord> = conn
+        .query_row(
+            "SELECT value FROM app_state WHERE key = ?1",
+            params![session_key(provider)],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .and_then(|j| serde_json::from_str::<StoredRecord>(&j).ok());
+    let active_id = active_rec.as_ref().map(|r| r.session.account_id());
+    let mut accounts = load_saved_accounts(&conn, provider);
+    if accounts.is_empty()
+        && let Some(rec) = active_rec
+    {
+        accounts.push(SavedAccountRecord {
+            id: rec.session.account_id(),
+            updated_at: rec.updated_at,
+            session: rec.session,
+        });
+        let _ = store_saved_accounts(&conn, provider, &accounts);
+    }
+    accounts
+        .into_iter()
+        .map(|rec| ProviderAccountSummary {
+            is_active: active_id.as_deref() == Some(rec.id.as_str()),
+            account_id: rec.id,
+            provider: provider.to_string(),
+            account_label: rec.session.account_label(),
+            account_detail: rec.session.account_detail(),
+            avatar_url: rec.session.avatar_url(),
+            updated_at: rec.updated_at,
+        })
+        .collect()
+}
+
+pub(crate) fn switch_provider_account_impl(
+    data_dir: &str,
+    provider: &str,
+    account_id: &str,
+) -> bool {
+    let Ok(conn) = crate::open_database(data_dir) else {
+        return false;
+    };
+    let accounts = load_saved_accounts(&conn, provider);
+    let Some(found) = accounts.into_iter().find(|a| a.id == account_id) else {
+        return false;
+    };
+    let record = StoredRecord {
+        updated_at: now_secs(),
+        session: found.session,
+    };
+    let Ok(json) = serde_json::to_string(&record) else {
+        return false;
+    };
+    conn.execute(
+        "INSERT INTO app_state (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![session_key(provider), json],
+    )
+    .is_ok()
+}
+
+pub(crate) fn remove_provider_account_impl(
+    data_dir: &str,
+    provider: &str,
+    account_id: &str,
+) -> bool {
+    let Ok(conn) = crate::open_database(data_dir) else {
+        return false;
+    };
+    let active_id = load_session(data_dir, provider).map(|s| s.account_id());
+    let mut accounts = load_saved_accounts(&conn, provider);
+    let before = accounts.len();
+    accounts.retain(|a| a.id != account_id);
+    if accounts.len() == before && active_id.as_deref() != Some(account_id) {
+        return false;
+    }
+    if store_saved_accounts(&conn, provider, &accounts).is_err() {
+        return false;
+    }
+    if active_id.as_deref() == Some(account_id) {
+        if let Some(next) = accounts.first() {
+            let record = StoredRecord {
+                updated_at: now_secs(),
+                session: next.session.clone(),
+            };
+            if let Ok(json) = serde_json::to_string(&record) {
+                let _ = conn.execute(
+                    "INSERT INTO app_state (key, value) VALUES (?1, ?2)
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    params![session_key(provider), json],
+                );
+            }
+        } else {
+            let _ = conn.execute(
+                "DELETE FROM app_state WHERE key = ?1",
+                params![session_key(provider)],
+            );
+        }
+    }
+    true
+}
+
+pub(crate) fn get_subsonic_music_folders_impl(data_dir: &str) -> Vec<String> {
+    match load_session(data_dir, "subsonic") {
+        Some(StoredSession::Subsonic {
+            music_folder_ids, ..
+        }) => music_folder_ids,
+        _ => Vec::new(),
+    }
+}
+
+pub(crate) fn set_subsonic_music_folders_impl(data_dir: &str, folder_ids: Vec<String>) -> bool {
+    let Some(StoredSession::Subsonic {
+        server,
+        username,
+        token,
+        salt,
+        password,
+        ..
+    }) = load_session(data_dir, "subsonic")
+    else {
+        return false;
+    };
+    let cleaned: Vec<String> = folder_ids
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    save_session(
+        data_dir,
+        "subsonic",
+        StoredSession::Subsonic {
+            server,
+            username,
+            token,
+            salt,
+            password,
+            music_folder_ids: cleaned,
+        },
     )
     .is_ok()
 }
@@ -427,6 +743,30 @@ pub(crate) fn save_cookie_provider_session_impl(
             Ok(arl) => StoredSession::Deezer { arl },
             Err(e) => return err_result(e),
         },
+        "soundcloud" => {
+            let (cookies, oauth_token, datadome) =
+                match crate::soundcloud::extract_soundcloud_cookies(raw_cookies) {
+                    Ok(v) => v,
+                    Err(e) => return err_result(e),
+                };
+            let (user_id, username, avatar_url) = match crate::soundcloud::fetch_soundcloud_me(
+                data_dir,
+                &cookies,
+                &oauth_token,
+                datadome.as_deref(),
+            ) {
+                Ok(v) => v,
+                Err(e) => return err_result(e),
+            };
+            StoredSession::SoundCloud {
+                cookies,
+                oauth_token,
+                datadome,
+                user_id,
+                username,
+                avatar_url,
+            }
+        }
         _ => return err_result(format!("unsupported cookie provider: {provider}")),
     };
     let label = session.account_label();
@@ -1136,6 +1476,7 @@ pub(crate) fn sign_in_subsonic_impl(
     username: &str,
     token: &str,
     salt: &str,
+    password: &str,
 ) -> AuthActionResult {
     let server = match normalize_server_url(server_raw) {
         Ok(s) => s,
@@ -1188,11 +1529,23 @@ pub(crate) fn sign_in_subsonic_impl(
             .unwrap_or("authentication failed");
         return err_result(msg.to_string());
     }
+    let preserved_folders = match load_session(data_dir, "subsonic") {
+        Some(StoredSession::Subsonic {
+            server: prev_s,
+            username: prev_u,
+            music_folder_ids,
+            ..
+        }) if prev_s == server && prev_u == user_trimmed => music_folder_ids,
+        _ => Vec::new(),
+    };
+    let clean_pass = (!password.is_empty()).then(|| password.to_string());
     let session = StoredSession::Subsonic {
         server,
         username: user_trimmed.to_string(),
         token: token.to_string(),
         salt: salt.to_string(),
+        password: clean_pass,
+        music_folder_ids: preserved_folders,
     };
     let label = session.account_label();
     match save_session(data_dir, "subsonic", session) {
@@ -1308,6 +1661,59 @@ mod tests {
         assert_eq!(list[0].account_label.as_deref(), Some("MyChannel"));
         assert_eq!(list[0].account_detail.as_deref(), Some("@mychannel"));
         assert_eq!(list[0].avatar_url.as_deref(), Some("https://yt3.ggpht.com/a.jpg"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn multi_account_save_switch_and_remove() {
+        let dir = std::env::temp_dir().join(format!("sonora_ffi_multi_{}", random_hex_128()));
+        let dir_str = dir.to_string_lossy().to_string();
+
+        save_session(
+            &dir_str,
+            "subsonic",
+            StoredSession::Subsonic {
+                server: "https://one.example".to_string(),
+                username: "alice".to_string(),
+                token: "tok1".to_string(),
+                salt: "s1".to_string(),
+                password: Some("pw1".to_string()),
+                music_folder_ids: vec!["1".to_string()],
+            },
+        )
+        .unwrap();
+        save_session(
+            &dir_str,
+            "subsonic",
+            StoredSession::Subsonic {
+                server: "https://two.example".to_string(),
+                username: "bob".to_string(),
+                token: "tok2".to_string(),
+                salt: "s2".to_string(),
+                password: None,
+                music_folder_ids: Vec::new(),
+            },
+        )
+        .unwrap();
+
+        let accounts = list_provider_accounts_impl(&dir_str, "subsonic");
+        assert_eq!(accounts.len(), 2);
+        let alice = accounts.iter().find(|a| a.account_label.as_deref() == Some("alice")).unwrap();
+        let bob = accounts.iter().find(|a| a.account_label.as_deref() == Some("bob")).unwrap();
+        assert!(!alice.is_active);
+        assert!(bob.is_active);
+
+        assert!(switch_provider_account_impl(&dir_str, "subsonic", &alice.account_id));
+        assert_eq!(get_subsonic_music_folders_impl(&dir_str), vec!["1".to_string()]);
+        assert!(set_subsonic_music_folders_impl(&dir_str, vec!["2".to_string(), "3".to_string()]));
+        assert_eq!(get_subsonic_music_folders_impl(&dir_str), vec!["2".to_string(), "3".to_string()]);
+
+        assert!(remove_provider_account_impl(&dir_str, "subsonic", &alice.account_id));
+        let remaining = list_provider_accounts_impl(&dir_str, "subsonic");
+        assert_eq!(remaining.len(), 1);
+        assert!(remaining[0].is_active);
+        assert_eq!(remaining[0].account_label.as_deref(), Some("bob"));
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

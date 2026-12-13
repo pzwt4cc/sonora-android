@@ -17,12 +17,16 @@ import java.net.URL
 import java.time.LocalDate
 
 private const val LATEST_RELEASE_API = "https://api.github.com/repos/pzwt4cc/sonora-android/releases/latest"
+private const val ALL_RELEASES_API = "https://api.github.com/repos/pzwt4cc/sonora-android/releases?per_page=10"
 private const val USER_AGENT = "Sonora-Android"
 private const val UPDATER_PREFS = "sonora_updater"
 private const val KEY_LAST_CHECK_DAY = "last_check_day"
 private const val KEY_CACHED_TAG = "cached_tag"
 private const val KEY_CACHED_URL = "cached_url"
 private const val KEY_CACHED_SIZE = "cached_size"
+
+internal const val UPDATE_CHANNEL_STABLE = "stable"
+internal const val UPDATE_CHANNEL_NIGHTLY = "nightly"
 
 internal data class AppReleaseInfo(
     val tagName: String,
@@ -44,6 +48,7 @@ internal sealed interface AppUpdateStatus {
 private data class ParsedVersion(
     val parts: List<Int>,
     val isPreRelease: Boolean,
+    val preTag: String,
 )
 
 private fun parseVersion(raw: String): ParsedVersion {
@@ -54,11 +59,12 @@ private fun parseVersion(raw: String): ParsedVersion {
     val parts = core.split('.').map { segment ->
         segment.takeWhile { it.isDigit() }.toIntOrNull() ?: 0
     }
-    return ParsedVersion(parts = parts, isPreRelease = pre.isNotEmpty())
+    return ParsedVersion(parts = parts, isPreRelease = pre.isNotEmpty(), preTag = pre)
 }
 
-internal fun isNewerVersion(remote: String, current: String): Boolean {
+internal fun isNewerVersion(remote: String, current: String, allowPreRelease: Boolean = false): Boolean {
     val r = parseVersion(remote)
+    if (!allowPreRelease && r.isPreRelease) return false
     val c = parseVersion(current)
     val len = maxOf(r.parts.size, c.parts.size)
     for (i in 0 until len) {
@@ -66,7 +72,11 @@ internal fun isNewerVersion(remote: String, current: String): Boolean {
         val cv = c.parts.getOrElse(i) { 0 }
         if (rv != cv) return rv > cv
     }
-    return c.isPreRelease && !r.isPreRelease
+    if (c.isPreRelease && !r.isPreRelease) return true
+    if (allowPreRelease && r.isPreRelease && c.isPreRelease) {
+        return r.preTag > c.preTag
+    }
+    return false
 }
 
 internal fun shouldAutoCheckUpdates(
@@ -78,11 +88,15 @@ internal fun shouldAutoCheckUpdates(
     return lastCheckDay != todayEpochDay
 }
 
-internal fun cachedAvailableUpdate(context: Context, currentVersion: String): AppUpdateStatus? {
+internal fun cachedAvailableUpdate(
+    context: Context,
+    currentVersion: String,
+    channel: String = UPDATE_CHANNEL_STABLE,
+): AppUpdateStatus? {
     val prefs = context.getSharedPreferences(UPDATER_PREFS, Context.MODE_PRIVATE)
     val tag = prefs.getString(KEY_CACHED_TAG, null)?.takeIf { it.isNotBlank() } ?: return null
     val url = prefs.getString(KEY_CACHED_URL, null)?.takeIf { it.isNotBlank() } ?: return null
-    if (!isNewerVersion(tag, currentVersion)) return null
+    if (!isNewerVersion(tag, currentVersion, allowPreRelease = channel == UPDATE_CHANNEL_NIGHTLY)) return null
     val size = prefs.getLong(KEY_CACHED_SIZE, -1L)
     val release = AppReleaseInfo(
         tagName = tag,
@@ -135,11 +149,51 @@ internal fun cachedReleaseApk(context: Context, release: AppReleaseInfo): File? 
     return file.takeIf { it.length() > 0L }
 }
 
-internal suspend fun checkLatestRelease(currentVersion: String): AppUpdateStatus =
+private fun parseReleaseObject(
+    json: JSONObject,
+    currentVersion: String,
+    allowPreRelease: Boolean,
+): AppReleaseInfo? {
+    if (json.optBoolean("draft", false)) return null
+    if (!allowPreRelease && json.optBoolean("prerelease", false)) return null
+    val tagName = json.optString("tag_name").trim()
+    if (tagName.isEmpty()) return null
+    if (!isNewerVersion(tagName, currentVersion, allowPreRelease = allowPreRelease)) return null
+    val assets = json.optJSONArray("assets") ?: JSONArray()
+    var fallbackAsset: JSONObject? = null
+    var preferredAsset: JSONObject? = null
+    for (i in 0 until assets.length()) {
+        val asset = assets.optJSONObject(i) ?: continue
+        val name = asset.optString("name")
+        if (!name.endsWith(".apk", ignoreCase = true)) continue
+        if (fallbackAsset == null) fallbackAsset = asset
+        if (name.contains("arm64", ignoreCase = true)) {
+            preferredAsset = asset
+            break
+        }
+    }
+    val chosen = preferredAsset ?: fallbackAsset
+    val apkUrl = chosen?.optString("browser_download_url").orEmpty().trim()
+    if (apkUrl.isEmpty()) return null
+    val sizeBytes = chosen?.optLong("size", -1L) ?: -1L
+    return AppReleaseInfo(
+        tagName = tagName,
+        version = tagName.removePrefix("v").removePrefix("V"),
+        apkUrl = apkUrl,
+        sizeBytes = sizeBytes,
+    )
+}
+
+internal suspend fun checkLatestRelease(
+    currentVersion: String,
+    channel: String = UPDATE_CHANNEL_STABLE,
+): AppUpdateStatus =
     withContext(Dispatchers.IO) {
+        val isNightly = channel == UPDATE_CHANNEL_NIGHTLY
+        val endpoint = if (isNightly) ALL_RELEASES_API else LATEST_RELEASE_API
         var conn: HttpURLConnection? = null
         try {
-            conn = (URL(LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
+            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 10_000
                 readTimeout = 15_000
@@ -154,42 +208,26 @@ internal suspend fun checkLatestRelease(currentVersion: String): AppUpdateStatus
                 return@withContext AppUpdateStatus.Failed
             }
             val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val json = JSONObject(body)
-            val tagName = json.optString("tag_name").trim()
-            if (tagName.isEmpty()) {
-                return@withContext AppUpdateStatus.UpToDate(currentVersion)
-            }
-            val version = tagName.removePrefix("v").removePrefix("V")
-            if (!isNewerVersion(tagName, currentVersion)) {
-                return@withContext AppUpdateStatus.UpToDate(currentVersion)
-            }
-            val assets = json.optJSONArray("assets") ?: JSONArray()
-            var fallbackAsset: JSONObject? = null
-            var preferredAsset: JSONObject? = null
-            for (i in 0 until assets.length()) {
-                val asset = assets.optJSONObject(i) ?: continue
-                val name = asset.optString("name")
-                if (!name.endsWith(".apk", ignoreCase = true)) continue
-                if (fallbackAsset == null) fallbackAsset = asset
-                if (name.contains("arm64", ignoreCase = true)) {
-                    preferredAsset = asset
-                    break
+            val release = if (isNightly) {
+                val arr = JSONArray(body)
+                var chosen: AppReleaseInfo? = null
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val parsed = parseReleaseObject(obj, currentVersion, allowPreRelease = true)
+                    if (parsed != null) {
+                        chosen = parsed
+                        break
+                    }
                 }
+                chosen
+            } else {
+                parseReleaseObject(JSONObject(body), currentVersion, allowPreRelease = false)
             }
-            val chosen = preferredAsset ?: fallbackAsset
-            val apkUrl = chosen?.optString("browser_download_url").orEmpty().trim()
-            if (apkUrl.isEmpty()) {
-                return@withContext AppUpdateStatus.UpToDate(currentVersion)
+            if (release != null) {
+                AppUpdateStatus.Available(release)
+            } else {
+                AppUpdateStatus.UpToDate(currentVersion)
             }
-            val sizeBytes = chosen?.optLong("size", -1L) ?: -1L
-            AppUpdateStatus.Available(
-                AppReleaseInfo(
-                    tagName = tagName,
-                    version = version,
-                    apkUrl = apkUrl,
-                    sizeBytes = sizeBytes,
-                ),
-            )
         } catch (_: Throwable) {
             AppUpdateStatus.Failed
         } finally {

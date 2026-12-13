@@ -8,6 +8,7 @@ mod playlists;
 mod provider;
 mod romanize;
 mod scrobble;
+mod soundcloud;
 #[path = "../../sound/src/spectrum/mod.rs"]
 #[allow(dead_code, unused_imports)]
 mod spectrum;
@@ -18,7 +19,8 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 pub use auth::{
-    AuthActionResult, AuthStartChallenge, ProviderSessionSummary, YoutubeAccountOption,
+    AuthActionResult, AuthStartChallenge, ProviderAccountSummary, ProviderSessionSummary,
+    YoutubeAccountOption,
 };
 pub use eq_ffi::{
     EqAnalyzerLevel, EqDeviceRuleItem, EqFilterRecord, EqGraphNode, EqImportResult, EqLoudnessInfo,
@@ -28,8 +30,9 @@ pub use eq_ffi::{
 pub use lyrics::{LyricsData, LyricsLane, LyricsLine, LyricsQueryRequest, LyricsWord};
 pub use playlists::PlaylistRecord;
 pub use provider::{
-    RemoteAlbum, RemoteArtist, RemoteArtistDetail, RemotePlaylist, RemoteSearchResults,
-    RemoteTrack, SonoraError, StreamInfo,
+    RadioStationRecord, RemoteAlbum, RemoteArtist, RemoteArtistDetail, RemoteGenre,
+    RemoteGenreDetail, RemoteGenreSection, RemotePlaylist, RemoteSearchResults, RemoteTrack,
+    ServerSmartPlaylist, SonoraError, StreamInfo, SubsonicMusicFolder,
 };
 pub use scrobble::{ScrobbleActionResult, ScrobbleServiceStatus, ScrobbleTrackInput};
 pub use sponsorblock::SponsorBlockSegment;
@@ -263,8 +266,9 @@ pub fn sign_in_subsonic(
     username: String,
     token: String,
     salt: String,
+    password: String,
 ) -> AuthActionResult {
-    auth::sign_in_subsonic_impl(&data_dir, &server, &username, &token, &salt)
+    auth::sign_in_subsonic_impl(&data_dir, &server, &username, &token, &salt, &password)
 }
 
 #[uniffi::export]
@@ -769,4 +773,131 @@ pub fn add_track_to_remote_playlist(
     track_id: String,
 ) -> Result<(), SonoraError> {
     provider::add_track_to_remote_playlist_impl(&data_dir, &provider, &playlist_id, &track_id)
+}
+
+#[uniffi::export]
+pub fn list_provider_accounts(data_dir: String, provider: String) -> Vec<ProviderAccountSummary> {
+    auth::list_provider_accounts_impl(&data_dir, &provider)
+}
+
+#[uniffi::export]
+pub fn switch_provider_account(data_dir: String, provider: String, account_id: String) -> bool {
+    auth::switch_provider_account_impl(&data_dir, &provider, &account_id)
+}
+
+#[uniffi::export]
+pub fn remove_provider_account(data_dir: String, provider: String, account_id: String) -> bool {
+    auth::remove_provider_account_impl(&data_dir, &provider, &account_id)
+}
+
+#[uniffi::export]
+pub fn get_subsonic_music_folders(data_dir: String) -> Vec<String> {
+    auth::get_subsonic_music_folders_impl(&data_dir)
+}
+
+#[uniffi::export]
+pub fn set_subsonic_music_folders(data_dir: String, folder_ids: Vec<String>) -> bool {
+    auth::set_subsonic_music_folders_impl(&data_dir, folder_ids)
+}
+
+#[uniffi::export]
+pub fn fetch_subsonic_music_folders(
+    data_dir: String,
+) -> Result<Vec<SubsonicMusicFolder>, SonoraError> {
+    provider::fetch_subsonic_music_folders_impl(&data_dir)
+}
+
+#[uniffi::export]
+pub fn fetch_provider_genres(
+    data_dir: String,
+    provider: String,
+) -> Result<Vec<RemoteGenre>, SonoraError> {
+    provider::fetch_provider_genres_impl(&data_dir, &provider)
+}
+
+#[uniffi::export]
+pub fn fetch_provider_genre_detail(
+    data_dir: String,
+    provider: String,
+    genre_id: String,
+) -> Result<RemoteGenreDetail, SonoraError> {
+    provider::fetch_provider_genre_detail_impl(&data_dir, &provider, &genre_id)
+}
+
+#[uniffi::export]
+pub fn fetch_radio_stations(
+    data_dir: String,
+    provider: String,
+) -> Result<Vec<RadioStationRecord>, SonoraError> {
+    provider::fetch_radio_stations_impl(&data_dir, &provider)
+}
+
+#[uniffi::export]
+pub fn create_radio_station(
+    data_dir: String,
+    provider: String,
+    name: String,
+    stream_url: String,
+    homepage_url: Option<String>,
+) -> Result<(), SonoraError> {
+    provider::create_radio_station_impl(&data_dir, &provider, &name, &stream_url, homepage_url.as_deref())
+}
+
+#[uniffi::export]
+pub fn update_radio_station(
+    data_dir: String,
+    provider: String,
+    id: String,
+    name: String,
+    stream_url: String,
+    homepage_url: Option<String>,
+) -> Result<(), SonoraError> {
+    provider::update_radio_station_impl(&data_dir, &provider, &id, &name, &stream_url, homepage_url.as_deref())
+}
+
+#[uniffi::export]
+pub fn delete_radio_station(
+    data_dir: String,
+    provider: String,
+    id: String,
+) -> Result<(), SonoraError> {
+    provider::delete_radio_station_impl(&data_dir, &provider, &id)
+}
+
+#[uniffi::export]
+pub fn fetch_server_smart_playlists(
+    data_dir: String,
+    provider: String,
+) -> Result<Vec<ServerSmartPlaylist>, SonoraError> {
+    provider::fetch_server_smart_playlists_impl(&data_dir, &provider)
+}
+
+#[uniffi::export]
+pub fn save_server_smart_playlist(
+    data_dir: String,
+    provider: String,
+    id: Option<String>,
+    name: String,
+    comment: String,
+    public: bool,
+    rules_json: String,
+) -> Result<ServerSmartPlaylist, SonoraError> {
+    provider::save_server_smart_playlist_impl(
+        &data_dir,
+        &provider,
+        id.as_deref(),
+        &name,
+        &comment,
+        public,
+        &rules_json,
+    )
+}
+
+#[uniffi::export]
+pub fn delete_server_smart_playlist(
+    data_dir: String,
+    provider: String,
+    id: String,
+) -> Result<(), SonoraError> {
+    provider::delete_server_smart_playlist_impl(&data_dir, &provider, &id)
 }

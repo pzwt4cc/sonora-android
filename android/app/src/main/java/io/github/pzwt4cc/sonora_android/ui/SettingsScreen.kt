@@ -2,6 +2,8 @@ package io.github.pzwt4cc.sonora_android.ui
 
 import io.github.pzwt4cc.sonora_android.R
 import io.github.pzwt4cc.sonora_android.data.AppUpdateStatus
+import io.github.pzwt4cc.sonora_android.data.UPDATE_CHANNEL_NIGHTLY
+import io.github.pzwt4cc.sonora_android.data.UPDATE_CHANNEL_STABLE
 import io.github.pzwt4cc.sonora_android.data.OfflineDownloadsStore
 import io.github.pzwt4cc.sonora_android.i18n.AppLanguage
 import io.github.pzwt4cc.sonora_android.i18n.AppStrings
@@ -142,7 +144,7 @@ private const val KEY_TRACK_NUMBERS = "show_track_numbers"
 private const val KEY_COMPACT_LIST = "compact_track_list"
 private const val KEY_SHOW_LIST_COVERS = "show_list_covers"
 private const val KEY_SETTINGS_SCHEMA_VERSION = "settings_schema_version"
-private const val CURRENT_SETTINGS_SCHEMA_VERSION = 2
+private const val CURRENT_SETTINGS_SCHEMA_VERSION = 3
 private const val KEY_AMBIENT_BACKDROP = "ambient_backdrop"
 private const val KEY_DYNAMIC_ACCENT = "dynamic_accent"
 private const val KEY_SHOW_TIME_LEFT = "show_time_left"
@@ -154,6 +156,7 @@ private const val KEY_APP_LANGUAGE = "app_language"
 private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
 private const val KEY_PERMISSIONS_PROMPTED = "permissions_prompted"
 private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
+private const val KEY_UPDATE_CHANNEL = "update_channel"
 private const val KEY_LIKE_DEST_ID_PREFIX = "like_dest_id_"
 private const val KEY_LIKE_DEST_TITLE_PREFIX = "like_dest_title_"
 private const val KEY_VISUALIZER_STYLE = "visualizer_style"
@@ -193,6 +196,7 @@ internal val DEFAULT_LYRICS_PROVIDERS: List<String> = listOf(
     "Plex",
     "YouTube Music",
     "Apple Music",
+    "Unison",
     "LrcLib",
     "Kugou",
     "NetEase",
@@ -217,6 +221,7 @@ internal val DEFAULT_SCROBBLE_PROVIDERS_DISABLED: Set<String> = setOf(
     "subsonic",
     "jellyfin",
     "plex",
+    "soundcloud",
 )
 
 internal enum class RomanizationScriptOption(val id: String) {
@@ -246,6 +251,7 @@ internal fun lyricsProviderLabel(provider: String, s3: Stage3Strings): String = 
     "Plex" -> s3.providerPlex
     "YouTube Music" -> s3.providerYoutube
     "Apple Music" -> s3.providerLrcRed
+    "Unison" -> "Unison"
     "LrcLib" -> s3.providerLrclib
     "Kugou" -> s3.providerKugou
     "NetEase" -> s3.providerNetease
@@ -280,6 +286,7 @@ internal enum class MusicProviderOption(val slug: String, val displayName: Strin
     YouTubeMusic("youtube", "YouTube Music"),
     Tidal("tidal", "TIDAL"),
     Deezer("deezer", "Deezer"),
+    SoundCloud("soundcloud", "SoundCloud"),
     Subsonic("subsonic", "Subsonic"),
     Jellyfin("jellyfin", "Jellyfin"),
     Plex("plex", "Plex");
@@ -293,6 +300,7 @@ internal enum class MusicProviderOption(val slug: String, val displayName: Strin
         YouTubeMusic -> R.drawable.ic_provider_youtube
         Tidal -> R.drawable.ic_provider_tidal
         Deezer -> R.drawable.ic_provider_deezer
+        SoundCloud -> R.drawable.ic_provider_soundcloud
         Subsonic -> R.drawable.ic_provider_subsonic
         Jellyfin -> R.drawable.ic_provider_jellyfin
         Plex -> R.drawable.ic_provider_plex
@@ -303,6 +311,7 @@ internal enum class MusicProviderOption(val slug: String, val displayName: Strin
         YouTubeMusic -> Color(0xFFFF0033)
         Tidal -> SonoraTextPrimary
         Deezer -> Color(0xFFA238FF)
+        SoundCloud -> Color(0xFFFF5500)
         Subsonic -> Color(0xFFFFA31A)
         Jellyfin -> Color(0xFF00A4DC)
         Plex -> Color(0xFFE5A00D)
@@ -329,6 +338,7 @@ internal data class SonoraSettingsState(
     val appLanguage: String = AppLanguage.System.id,
     val onboardingCompleted: Boolean = false,
     val autoCheckUpdates: Boolean = true,
+    val updateChannel: String = UPDATE_CHANNEL_STABLE,
     val visualizerStyle: String = VisualizerStyleOption.None.id,
     val normalizeLoudness: Boolean = false,
     val sponsorblock: Boolean = false,
@@ -376,15 +386,25 @@ internal object SonoraPrefs {
             hasExistingPrefs
         }
         val schemaVersion = prefs.getInt(KEY_SETTINGS_SCHEMA_VERSION, 1)
-        val upgradeDefaults = schemaVersion < CURRENT_SETTINGS_SCHEMA_VERSION
-        val ambientBackdrop = if (upgradeDefaults) true else prefs.getBoolean(KEY_AMBIENT_BACKDROP, true)
-        val dynamicAccent = if (upgradeDefaults) true else prefs.getBoolean(KEY_DYNAMIC_ACCENT, true)
-        if (hasExistingPrefs && upgradeDefaults) {
-            prefs.edit()
+        val upgradeV2 = schemaVersion < 2
+        val upgradeV3 = schemaVersion < 3
+        val ambientBackdrop = if (upgradeV2) true else prefs.getBoolean(KEY_AMBIENT_BACKDROP, true)
+        val dynamicAccent = if (upgradeV2) true else prefs.getBoolean(KEY_DYNAMIC_ACCENT, true)
+        val rawEnabledLyrics = prefs.getStringSet(KEY_ENABLED_LYRICS_PROVIDERS, null)
+        val migratedEnabledLyrics = if (upgradeV3 && rawEnabledLyrics != null) {
+            normalizeEnabledProviders(rawEnabledLyrics + "Unison")
+        } else {
+            normalizeEnabledProviders(rawEnabledLyrics)
+        }
+        if (hasExistingPrefs && (upgradeV2 || upgradeV3)) {
+            val editor = prefs.edit()
                 .putInt(KEY_SETTINGS_SCHEMA_VERSION, CURRENT_SETTINGS_SCHEMA_VERSION)
                 .putBoolean(KEY_AMBIENT_BACKDROP, ambientBackdrop)
                 .putBoolean(KEY_DYNAMIC_ACCENT, dynamicAccent)
-                .apply()
+            if (upgradeV3 && rawEnabledLyrics != null) {
+                editor.putStringSet(KEY_ENABLED_LYRICS_PROVIDERS, migratedEnabledLyrics)
+            }
+            editor.apply()
         }
         return SonoraSettingsState(
             hideShortTracks = prefs.getBoolean(KEY_HIDE_SHORT, false),
@@ -401,6 +421,7 @@ internal object SonoraPrefs {
             appLanguage = AppLanguage.fromId(language).id,
             onboardingCompleted = onboardingCompleted,
             autoCheckUpdates = prefs.getBoolean(KEY_AUTO_CHECK_UPDATES, true),
+            updateChannel = if (prefs.getString(KEY_UPDATE_CHANNEL, UPDATE_CHANNEL_STABLE) == UPDATE_CHANNEL_NIGHTLY) UPDATE_CHANNEL_NIGHTLY else UPDATE_CHANNEL_STABLE,
             visualizerStyle = VisualizerStyleOption.fromId(prefs.getString(KEY_VISUALIZER_STYLE, VisualizerStyleOption.None.id)).id,
             normalizeLoudness = prefs.getBoolean(KEY_NORMALIZE_LOUDNESS, false),
             sponsorblock = prefs.getBoolean(KEY_SPONSORBLOCK, false),
@@ -422,7 +443,7 @@ internal object SonoraPrefs {
             lyricsForLocalFiles = prefs.getBoolean(KEY_LYRICS_FOR_LOCAL_FILES, true),
             lyricsWordSyncedFirst = prefs.getBoolean(KEY_LYRICS_WORD_SYNCED_FIRST, false),
             lyricsProviderOrder = normalizeProviderOrder(prefs.getString(KEY_LYRICS_PROVIDER_ORDER, null)),
-            enabledLyricsProviders = normalizeEnabledProviders(prefs.getStringSet(KEY_ENABLED_LYRICS_PROVIDERS, null)),
+            enabledLyricsProviders = migratedEnabledLyrics,
             includedFolders = (prefs.getStringSet(KEY_INCLUDED_FOLDERS, null) ?: emptySet())
                 .mapNotNull { LocalMusicScanner.normalizeFolderPath(it).takeIf(String::isNotEmpty) }
                 .toSet(),
@@ -453,6 +474,7 @@ internal object SonoraPrefs {
             .putString(KEY_APP_LANGUAGE, state.appLanguage)
             .putBoolean(KEY_ONBOARDING_COMPLETED, state.onboardingCompleted)
             .putBoolean(KEY_AUTO_CHECK_UPDATES, state.autoCheckUpdates)
+            .putString(KEY_UPDATE_CHANNEL, state.updateChannel)
             .putString(KEY_VISUALIZER_STYLE, state.visualizerStyle)
             .putBoolean(KEY_NORMALIZE_LOUDNESS, state.normalizeLoudness)
             .putBoolean(KEY_SPONSORBLOCK, state.sponsorblock)
@@ -563,6 +585,8 @@ internal fun SettingsScreen(
     onRemoveAllDownloads: () -> Unit = {},
     onOpenDownloadsManager: (() -> Unit)? = null,
     discoveredFolders: List<String> = emptyList(),
+    onOpenRadio: () -> Unit = {},
+    onOpenLogs: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -572,6 +596,9 @@ internal fun SettingsScreen(
     val s2 = remember(strings.localeTag) { stage2StringsFor(strings.localeTag) }
     val s3 = remember(strings.localeTag) { stage3StringsFor(strings.localeTag) }
     val s4 = remember(strings.localeTag) { stage4StringsFor(strings.localeTag) }
+    val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
+    var settingsQuery by remember { mutableStateOf("") }
+    var showUpdateChannelPicker by remember { mutableStateOf(false) }
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
     ) { uri ->
@@ -717,6 +744,179 @@ internal fun SettingsScreen(
                 )
             }
 
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = SonoraSurface,
+                border = BorderStroke(1.dp, SonoraBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 40.dp)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_sonora_search),
+                        contentDescription = null,
+                        tint = SonoraTextMuted,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (settingsQuery.isEmpty()) {
+                            Text(
+                                text = s5.searchSettingsPlaceholder,
+                                fontSize = 14.sp,
+                                color = SonoraTextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        BasicTextField(
+                            value = settingsQuery,
+                            onValueChange = { settingsQuery = it },
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                fontSize = 14.sp,
+                                color = SonoraTextPrimary,
+                            ),
+                            cursorBrush = SolidColor(SonoraPrimary),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (settingsQuery.isNotEmpty()) {
+                        IconButton(
+                            onClick = { settingsQuery = "" },
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_sonora_close),
+                                contentDescription = null,
+                                tint = SonoraTextMuted,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (settingsQuery.isNotBlank()) {
+                val q = settingsQuery.trim()
+                val searchItems = remember(strings, s2, s3, s4, s5, eqStrings) {
+                    listOf(
+                        Triple(strings.languageGroup, strings.tabGeneral, SettingsTabItem.General to null as (() -> Unit)?),
+                        Triple(s4.streamingServicesTitle, s4.servicesTitle, SettingsTabItem.General to onOpenServices),
+                        Triple(s5.internetRadioTitle, s5.internetRadioSub, SettingsTabItem.General to onOpenRadio),
+                        Triple(s5.logsTitle, s5.logsSub, SettingsTabItem.General to onOpenLogs),
+                        Triple(strings.hideShortClips, strings.hideShortClipsSub, SettingsTabItem.General to null),
+                        Triple(strings.rescanLibrary, strings.libraryGroup, SettingsTabItem.General to onRescanLibrary),
+                        Triple(s4.musicFoldersTitle, strings.libraryGroup, SettingsTabItem.General to null),
+                        Triple(s4.scrobblingGroup, "${s4.scrobbleLastfm} · ${s4.scrobbleListenbrainz}", SettingsTabItem.General to null),
+                        Triple(s3.themeTitle, strings.tabAppearance, SettingsTabItem.Appearance to null),
+                        Triple(strings.ambientBackdrop, strings.ambientBackdropSub, SettingsTabItem.Appearance to null),
+                        Triple(strings.dynamicAccent, strings.dynamicAccentSub, SettingsTabItem.Appearance to null),
+                        Triple(strings.compactTrackList, strings.compactTrackListSub, SettingsTabItem.Appearance to null),
+                        Triple(strings.pauseOnDisconnect, strings.pauseOnDisconnectSub, SettingsTabItem.Playback to null),
+                        Triple(s5.gaplessPlayback, s5.gaplessPlaybackSub, SettingsTabItem.Playback to null),
+                        Triple(s2.sponsorblock, s2.sponsorblockDetail, SettingsTabItem.Playback to null),
+                        Triple(eqStrings.title, eqStrings.subtitle, SettingsTabItem.Playback to onOpenEqualizer),
+                        Triple(eqStrings.normalisationTitle, eqStrings.normalisationDetail, SettingsTabItem.Playback to null),
+                        Triple(s2.streamQuality, s2.streamQualityDetail, SettingsTabItem.Playback to { showQualityPicker = true }),
+                        Triple(s2.groupCache, s2.keepTracksDetail, SettingsTabItem.Playback to null),
+                        Triple(s2.groupDownloads, s2.offlineModeDetail, SettingsTabItem.Playback to onOpenDownloadsManager),
+                        Triple(s3.lyricsShow, s3.lyricsShowDetail, SettingsTabItem.Lyrics to null),
+                        Triple(s3.karaokeLyrics, s3.karaokeLyricsDetail, SettingsTabItem.Lyrics to null),
+                        Triple(s3.romanizedLyrics, s3.romanizedLyricsDetail, SettingsTabItem.Lyrics to null),
+                        Triple(s3.lyricsSources, s3.lyricsProvidersDetail, SettingsTabItem.Lyrics to { showLyricsSourcesDialog = true }),
+                        Triple(s5.updateChannelTitle, strings.updatesCoreGroup, SettingsTabItem.About to { showUpdateChannelPicker = true }),
+                        Triple(strings.autoCheckUpdatesTitle, strings.updatesCoreGroup, SettingsTabItem.About to null),
+                    )
+                }
+                val filtered = searchItems.filter { (title, sub, meta) ->
+                    title.contains(q, ignoreCase = true) ||
+                        sub.contains(q, ignoreCase = true) ||
+                        meta.first.title(strings).contains(q, ignoreCase = true)
+                }
+                HorizontalDivider(color = SonoraRowDivider, thickness = 1.dp, modifier = Modifier.padding(top = 6.dp))
+                if (filtered.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = s5.settingsNoMatches,
+                            fontSize = 14.sp,
+                            color = SonoraTextMuted,
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(filtered, key = { it.first + "_" + it.third.first.name }) { (title, sub, meta) ->
+                            val (tab, directAction) = meta
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = SonoraSurface,
+                                border = BorderStroke(1.dp, SonoraBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        if (directAction != null) {
+                                            directAction()
+                                        } else {
+                                            selectedTabIndex = tab.ordinal
+                                            settingsQuery = ""
+                                        }
+                                    },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = title,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = SonoraTextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = sub,
+                                            fontSize = 12.sp,
+                                            color = SonoraTextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Text(
+                                        text = tab.title(strings),
+                                        fontSize = 11.sp,
+                                        color = SonoraTextMuted,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -939,6 +1139,23 @@ internal fun SettingsScreen(
                             },
                         )
                     }
+                        item(key = "extras") {
+                        SettingsGroup(title = s5.internetRadioTitle) {
+                            SettingsActionRow(
+                                title = s5.internetRadioTitle,
+                                subtitle = s5.internetRadioSub,
+                                actionLabel = s5.manageRadioAction,
+                                onClick = onOpenRadio,
+                            )
+                            SettingsDivider()
+                            SettingsActionRow(
+                                title = s5.logsTitle,
+                                subtitle = s5.logsSub,
+                                actionLabel = s5.exportLogsAction,
+                                onClick = onOpenLogs,
+                            )
+                        }
+                    }
 
                     }
 
@@ -1060,7 +1277,6 @@ internal fun SettingsScreen(
                     SettingsTabItem.Playback -> {
                         val activeProvider = MusicProviderOption.fromSlug(settings.musicProvider)
                         item(key = "playing") {
-                        val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
                         SettingsGroup(title = strings.playingGroup) {
                             SettingsSwitchRow(
                                 title = strings.pauseOnDisconnect,
@@ -1122,7 +1338,7 @@ internal fun SettingsScreen(
                         }
 
                         }
-                        if (activeProvider == MusicProviderOption.YouTubeMusic || activeProvider == MusicProviderOption.Tidal || activeProvider == MusicProviderOption.Deezer) {
+                        if (activeProvider == MusicProviderOption.YouTubeMusic || activeProvider == MusicProviderOption.Tidal || activeProvider == MusicProviderOption.Deezer || activeProvider == MusicProviderOption.SoundCloud) {
                         item(key = "quality") {
                             SettingsGroup(title = s2.streamQuality) {
                                 SettingsActionRow(
@@ -1392,6 +1608,13 @@ internal fun SettingsScreen(
                                     onSettingsChange(settings.copy(autoCheckUpdates = it))
                                 },
                             )
+                            SettingsDivider()
+                            SettingsActionRow(
+                                title = s5.updateChannelTitle,
+                                subtitle = if (settings.updateChannel == UPDATE_CHANNEL_NIGHTLY) s5.updateChannelNightly else s5.updateChannelStable,
+                                actionLabel = if (settings.updateChannel == UPDATE_CHANNEL_NIGHTLY) s5.updateChannelNightly else s5.updateChannelStable,
+                                onClick = { showUpdateChannelPicker = true },
+                            )
                         }
 
                         }
@@ -1431,6 +1654,7 @@ internal fun SettingsScreen(
                 item(key = "nav_pad") {
                     Spacer(modifier = Modifier.navigationBarsPadding().height(16.dp))
                 }
+            }
             }
             }
         }
@@ -1651,6 +1875,24 @@ internal fun SettingsScreen(
                 }
             },
             onDismiss = { showLyricsSourcesDialog = false },
+        )
+    }
+
+    if (showUpdateChannelPicker) {
+        RadioOptionSheet(
+            title = s5.updateChannelTitle,
+            options = listOf(
+                Triple(UPDATE_CHANNEL_STABLE, s5.updateChannelStable, null as String?),
+                Triple(UPDATE_CHANNEL_NIGHTLY, s5.updateChannelNightly, null),
+            ),
+            selectedId = settings.updateChannel,
+            onSelect = { ch ->
+                showUpdateChannelPicker = false
+                if (ch != settings.updateChannel) {
+                    onSettingsChange(settings.copy(updateChannel = ch))
+                }
+            },
+            onDismiss = { showUpdateChannelPicker = false },
         )
     }
 
@@ -2282,7 +2524,7 @@ private fun normalizeTranscodeBitrate(raw: Int): Int = when (raw) {
 }
 
 private fun effectiveQualityId(id: String, provider: MusicProviderOption): String = when (provider) {
-    MusicProviderOption.YouTubeMusic -> when (id) {
+    MusicProviderOption.YouTubeMusic, MusicProviderOption.SoundCloud -> when (id) {
         "hi-res", "lossless", "high" -> "high"
         "normal" -> "normal"
         "low" -> "low"
@@ -2293,7 +2535,7 @@ private fun effectiveQualityId(id: String, provider: MusicProviderOption): Strin
 
 private fun qualityOptionsFor(provider: MusicProviderOption, s2: Stage2Strings): List<Pair<String, String>> =
     when (provider) {
-        MusicProviderOption.YouTubeMusic -> listOf(
+        MusicProviderOption.YouTubeMusic, MusicProviderOption.SoundCloud -> listOf(
             "high" to s2.qualityHigh,
             "normal" to s2.qualityNormal,
             "low" to s2.qualityLow,

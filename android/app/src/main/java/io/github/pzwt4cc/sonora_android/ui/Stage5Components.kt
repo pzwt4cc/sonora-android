@@ -3,6 +3,7 @@ package io.github.pzwt4cc.sonora_android.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -95,6 +96,7 @@ internal val RADIO_PROVIDERS: Set<String> = setOf(
     "youtube",
     "tidal",
     "deezer",
+    "soundcloud",
     "subsonic",
     "jellyfin",
     "plex",
@@ -1018,6 +1020,27 @@ internal fun SongDetailView(
                                         lineHeight = 20.sp,
                                         color = SonoraTextSecondary,
                                     )
+                                    val creditName = lyricsData?.creditName?.takeIf { it.isNotBlank() }
+                                    val creditUrl = lyricsData?.creditUrl?.takeIf { it.isNotBlank() }
+                                    if (creditName != null) {
+                                        Text(
+                                            text = creditName,
+                                            fontSize = 11.sp,
+                                            color = if (creditUrl != null) SonoraPrimary else SonoraTextMuted,
+                                            modifier = if (creditUrl != null) {
+                                                Modifier
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .clickable {
+                                                        runCatching {
+                                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(creditUrl)))
+                                                        }
+                                                    }
+                                                    .padding(vertical = 2.dp)
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
