@@ -74,6 +74,16 @@ internal sealed interface SleepTimerMode {
     data object EndOfTrack : SleepTimerMode
 }
 
+internal data class AudioSignalStatus(
+    val sampleRateHz: Int = 0,
+    val bitDepth: Int = 0,
+    val channels: Int = 0,
+    val encodingLabel: String = "",
+    val bitPerfectMixerActive: Boolean = false,
+    val highResDirectPath: Boolean = false,
+    val active: Boolean = false,
+)
+
 internal interface RemoteTransportDelegate {
     fun hasRemoteQueue(): Boolean
     fun canSkipNext(): Boolean
@@ -179,6 +189,7 @@ class PlaybackService : MediaSessionService() {
             .build()
 
         val prefs = SonoraPrefs.load(this)
+        gaplessEnabled.set(prefs.gaplessPlayback)
         val httpFactory = DataSource.Factory {
             HeaderAwareHttpDataSource { uri ->
                 streamHeaders[uri.toString()].orEmpty()
@@ -247,11 +258,23 @@ class PlaybackService : MediaSessionService() {
                 }
 
                 override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    cancelGaplessGap()
                     if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
                         _sleepTimerMode.value == SleepTimerMode.EndOfTrack
                     ) {
                         cancelSleepTimer()
                         player.pause()
+                    } else if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                        !gaplessEnabled.get() &&
+                        player.playWhenReady
+                    ) {
+                        player.pause()
+                        val resume = Runnable {
+                            gaplessGapRunnable = null
+                            activeInstance?.exoPlayer?.play()
+                        }
+                        gaplessGapRunnable = resume
+                        mainHandler.postDelayed(resume, 180L)
                     }
                 }
 
@@ -307,6 +330,8 @@ class PlaybackService : MediaSessionService() {
             activeInstance = null
             AudioRouteMonitor.onPreferredDeviceLost = null
         }
+        cancelGaplessGap()
+        _audioSignalStatus.value = AudioSignalStatus()
         cancelSleepTimer()
         mediaSession?.run {
             player.release()
@@ -332,12 +357,30 @@ class PlaybackService : MediaSessionService() {
         private val mainHandler = Handler(Looper.getMainLooper())
         private val _sleepTimerMode = MutableStateFlow<SleepTimerMode>(SleepTimerMode.Off)
         internal val sleepTimerMode: StateFlow<SleepTimerMode> = _sleepTimerMode.asStateFlow()
+        private val _audioSignalStatus = MutableStateFlow(AudioSignalStatus())
+        internal val audioSignalStatus: StateFlow<AudioSignalStatus> = _audioSignalStatus.asStateFlow()
+        private val gaplessEnabled = AtomicBoolean(true)
         private val sleepStoppedByEndOfTrack = AtomicBoolean(false)
         @Volatile
         private var activeInstance: PlaybackService? = null
         @Volatile
         private var remoteTransportDelegate: RemoteTransportDelegate? = null
         private var sleepRunnable: Runnable? = null
+        private var gaplessGapRunnable: Runnable? = null
+
+        internal fun updateAudioSignalStatus(transform: (AudioSignalStatus) -> AudioSignalStatus) {
+            _audioSignalStatus.value = transform(_audioSignalStatus.value)
+        }
+
+        fun setGaplessPlayback(enabled: Boolean) {
+            gaplessEnabled.set(enabled)
+            if (enabled) cancelGaplessGap()
+        }
+
+        private fun cancelGaplessGap() {
+            gaplessGapRunnable?.let { mainHandler.removeCallbacks(it) }
+            gaplessGapRunnable = null
+        }
 
         internal fun setRemoteTransportDelegate(delegate: RemoteTransportDelegate?) {
             remoteTransportDelegate = delegate
@@ -431,11 +474,20 @@ private class BitPerfectAudioTrackProvider(
             applyPreferredMixerAttributes(audioTrackConfig, audioAttributes)
         }
         return try {
-            delegate.getAudioTrack(audioTrackConfig, audioAttributes, audioSessionId)
+            val track = delegate.getAudioTrack(audioTrackConfig, audioAttributes, audioSessionId)
+            PlaybackService.updateAudioSignalStatus { cur ->
+                cur.copy(
+                    sampleRateHz = audioTrackConfig.sampleRate.takeIf { it > 0 } ?: cur.sampleRateHz,
+                    bitPerfectMixerActive = appliedDevice != null,
+                    active = true,
+                )
+            }
+            track
         } catch (err: RuntimeException) {
             if (appliedDevice != null) {
                 Log.w("SonoraPlayback", "AudioTrack failed with bit-perfect mixer; falling back", err)
                 clearPreferredMixer()
+                PlaybackService.updateAudioSignalStatus { cur -> cur.copy(bitPerfectMixerActive = false) }
                 delegate.getAudioTrack(audioTrackConfig, audioAttributes, audioSessionId)
             } else {
                 throw err
@@ -550,6 +602,24 @@ private class SonoraAudioSink(
         clearPendingBuffer()
         val isHighResPcm = inputFormat.sampleMimeType == MimeTypes.AUDIO_RAW &&
             Util.isEncodingHighResolutionPcm(inputFormat.pcmEncoding)
+        val (bitDepth, encLabel) = when (inputFormat.pcmEncoding) {
+            C.ENCODING_PCM_8BIT -> 8 to "PCM 8-bit"
+            C.ENCODING_PCM_16BIT -> 16 to "PCM 16-bit"
+            C.ENCODING_PCM_24BIT, C.ENCODING_PCM_24BIT_BIG_ENDIAN -> 24 to "PCM 24-bit"
+            C.ENCODING_PCM_32BIT, C.ENCODING_PCM_32BIT_BIG_ENDIAN -> 32 to "PCM 32-bit"
+            C.ENCODING_PCM_FLOAT -> 32 to "PCM 32-bit Float"
+            else -> 16 to (inputFormat.sampleMimeType ?: "PCM")
+        }
+        PlaybackService.updateAudioSignalStatus { cur ->
+            cur.copy(
+                sampleRateHz = inputFormat.sampleRate.coerceAtLeast(0),
+                bitDepth = bitDepth,
+                channels = inputFormat.channelCount.coerceAtLeast(0),
+                encodingLabel = encLabel,
+                highResDirectPath = isHighResPcm,
+                active = true,
+            )
+        }
         if (!isHighResPcm) {
             highResBypassedChain = false
             configuredEncodingCode = 0
@@ -670,6 +740,7 @@ private class SonoraAudioSink(
         highResBypassedChain = false
         configuredEncodingCode = 0
         configuredChannels = 0
+        PlaybackService.updateAudioSignalStatus { AudioSignalStatus() }
         super.reset()
     }
 

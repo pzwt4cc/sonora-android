@@ -31,6 +31,17 @@ pub struct AudioTags {
     pub lyrics: String,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct AudioFileInfo {
+    pub format: String,
+    pub bitrate_kbps: Option<u32>,
+    pub sample_rate_hz: Option<u32>,
+    pub bit_depth: Option<u8>,
+    pub channels: Option<u8>,
+    pub duration_ms: u64,
+    pub tags: AudioTags,
+}
+
 enum ArtistField {
     Track,
     Album,
@@ -55,24 +66,29 @@ fn file_from_raw_fd(_fd: i32) -> Result<File, SonoraError> {
     })
 }
 
-pub(crate) fn read_audio_tags_fd_impl(fd: i32) -> Result<AudioTags, SonoraError> {
-    let mut file = file_from_raw_fd(fd)?;
-    file.seek(SeekFrom::Start(0))
-        .map_err(|e| SonoraError::Parse {
-            reason: format!("cannot seek audio stream: {e}"),
-        })?;
-    let probe = Probe::new(&mut file)
-        .guess_file_type()
-        .map_err(|e| SonoraError::Parse {
-            reason: format!("cannot inspect audio format: {e}"),
-        })?;
-    let tagged = probe.read().map_err(|e| SonoraError::Parse {
-        reason: format!("cannot read audio tags: {e}"),
-    })?;
-    let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) else {
-        return Ok(AudioTags::default());
+fn format_label(file_type: FileType) -> &'static str {
+    match file_type {
+        FileType::Aac => "AAC",
+        FileType::Aiff => "AIFF",
+        FileType::Ape => "APE",
+        FileType::Flac => "FLAC",
+        FileType::Mpeg => "MP3",
+        FileType::Mp4 => "MP4 / M4A",
+        FileType::Mpc => "MPC",
+        FileType::Opus => "Opus",
+        FileType::Vorbis => "Ogg Vorbis",
+        FileType::Speex => "Speex",
+        FileType::Wav => "WAV",
+        FileType::WavPack => "WavPack",
+        _ => "Audio",
+    }
+}
+
+fn extract_tags(tag: Option<&Tag>) -> AudioTags {
+    let Some(tag) = tag else {
+        return AudioTags::default();
     };
-    Ok(AudioTags {
+    AudioTags {
         title: text(tag.title()),
         artists: one_or_many(tag, ArtistField::Track),
         album: text(tag.album()),
@@ -92,6 +108,55 @@ pub(crate) fn read_audio_tags_fd_impl(fd: i32) -> Result<AudioTags, SonoraError>
         isrc: held(tag, ItemKey::Isrc),
         comment: text(tag.comment()),
         lyrics: held(tag, ItemKey::Lyrics),
+    }
+}
+
+pub(crate) fn read_audio_tags_fd_impl(fd: i32) -> Result<AudioTags, SonoraError> {
+    let mut file = file_from_raw_fd(fd)?;
+    file.seek(SeekFrom::Start(0))
+        .map_err(|e| SonoraError::Parse {
+            reason: format!("cannot seek audio stream: {e}"),
+        })?;
+    let probe = Probe::new(&mut file)
+        .guess_file_type()
+        .map_err(|e| SonoraError::Parse {
+            reason: format!("cannot inspect audio format: {e}"),
+        })?;
+    let tagged = probe.read().map_err(|e| SonoraError::Parse {
+        reason: format!("cannot read audio tags: {e}"),
+    })?;
+    Ok(extract_tags(
+        tagged.primary_tag().or_else(|| tagged.first_tag()),
+    ))
+}
+
+pub(crate) fn read_audio_file_info_fd_impl(fd: i32) -> Result<AudioFileInfo, SonoraError> {
+    let mut file = file_from_raw_fd(fd)?;
+    file.seek(SeekFrom::Start(0))
+        .map_err(|e| SonoraError::Parse {
+            reason: format!("cannot seek audio stream: {e}"),
+        })?;
+    let probe = Probe::new(&mut file)
+        .guess_file_type()
+        .map_err(|e| SonoraError::Parse {
+            reason: format!("cannot inspect audio format: {e}"),
+        })?;
+    let tagged = probe.read().map_err(|e| SonoraError::Parse {
+        reason: format!("cannot read audio metadata: {e}"),
+    })?;
+    let props = tagged.properties();
+    let tags = extract_tags(tagged.primary_tag().or_else(|| tagged.first_tag()));
+    Ok(AudioFileInfo {
+        format: format_label(tagged.file_type()).to_string(),
+        bitrate_kbps: props
+            .audio_bitrate()
+            .or_else(|| props.overall_bitrate())
+            .filter(|v| *v > 0),
+        sample_rate_hz: props.sample_rate().filter(|v| *v > 0),
+        bit_depth: props.bit_depth().filter(|v| *v > 0),
+        channels: props.channels().filter(|v| *v > 0),
+        duration_ms: props.duration().as_millis() as u64,
+        tags,
     })
 }
 
@@ -400,6 +465,14 @@ mod tests {
         assert_eq!(tags.title, "Old Title");
         assert_eq!(tags.artists, vec!["Old Artist"]);
         assert_eq!(tags.year, "2020-01-02");
+
+        let info_fd = File::open(&path).unwrap().into_raw_fd();
+        let info = read_audio_file_info_fd_impl(info_fd).unwrap();
+        assert_eq!(info.format, "FLAC");
+        assert_eq!(info.sample_rate_hz, Some(44_100));
+        assert_eq!(info.bit_depth, Some(16));
+        assert_eq!(info.channels, Some(2));
+        assert_eq!(info.tags.title, "Old Title");
 
         tags.title = "New Title".to_string();
         tags.artists = vec!["Artist A".to_string(), "Artist B".to_string()];

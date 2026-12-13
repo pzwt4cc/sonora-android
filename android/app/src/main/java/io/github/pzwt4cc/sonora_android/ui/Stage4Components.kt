@@ -1051,6 +1051,8 @@ internal fun SmartPlaylistDetailView(
     onDeletePlaylist: () -> Unit,
     onTrackClick: (Int) -> Unit,
     onTrackMenuClick: (LocalTrack) -> Unit,
+    selectedTrackIds: Set<Long> = emptySet(),
+    onToggleSelectTrack: ((LocalTrack) -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     val s4 = remember(strings.localeTag) { stage4StringsFor(strings.localeTag) }
@@ -1147,7 +1149,15 @@ internal fun SmartPlaylistDetailView(
                         showCover = showCovers,
                         isCurrent = isCurrent,
                         isPlaying = isCurrent && isPlaying,
-                        onClick = { onTrackClick(index) },
+                        selected = track.id in selectedTrackIds,
+                        onClick = {
+                            if (selectedTrackIds.isNotEmpty() && onToggleSelectTrack != null) {
+                                onToggleSelectTrack(track)
+                            } else {
+                                onTrackClick(index)
+                            }
+                        },
+                        onLongClick = onToggleSelectTrack?.let { fn -> { fn(track) } },
                         onMenuClick = { onTrackMenuClick(track) },
                     )
                     if (index < tracks.lastIndex) {

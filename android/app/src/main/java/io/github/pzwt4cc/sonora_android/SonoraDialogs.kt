@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -19,8 +22,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.pzwt4cc.sonora_android.data.OfflineDownloadsStore
+import io.github.pzwt4cc.sonora_android.data.PinnedPlaylistsStore
 import io.github.pzwt4cc.sonora_android.data.SmartPlaylistsStore
 import io.github.pzwt4cc.sonora_android.player.PlaybackService
 import io.github.pzwt4cc.sonora_android.ui.*
@@ -28,7 +34,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.sonora_ffi.addTrackToPlaylist
+import uniffi.sonora_ffi.addTracksToPlaylist
 import uniffi.sonora_ffi.createPlaylist
+import uniffi.sonora_ffi.deletePlaylist
+import uniffi.sonora_ffi.setPlaylistCover
+import uniffi.sonora_ffi.updatePlaylistDetails
+import java.io.File
 
 @Composable
 internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
@@ -97,7 +108,7 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
                     OfflineDownloadsStore.removeDownload(context, remoteMenuTrack.provider, remoteMenuTrack.id)
                 }
             },
-            onStartRadio = if (remoteMenuTrack.provider == "youtube") {
+            onStartRadio = if (remoteMenuTrack.provider in RADIO_PROVIDERS) {
                 {
                     state.remoteTrackForMenu = null
                     state.startRadioFromRemote(remoteMenuTrack)
@@ -124,6 +135,10 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
                 }
             } else {
                 null
+            },
+            onViewDetails = {
+                state.remoteTrackForMenu = null
+                state.detailStack = state.detailStack + LibraryDetail.RemoteSong(remoteMenuTrack)
             },
         )
     }
@@ -180,10 +195,159 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
                 state.trackForPlaylistDialog = null
                 state.trackForTagEditor = addTrack
             },
+            onViewDetails = {
+                state.trackForPlaylistDialog = null
+                state.detailStack = state.detailStack + LibraryDetail.LocalSong(addTrack)
+            },
             onCreateNewClick = {
                 state.pendingTrackForNewPlaylist = addTrack
+                state.pendingTracksForNewPlaylist = null
                 state.trackForPlaylistDialog = null
                 state.showCreatePlaylistDialog = true
+            },
+        )
+    }
+
+    val batchTracks = state.batchAddToPlaylistTracks
+    if (batchTracks != null) {
+        BatchAddToPlaylistDialog(
+            playlists = state.playlists,
+            selectedCount = batchTracks.size,
+            onDismiss = { state.batchAddToPlaylistTracks = null },
+            onSelectPlaylist = { pl ->
+                state.batchAddToPlaylistTracks = null
+                scope.launch {
+                    val added = withContext(Dispatchers.IO) {
+                        addTracksToPlaylist(
+                            dataDir,
+                            pl.id,
+                            batchTracks.map { it.contentUri.toString() },
+                        )
+                    }
+                    state.refreshPlaylists()
+                    state.clearTrackSelection()
+                    Toast.makeText(
+                        context,
+                        state.s5.addedCountToPlaylist(added.toInt(), pl.name),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            },
+            onCreateNewClick = {
+                state.pendingTracksForNewPlaylist = batchTracks
+                state.pendingTrackForNewPlaylist = null
+                state.batchAddToPlaylistTracks = null
+                state.showCreatePlaylistDialog = true
+            },
+        )
+    }
+
+    val editPlaylist = state.editingPlaylist
+    if (editPlaylist != null) {
+        PlaylistEditorDialog(
+            playlist = editPlaylist,
+            onDismiss = { state.editingPlaylist = null },
+            onSave = { name, description, coverPath ->
+                state.editingPlaylist = null
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        updatePlaylistDetails(dataDir, editPlaylist.id, name, description)
+                        if (coverPath != editPlaylist.coverPath) {
+                            setPlaylistCover(dataDir, editPlaylist.id, coverPath)
+                            val oldPath = editPlaylist.coverPath
+                            if (!oldPath.isNullOrBlank() && oldPath != coverPath) {
+                                val coversDir = File(context.filesDir, "playlist_covers")
+                                val oldFile = File(oldPath)
+                                if (oldFile.parentFile?.canonicalPath == coversDir.canonicalPath) {
+                                    runCatching { oldFile.delete() }
+                                }
+                            }
+                        }
+                    }
+                    state.refreshPlaylists()
+                }
+            },
+        )
+    }
+
+    val pendingDelete = state.pendingPlaylistDelete
+    if (pendingDelete != null) {
+        AlertDialog(
+            onDismissRequest = { state.pendingPlaylistDelete = null },
+            containerColor = SonoraPopover,
+            title = {
+                Text(
+                    text = strings.deletePlaylistDesc,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = SonoraTextPrimary,
+                )
+            },
+            text = {
+                Text(
+                    text = state.s5.deletePlaylistConfirm(pendingDelete.name),
+                    fontSize = 13.sp,
+                    color = SonoraTextSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    shape = SonoraButtonShape,
+                    onClick = {
+                        state.pendingPlaylistDelete = null
+                        when (pendingDelete) {
+                            is PendingPlaylistDelete.Local -> {
+                                val pl = pendingDelete.playlist
+                                scope.launch {
+                                    val (ok, updatedPins) = withContext(Dispatchers.IO) {
+                                        val deleted = deletePlaylist(dataDir, pl.id)
+                                        val pins = if (deleted) {
+                                            PinnedPlaylistsStore.removeLocal(context, pl.id)
+                                        } else {
+                                            null
+                                        }
+                                        deleted to pins
+                                    }
+                                    if (ok && updatedPins != null) {
+                                        state.pinnedLocalIds = updatedPins
+                                        state.detailStack = state.detailStack.filterNot {
+                                            it is LibraryDetail.Playlist && it.id == pl.id
+                                        }
+                                    }
+                                    state.refreshPlaylists()
+                                }
+                            }
+                            is PendingPlaylistDelete.Smart -> {
+                                val sm = pendingDelete.playlist
+                                state.detailStack = state.detailStack.filterNot {
+                                    it is LibraryDetail.SmartPlaylist && it.id == sm.id
+                                }
+                                scope.launch {
+                                    state.smartPlaylists = withContext(Dispatchers.IO) {
+                                        SmartPlaylistsStore.delete(context, sm.id)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                ) {
+                    Text(
+                        text = state.s5.deleteAction,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SonoraDanger,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    shape = SonoraButtonShape,
+                    onClick = { state.pendingPlaylistDelete = null },
+                ) {
+                    Text(
+                        text = strings.cancelAction,
+                        color = SonoraTextSecondary,
+                    )
+                }
             },
         )
     }
@@ -221,26 +385,49 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
             onDismiss = {
                 state.showCreatePlaylistDialog = false
                 state.pendingTrackForNewPlaylist = null
+                state.pendingTracksForNewPlaylist = null
             },
             onCreate = { name ->
                 val trackToAttach = state.pendingTrackForNewPlaylist
+                val batchToAttach = state.pendingTracksForNewPlaylist
                 state.showCreatePlaylistDialog = false
                 state.pendingTrackForNewPlaylist = null
+                state.pendingTracksForNewPlaylist = null
                 scope.launch {
-                    val created = withContext(Dispatchers.IO) {
+                    val (created, addedCount) = withContext(Dispatchers.IO) {
                         val pl = createPlaylist(dataDir, name)
-                        if (pl != null && trackToAttach != null) {
-                            addTrackToPlaylist(dataDir, pl.id, trackToAttach.contentUri.toString())
+                        var added = 0
+                        if (pl != null) {
+                            if (!batchToAttach.isNullOrEmpty()) {
+                                added = addTracksToPlaylist(
+                                    dataDir,
+                                    pl.id,
+                                    batchToAttach.map { it.contentUri.toString() },
+                                ).toInt()
+                            } else if (trackToAttach != null) {
+                                if (addTrackToPlaylist(dataDir, pl.id, trackToAttach.contentUri.toString())) {
+                                    added = 1
+                                }
+                            }
                         }
-                        pl
+                        pl to added
                     }
                     state.refreshPlaylists()
-                    if (created != null && trackToAttach != null) {
-                        Toast.makeText(
-                            context,
-                            strings.createdAndAddedToast(created.name),
-                            Toast.LENGTH_SHORT,
-                        ).show()
+                    if (created != null) {
+                        if (!batchToAttach.isNullOrEmpty()) {
+                            state.clearTrackSelection()
+                            Toast.makeText(
+                                context,
+                                state.s5.addedCountToPlaylist(addedCount, created.name),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        } else if (trackToAttach != null) {
+                            Toast.makeText(
+                                context,
+                                strings.createdAndAddedToast(created.name),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
                     }
                 }
             },

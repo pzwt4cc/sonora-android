@@ -32,6 +32,7 @@ import io.github.pzwt4cc.sonora_android.data.OfflineDownloadsStore
 import io.github.pzwt4cc.sonora_android.data.PinnedPlaylistsStore
 import io.github.pzwt4cc.sonora_android.data.PlayHistoryEntry
 import io.github.pzwt4cc.sonora_android.data.PlayHistoryStore
+import io.github.pzwt4cc.sonora_android.data.SearchHistoryStore
 import io.github.pzwt4cc.sonora_android.data.SmartPlaylist
 import io.github.pzwt4cc.sonora_android.data.SmartPlaylistsStore
 import io.github.pzwt4cc.sonora_android.player.AudioRouteMonitor
@@ -41,6 +42,7 @@ import io.github.pzwt4cc.sonora_android.player.SonoraMediaCache
 import io.github.pzwt4cc.sonora_android.ui.FAVORITE_PROVIDERS
 import io.github.pzwt4cc.sonora_android.ui.LIBRARY_IS_FAVORITES_PROVIDERS
 import io.github.pzwt4cc.sonora_android.ui.MainSection
+import io.github.pzwt4cc.sonora_android.ui.RADIO_PROVIDERS
 import io.github.pzwt4cc.sonora_android.ui.RemoteSearchTab
 import io.github.pzwt4cc.sonora_android.ui.SonoraPrefs
 import io.github.pzwt4cc.sonora_android.ui.SonoraThemeState
@@ -126,6 +128,36 @@ internal fun SonoraAppEffects(
         if (!state.settings.lyricsEnabled && state.nowPlayingTab == NowPlayingTab.Lyrics) {
             state.nowPlayingTab = NowPlayingTab.Artwork
         }
+    }
+
+    LaunchedEffect(state.settings.gaplessPlayback) {
+        PlaybackService.setGaplessPlayback(state.settings.gaplessPlayback)
+    }
+
+    LaunchedEffect(context, state.searchHistoryScope) {
+        val historyScope = state.searchHistoryScope
+        val loaded = withContext(Dispatchers.IO) {
+            SearchHistoryStore.load(context, historyScope)
+        }
+        if (state.searchHistoryScope == historyScope) {
+            state.searchHistory = loaded
+        }
+    }
+
+    LaunchedEffect(
+        state.activeDetail,
+        state.mainSection,
+        state.selectedTab,
+        state.isRemoteMode,
+        state.searchExpanded,
+    ) {
+        if (state.hasTrackSelection) {
+            state.clearTrackSelection()
+        }
+    }
+
+    LaunchedEffect(state.activeDetail) {
+        state.activeRemoteDetailTracks = emptyList()
     }
 
     LaunchedEffect(context) {
@@ -455,6 +487,13 @@ internal fun SonoraAppEffects(
         }
         result.onSuccess { fetched ->
             state.remoteSearchResults = fetched
+            if (fetched.tracks.isNotEmpty() ||
+                fetched.albums.isNotEmpty() ||
+                fetched.artists.isNotEmpty() ||
+                fetched.playlists.isNotEmpty()
+            ) {
+                state.recordSearchQuery(trimmed)
+            }
         }.onFailure { err ->
             val msg = formatSonoraError(err, state.strings)
             state.remoteError = msg
@@ -797,7 +836,7 @@ internal fun SonoraAppEffects(
     val activeRemoteTrack = state.activeRemoteTrack
     LaunchedEffect(activeRemoteTrack?.id, activeRemoteTrack?.provider, state.showingOnlineLibrary, dataDir) {
         val current = activeRemoteTrack
-        if (current == null || current.provider != "youtube" || !state.showingOnlineLibrary) {
+        if (current == null || current.provider !in RADIO_PROVIDERS || !state.showingOnlineLibrary) {
             state.upNextLoading = false
             if (current == null) {
                 state.upNextSeedId = null
@@ -911,10 +950,17 @@ internal fun SonoraAppEffects(
         state.repeatMode,
         state.isPlaying,
         state.resolvingRemoteTrackId,
+        state.settings.gaplessPlayback,
     ) {
         val mc = state.controller ?: return@LaunchedEffect
         if (state.activeRemoteQueue.isEmpty()) return@LaunchedEffect
         val expectedCount = mc.currentMediaItemIndex + 1
+        if (!state.settings.gaplessPlayback) {
+            if (expectedCount >= 0 && mc.mediaItemCount > expectedCount) {
+                runCatching { mc.removeMediaItems(expectedCount, mc.mediaItemCount) }
+            }
+            return@LaunchedEffect
+        }
         if (state.repeatMode == Player.REPEAT_MODE_ONE) {
             if (expectedCount >= 0 && mc.mediaItemCount > expectedCount) {
                 runCatching { mc.removeMediaItems(expectedCount, mc.mediaItemCount) }
@@ -944,6 +990,7 @@ internal fun SonoraAppEffects(
         val built = runCatching { state.buildRemoteMediaItem(nextTrack) }.getOrNull() ?: return@LaunchedEffect
         if (!state.isPlaying ||
             state.resolvingRemoteTrackId != null ||
+            !state.settings.gaplessPlayback ||
             state.repeatMode == Player.REPEAT_MODE_ONE ||
             state.activeRemoteQueue.getOrNull(nextIdx)?.id != nextTrack.id
         ) {
@@ -1022,6 +1069,17 @@ internal fun SonoraAppEffects(
             state.authTargetProvider == null,
     ) {
         state.mainSection = MainSection.Home
+    }
+
+    BackHandler(
+        enabled = state.hasTrackSelection &&
+            !state.showSettings &&
+            !state.showNowPlaying &&
+            !state.showAccountScreen &&
+            state.authTargetProvider == null &&
+            state.coverViewerModel == null,
+    ) {
+        state.clearTrackSelection()
     }
 
     LaunchedEffect(state.showNowPlaying, state.nowPlaying != null) {

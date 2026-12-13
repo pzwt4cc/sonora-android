@@ -5,6 +5,7 @@ import io.github.pzwt4cc.sonora_android.data.LocalTrack
 import io.github.pzwt4cc.sonora_android.data.SmartPlaylist
 import io.github.pzwt4cc.sonora_android.data.SmartPlaylistsStore
 import io.github.pzwt4cc.sonora_android.i18n.stage4StringsFor
+import io.github.pzwt4cc.sonora_android.i18n.stage5StringsFor
 import io.github.pzwt4cc.sonora_android.i18n.AppStrings
 import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
 
@@ -114,6 +115,8 @@ internal sealed interface LibraryDetail {
     data class RemotePlaylist(val playlist: uniffi.sonora_ffi.RemotePlaylist) : LibraryDetail
     data class RemoteAlbum(val album: uniffi.sonora_ffi.RemoteAlbum) : LibraryDetail
     data class RemoteArtist(val artist: uniffi.sonora_ffi.RemoteArtist) : LibraryDetail
+    data class LocalSong(val track: LocalTrack) : LibraryDetail
+    data class RemoteSong(val track: RemoteTrack) : LibraryDetail
 }
 
 internal data class LibraryAlbum(
@@ -477,11 +480,13 @@ internal fun PlaylistsTab(
     onSmartPlaylistClick: (SmartPlaylist) -> Unit = {},
     onEditSmartClick: (SmartPlaylist) -> Unit = {},
     onDeleteSmartClick: (SmartPlaylist) -> Unit = {},
+    onImportPlaylistClick: (() -> Unit)? = null,
     topPadding: Dp = 0.dp,
     header: (@Composable () -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     val s4 = remember(strings.localeTag) { stage4StringsFor(strings.localeTag) }
+    val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
     val smartEvaluated = remember(smartPlaylists, allTracks, playCounts) {
         smartPlaylists.associate { it.id to SmartPlaylistsStore.evaluate(it, allTracks, playCounts) }
     }
@@ -497,11 +502,15 @@ internal fun PlaylistsTab(
             }
         }
         item(key = "create_playlist_btn") {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp)
                     .padding(bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Surface(
@@ -564,6 +573,39 @@ internal fun PlaylistsTab(
                         )
                     }
                 }
+            }
+            if (onImportPlaylistClick != null) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = SonoraSurface,
+                    border = BorderStroke(1.dp, SonoraBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onImportPlaylistClick),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_sonora_download),
+                            contentDescription = null,
+                            tint = SonoraTextSecondary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = s5.importPlaylist,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = SonoraTextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
             }
         }
 
@@ -666,7 +708,9 @@ internal fun PlaylistsTab(
                 val resolved = remember(playlist.id, playlist.trackIds, trackByUri, trackById) {
                     resolvePlaylistTracks(playlist, trackByUri, trackById)
                 }
-                val coverUri = resolved.firstOrNull()?.albumArtUri
+                val coverUri = remember(playlist.coverPath, resolved) {
+                    playlistCoverFile(playlist.coverPath)?.let(Uri::fromFile) ?: resolved.firstOrNull()?.albumArtUri
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -701,10 +745,17 @@ internal fun PlaylistsTab(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        val subtitle = if (playlist.description.isNotBlank()) {
+                            "${strings.formatTracksCount(resolved.size)} · ${playlist.description}"
+                        } else {
+                            strings.formatTracksCount(resolved.size)
+                        }
                         Text(
-                            text = strings.formatTracksCount(resolved.size),
+                            text = subtitle,
                             fontSize = 12.sp,
                             color = SonoraTextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     IconButton(
@@ -748,6 +799,9 @@ internal fun AlbumDetailView(
     onTrackClick: (Int) -> Unit,
     onTrackMenuClick: (LocalTrack) -> Unit,
     onArtistClick: ((String) -> Unit)? = null,
+    onCoverClick: ((Any) -> Unit)? = null,
+    selectedTrackIds: Set<Long> = emptySet(),
+    onToggleSelectTrack: ((LocalTrack) -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     Column(modifier = Modifier.fillMaxSize()) {
@@ -787,7 +841,14 @@ internal fun AlbumDetailView(
                         modifier = Modifier
                             .size(112.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .border(1.dp, SonoraBorder, RoundedCornerShape(8.dp)),
+                            .border(1.dp, SonoraBorder, RoundedCornerShape(8.dp))
+                            .then(
+                                if (album.artworkUri != null && onCoverClick != null) {
+                                    Modifier.clickable { onCoverClick(album.artworkUri) }
+                                } else {
+                                    Modifier
+                                },
+                            ),
                     ) {
                         AlbumArt(
                             uri = album.artworkUri,
@@ -870,7 +931,15 @@ internal fun AlbumDetailView(
                     showCover = showCovers,
                     isCurrent = isCurrent,
                     isPlaying = isCurrent && isPlaying,
-                    onClick = { onTrackClick(index) },
+                    selected = track.id in selectedTrackIds,
+                    onClick = {
+                        if (selectedTrackIds.isNotEmpty() && onToggleSelectTrack != null) {
+                            onToggleSelectTrack(track)
+                        } else {
+                            onTrackClick(index)
+                        }
+                    },
+                    onLongClick = onToggleSelectTrack?.let { fn -> { fn(track) } },
                     onMenuClick = { onTrackMenuClick(track) },
                 )
                 if (index < album.tracks.lastIndex) {
@@ -898,6 +967,8 @@ internal fun ArtistDetailView(
     onPlayAll: () -> Unit,
     onTrackClick: (Int) -> Unit,
     onTrackMenuClick: (LocalTrack) -> Unit,
+    selectedTrackIds: Set<Long> = emptySet(),
+    onToggleSelectTrack: ((LocalTrack) -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     Column(modifier = Modifier.fillMaxSize()) {
@@ -946,7 +1017,15 @@ internal fun ArtistDetailView(
                     showCover = showCovers,
                     isCurrent = isCurrent,
                     isPlaying = isCurrent && isPlaying,
-                    onClick = { onTrackClick(index) },
+                    selected = track.id in selectedTrackIds,
+                    onClick = {
+                        if (selectedTrackIds.isNotEmpty() && onToggleSelectTrack != null) {
+                            onToggleSelectTrack(track)
+                        } else {
+                            onTrackClick(index)
+                        }
+                    },
+                    onLongClick = onToggleSelectTrack?.let { fn -> { fn(track) } },
                     onMenuClick = { onTrackMenuClick(track) },
                 )
                 if (index < artist.tracks.lastIndex) {
@@ -979,8 +1058,17 @@ internal fun PlaylistDetailView(
     onDeletePlaylist: () -> Unit,
     onTrackClick: (Int) -> Unit,
     onRemoveTrack: (LocalTrack) -> Unit,
+    onEditPlaylist: (() -> Unit)? = null,
+    onExportPlaylist: (() -> Unit)? = null,
+    onCoverClick: ((Any) -> Unit)? = null,
+    selectedTrackIds: Set<Long> = emptySet(),
+    onToggleSelectTrack: ((LocalTrack) -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
+    val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
+    val coverUri = remember(playlist.coverPath, tracks) {
+        playlistCoverFile(playlist.coverPath)?.let(Uri::fromFile) ?: tracks.firstOrNull()?.albumArtUri
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         DetailTopBar(
             title = strings.playlistDetailTitle,
@@ -990,6 +1078,32 @@ internal fun PlaylistDetailView(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
+                    if (onEditPlaylist != null) {
+                        IconButton(
+                            onClick = onEditPlaylist,
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_sonora_edit),
+                                contentDescription = s5.editPlaylist,
+                                tint = SonoraTextSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    if (onExportPlaylist != null && tracks.isNotEmpty()) {
+                        IconButton(
+                            onClick = onExportPlaylist,
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_sonora_download),
+                                contentDescription = s5.exportPlaylist,
+                                tint = SonoraTextSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
                     if (onTogglePin != null) {
                         IconButton(
                             onClick = onTogglePin,
@@ -1034,14 +1148,22 @@ internal fun PlaylistDetailView(
                         modifier = Modifier
                             .size(92.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .border(1.dp, SonoraBorder, RoundedCornerShape(8.dp)),
+                            .border(1.dp, SonoraBorder, RoundedCornerShape(8.dp))
+                            .then(
+                                if (coverUri != null && onCoverClick != null) {
+                                    Modifier.clickable { onCoverClick(coverUri) }
+                                } else {
+                                    Modifier
+                                },
+                            ),
                     ) {
                         AlbumArt(
-                            uri = tracks.firstOrNull()?.albumArtUri,
+                            uri = coverUri,
                             modifier = Modifier.fillMaxSize(),
                             cornerRadius = 8.dp,
                             iconSize = 30.dp,
                             isActive = false,
+                            imageSizePx = 512,
                         )
                     }
                     Column(
@@ -1056,6 +1178,15 @@ internal fun PlaylistDetailView(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (playlist.description.isNotBlank()) {
+                            Text(
+                                text = playlist.description,
+                                fontSize = 12.sp,
+                                color = SonoraTextSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         Text(
                             text = strings.formatTracksCount(tracks.size),
                             fontSize = 13.sp,
@@ -1092,9 +1223,19 @@ internal fun PlaylistDetailView(
                         index = index + 1,
                         track = track,
                         showIndex = showTrackNumbers,
+                        compact = compactRows,
+                        showCover = showCovers,
                         isCurrent = isCurrent,
                         isPlaying = isCurrent && isPlaying,
-                        onClick = { onTrackClick(index) },
+                        selected = track.id in selectedTrackIds,
+                        onClick = {
+                            if (selectedTrackIds.isNotEmpty() && onToggleSelectTrack != null) {
+                                onToggleSelectTrack(track)
+                            } else {
+                                onTrackClick(index)
+                            }
+                        },
+                        onLongClick = onToggleSelectTrack?.let { fn -> { fn(track) } },
                         trailingIconRes = R.drawable.ic_sonora_close,
                         trailingContentDescription = strings.removeFromPlaylistDesc,
                         onMenuClick = { onRemoveTrack(track) },
@@ -1134,12 +1275,18 @@ internal fun RemotePlaylistDetailView(
     onPlayTrack: (List<RemoteTrack>, Int) -> Unit,
     onShufflePlay: ((List<RemoteTrack>) -> Unit)? = null,
     onTrackMenuClick: ((RemoteTrack) -> Unit)? = null,
+    onCoverClick: ((Any) -> Unit)? = null,
+    selectedTrackKeys: Set<String> = emptySet(),
+    onToggleSelectTrack: ((RemoteTrack) -> Unit)? = null,
+    onTracksLoaded: ((List<RemoteTrack>) -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
+    val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
     var tracks by remember(playlist.id) { mutableStateOf<List<RemoteTrack>>(emptyList()) }
     var loading by remember(playlist.id) { mutableStateOf(true) }
     var errorMessage by remember(playlist.id) { mutableStateOf<String?>(null) }
     var reloadNonce by remember(playlist.id) { mutableIntStateOf(0) }
+    var favoritesOnly by remember(playlist.id) { mutableStateOf(false) }
 
     LaunchedEffect(dataDir, playlist.provider, playlist.id, reloadNonce) {
         loading = true
@@ -1155,6 +1302,12 @@ internal fun RemotePlaylistDetailView(
         loading = false
     }
 
+    val displayedTracks = remember(tracks, favoritesOnly, favoriteKeys) {
+        if (favoritesOnly) tracks.filter { "${it.provider}:${it.id}" in favoriteKeys } else tracks
+    }
+    LaunchedEffect(displayedTracks) {
+        onTracksLoaded?.invoke(displayedTracks)
+    }
     val coverUri = remember(playlist.artworkUrl, tracks) {
         playlist.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse)
             ?: tracks.firstOrNull()?.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse)
@@ -1227,7 +1380,14 @@ internal fun RemotePlaylistDetailView(
                         modifier = Modifier
                             .size(92.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .border(1.dp, SonoraBorder, RoundedCornerShape(8.dp)),
+                            .border(1.dp, SonoraBorder, RoundedCornerShape(8.dp))
+                            .then(
+                                if (coverUri != null && onCoverClick != null) {
+                                    Modifier.clickable { onCoverClick(coverUri) }
+                                } else {
+                                    Modifier
+                                },
+                            ),
                     ) {
                         AlbumArt(
                             uri = coverUri,
@@ -1265,13 +1425,27 @@ internal fun RemotePlaylistDetailView(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        if (tracks.isNotEmpty()) {
+                        if (displayedTracks.isNotEmpty()) {
                             Spacer(modifier = Modifier.height(2.dp))
                             PlayAllButton(
-                                onClick = { onPlayTrack(tracks, 0) },
-                                onShuffleClick = onShufflePlay?.let { fn -> { fn(tracks) } },
+                                onClick = { onPlayTrack(displayedTracks, 0) },
+                                onShuffleClick = onShufflePlay?.let { fn -> { fn(displayedTracks) } },
                             )
                         }
+                    }
+                }
+                if (tracks.isNotEmpty() && playlist.provider in FAVORITE_PROVIDERS) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FavoritesFilterChip(
+                            active = favoritesOnly,
+                            label = s5.favoritesOnly,
+                            onClick = { favoritesOnly = !favoritesOnly },
+                        )
                     }
                 }
                 HorizontalDivider(color = SonoraRowDivider, thickness = 0.5.dp)
@@ -1338,8 +1512,25 @@ internal fun RemotePlaylistDetailView(
                     }
                 }
 
+                displayedTracks.isEmpty() -> {
+                    item(key = "remote_playlist_fav_empty") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 48.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = strings.noMatchingTracks,
+                                fontSize = 13.sp,
+                                color = SonoraTextSecondary,
+                            )
+                        }
+                    }
+                }
+
                 else -> {
-                    itemsIndexed(tracks, key = { idx, tr -> "${tr.id}_$idx" }, contentType = { _, _ -> "remote_track_row" }) { index, track ->
+                    itemsIndexed(displayedTracks, key = { idx, tr -> "${tr.id}_$idx" }, contentType = { _, _ -> "remote_track_row" }) { index, track ->
                         val isCurrent = nowPlayingId == track.id
                         val trackKey = "${track.provider}:${track.id}"
                         RemoteTrackRow(
@@ -1354,7 +1545,15 @@ internal fun RemotePlaylistDetailView(
                             isDownloaded = trackKey in downloadedKeys,
                             isDownloading = trackKey in downloadingKeys,
                             isFavorite = trackKey in favoriteKeys,
-                            onClick = { onPlayTrack(tracks, index) },
+                            selected = trackKey in selectedTrackKeys,
+                            onClick = {
+                                if (selectedTrackKeys.isNotEmpty() && onToggleSelectTrack != null) {
+                                    onToggleSelectTrack(track)
+                                } else {
+                                    onPlayTrack(displayedTracks, index)
+                                }
+                            },
+                            onLongClick = onToggleSelectTrack?.let { fn -> { fn(track) } },
                             onToggleFavorite = if (onToggleFavoriteTrack != null && track.provider in FAVORITE_PROVIDERS) {
                                 { onToggleFavoriteTrack(track) }
                             } else {
@@ -1362,7 +1561,7 @@ internal fun RemotePlaylistDetailView(
                             },
                             onMenuClick = onTrackMenuClick?.let { handler -> { handler(track) } },
                         )
-                        if (index < tracks.lastIndex) {
+                        if (index < displayedTracks.lastIndex) {
                             HorizontalDivider(
                                 color = SonoraRowDivider,
                                 thickness = 0.5.dp,
@@ -1399,12 +1598,18 @@ internal fun RemoteAlbumDetailView(
     onShufflePlay: ((List<RemoteTrack>) -> Unit)? = null,
     onArtistClick: ((String) -> Unit)? = null,
     onTrackMenuClick: ((RemoteTrack) -> Unit)? = null,
+    onCoverClick: ((Any) -> Unit)? = null,
+    selectedTrackKeys: Set<String> = emptySet(),
+    onToggleSelectTrack: ((RemoteTrack) -> Unit)? = null,
+    onTracksLoaded: ((List<RemoteTrack>) -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
+    val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
     var tracks by remember(album.id) { mutableStateOf<List<RemoteTrack>>(emptyList()) }
     var loading by remember(album.id) { mutableStateOf(true) }
     var errorMessage by remember(album.id) { mutableStateOf<String?>(null) }
     var reloadNonce by remember(album.id) { mutableIntStateOf(0) }
+    var favoritesOnly by remember(album.id) { mutableStateOf(false) }
 
     LaunchedEffect(dataDir, album.provider, album.id, reloadNonce) {
         loading = true
@@ -1420,6 +1625,12 @@ internal fun RemoteAlbumDetailView(
         loading = false
     }
 
+    val displayedTracks = remember(tracks, favoritesOnly, favoriteKeys) {
+        if (favoritesOnly) tracks.filter { "${it.provider}:${it.id}" in favoriteKeys } else tracks
+    }
+    LaunchedEffect(displayedTracks) {
+        onTracksLoaded?.invoke(displayedTracks)
+    }
     val coverUri = remember(album.artworkUrl, tracks) {
         album.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse)
             ?: tracks.firstOrNull()?.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse)
@@ -1492,7 +1703,14 @@ internal fun RemoteAlbumDetailView(
                         modifier = Modifier
                             .size(112.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .border(1.dp, SonoraBorder, RoundedCornerShape(8.dp)),
+                            .border(1.dp, SonoraBorder, RoundedCornerShape(8.dp))
+                            .then(
+                                if (coverUri != null && onCoverClick != null) {
+                                    Modifier.clickable { onCoverClick(coverUri) }
+                                } else {
+                                    Modifier
+                                },
+                            ),
                     ) {
                         AlbumArt(
                             uri = coverUri,
@@ -1571,13 +1789,27 @@ internal fun RemoteAlbumDetailView(
                                 }
                             }
                         }
-                        if (tracks.isNotEmpty()) {
+                        if (displayedTracks.isNotEmpty()) {
                             Spacer(modifier = Modifier.height(2.dp))
                             PlayAllButton(
-                                onClick = { onPlayTrack(tracks, 0) },
-                                onShuffleClick = onShufflePlay?.let { fn -> { fn(tracks) } },
+                                onClick = { onPlayTrack(displayedTracks, 0) },
+                                onShuffleClick = onShufflePlay?.let { fn -> { fn(displayedTracks) } },
                             )
                         }
+                    }
+                }
+                if (tracks.isNotEmpty() && album.provider in FAVORITE_PROVIDERS) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FavoritesFilterChip(
+                            active = favoritesOnly,
+                            label = s5.favoritesOnly,
+                            onClick = { favoritesOnly = !favoritesOnly },
+                        )
                     }
                 }
                 HorizontalDivider(color = SonoraRowDivider, thickness = 0.5.dp)
@@ -1644,8 +1876,25 @@ internal fun RemoteAlbumDetailView(
                     }
                 }
 
+                displayedTracks.isEmpty() -> {
+                    item(key = "remote_album_fav_empty") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 48.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = strings.noMatchingTracks,
+                                fontSize = 13.sp,
+                                color = SonoraTextSecondary,
+                            )
+                        }
+                    }
+                }
+
                 else -> {
-                    itemsIndexed(tracks, key = { idx, tr -> "${tr.id}_$idx" }, contentType = { _, _ -> "remote_track_row" }) { index, track ->
+                    itemsIndexed(displayedTracks, key = { idx, tr -> "${tr.id}_$idx" }, contentType = { _, _ -> "remote_track_row" }) { index, track ->
                         val isCurrent = nowPlayingId == track.id
                         val trackKey = "${track.provider}:${track.id}"
                         RemoteTrackRow(
@@ -1660,7 +1909,15 @@ internal fun RemoteAlbumDetailView(
                             isDownloaded = trackKey in downloadedKeys,
                             isDownloading = trackKey in downloadingKeys,
                             isFavorite = trackKey in favoriteKeys,
-                            onClick = { onPlayTrack(tracks, index) },
+                            selected = trackKey in selectedTrackKeys,
+                            onClick = {
+                                if (selectedTrackKeys.isNotEmpty() && onToggleSelectTrack != null) {
+                                    onToggleSelectTrack(track)
+                                } else {
+                                    onPlayTrack(displayedTracks, index)
+                                }
+                            },
+                            onLongClick = onToggleSelectTrack?.let { fn -> { fn(track) } },
                             onToggleFavorite = if (onToggleFavoriteTrack != null && track.provider in FAVORITE_PROVIDERS) {
                                 { onToggleFavoriteTrack(track) }
                             } else {
@@ -1668,7 +1925,7 @@ internal fun RemoteAlbumDetailView(
                             },
                             onMenuClick = onTrackMenuClick?.let { handler -> { handler(track) } },
                         )
-                        if (index < tracks.lastIndex) {
+                        if (index < displayedTracks.lastIndex) {
                             HorizontalDivider(
                                 color = SonoraRowDivider,
                                 thickness = 0.5.dp,
@@ -1701,12 +1958,17 @@ internal fun RemoteArtistDetailView(
     onPlayTrack: (List<RemoteTrack>, Int) -> Unit,
     onAlbumClick: (RemoteAlbum) -> Unit,
     onTrackMenuClick: ((RemoteTrack) -> Unit)? = null,
+    onCoverClick: ((Any) -> Unit)? = null,
+    selectedTrackKeys: Set<String> = emptySet(),
+    onToggleSelectTrack: ((RemoteTrack) -> Unit)? = null,
+    onTracksLoaded: ((List<RemoteTrack>) -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     var detail by remember(artist.id) { mutableStateOf<RemoteArtistDetail?>(null) }
     var loading by remember(artist.id) { mutableStateOf(true) }
     var errorMessage by remember(artist.id) { mutableStateOf<String?>(null) }
     var reloadNonce by remember(artist.id) { mutableIntStateOf(0) }
+    var showFullBio by remember(artist.id) { mutableStateOf(false) }
 
     LaunchedEffect(dataDir, artist.provider, artist.id, reloadNonce) {
         loading = true
@@ -1726,6 +1988,10 @@ internal fun RemoteArtistDetailView(
     val topTracks = detail?.topTracks.orEmpty()
     val albums = detail?.albums.orEmpty()
     val appearsOn = detail?.appearsOn.orEmpty()
+    val biography = detail?.biography?.trim()?.takeIf { it.isNotEmpty() }
+    LaunchedEffect(topTracks) {
+        onTracksLoaded?.invoke(topTracks)
+    }
     val artworkUri = remember(resolvedArtist.artworkUrl, artist.artworkUrl) {
         (resolvedArtist.artworkUrl ?: artist.artworkUrl)?.takeIf { it.isNotBlank() }?.let(Uri::parse)
     }
@@ -1745,11 +2011,23 @@ internal fun RemoteArtistDetailView(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    RemoteArtistAvatar(
-                        name = resolvedArtist.name,
-                        artworkUri = artworkUri,
-                        size = 76.dp,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .then(
+                                if (artworkUri != null && onCoverClick != null) {
+                                    Modifier.clickable { onCoverClick(artworkUri) }
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    ) {
+                        RemoteArtistAvatar(
+                            name = resolvedArtist.name,
+                            artworkUri = artworkUri,
+                            size = 76.dp,
+                        )
+                    }
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1850,6 +2128,15 @@ internal fun RemoteArtistDetailView(
                 }
 
                 else -> {
+                    if (biography != null) {
+                        item(key = "artist_bio") {
+                            AboutArtistCard(
+                                biography = biography,
+                                onOpenFull = { showFullBio = true },
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            )
+                        }
+                    }
                     if (topTracks.isNotEmpty()) {
                         item(key = "artist_tracks_header") {
                             Text(
@@ -1875,7 +2162,15 @@ internal fun RemoteArtistDetailView(
                                 isDownloaded = trackKey in downloadedKeys,
                                 isDownloading = trackKey in downloadingKeys,
                                 isFavorite = trackKey in favoriteKeys,
-                                onClick = { onPlayTrack(topTracks, index) },
+                                selected = trackKey in selectedTrackKeys,
+                                onClick = {
+                                    if (selectedTrackKeys.isNotEmpty() && onToggleSelectTrack != null) {
+                                        onToggleSelectTrack(track)
+                                    } else {
+                                        onPlayTrack(topTracks, index)
+                                    }
+                                },
+                                onLongClick = onToggleSelectTrack?.let { fn -> { fn(track) } },
                                 onToggleFavorite = if (onToggleFavoriteTrack != null && track.provider in FAVORITE_PROVIDERS) {
                                     { onToggleFavoriteTrack(track) }
                                 } else {
@@ -1970,6 +2265,49 @@ internal fun RemoteArtistDetailView(
                     }
                 }
             }
+        }
+    }
+    if (showFullBio && biography != null) {
+        AboutArtistDialog(
+            artistName = resolvedArtist.name,
+            artworkUrl = resolvedArtist.artworkUrl ?: artist.artworkUrl,
+            biography = biography,
+            onDismiss = { showFullBio = false },
+        )
+    }
+}
+
+@Composable
+private fun FavoritesFilterChip(
+    active: Boolean,
+    label: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = if (active) SonoraPrimary else SonoraSurface,
+        border = if (active) null else BorderStroke(1.dp, SonoraBorder),
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(
+                painter = painterResource(if (active) R.drawable.ic_sonora_heart_filled else R.drawable.ic_sonora_heart),
+                contentDescription = null,
+                tint = if (active) SonoraOnPrimary else SonoraTextSecondary,
+                modifier = Modifier.size(13.dp),
+            )
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (active) SonoraOnPrimary else SonoraTextSecondary,
+            )
         }
     }
 }
@@ -2180,9 +2518,11 @@ internal fun AddToPlaylistDialog(
     onGoToArtist: (() -> Unit)? = null,
     onGoToAlbum: (() -> Unit)? = null,
     onEditTags: (() -> Unit)? = null,
+    onViewDetails: (() -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     val s4 = remember(strings.localeTag) { stage4StringsFor(strings.localeTag) }
+    val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
     val trackUri = track.contentUri.toString()
     val trackIdStr = track.id.toString()
 
@@ -2242,6 +2582,13 @@ internal fun AddToPlaylistDialog(
                         iconRes = R.drawable.ic_sonora_albums,
                         label = strings.goToAlbumAction,
                         onClick = onGoToAlbum,
+                    )
+                }
+                if (onViewDetails != null) {
+                    DialogActionRow(
+                        iconRes = R.drawable.ic_sonora_info,
+                        label = s5.trackDetails,
+                        onClick = onViewDetails,
                     )
                 }
                 if (onEditTags != null) {

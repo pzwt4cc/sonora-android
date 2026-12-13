@@ -23,6 +23,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import io.github.pzwt4cc.sonora_android.data.LocalMusicScanner
 import io.github.pzwt4cc.sonora_android.i18n.Stage4Strings
 import io.github.pzwt4cc.sonora_android.i18n.stage4StringsFor
+import io.github.pzwt4cc.sonora_android.i18n.stage5StringsFor
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -147,6 +148,7 @@ private const val KEY_DYNAMIC_ACCENT = "dynamic_accent"
 private const val KEY_SHOW_TIME_LEFT = "show_time_left"
 private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
 private const val KEY_PAUSE_ON_NOISY = "pause_on_noisy"
+private const val KEY_GAPLESS_PLAYBACK = "gapless_playback"
 private const val KEY_MUSIC_PROVIDER = "music_provider"
 private const val KEY_APP_LANGUAGE = "app_language"
 private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
@@ -322,6 +324,7 @@ internal data class SonoraSettingsState(
     val showTimeLeft: Boolean = false,
     val keepScreenOn: Boolean = false,
     val pauseOnNoisy: Boolean = true,
+    val gaplessPlayback: Boolean = true,
     val musicProvider: String = PROVIDER_OFFLINE,
     val appLanguage: String = AppLanguage.System.id,
     val onboardingCompleted: Boolean = false,
@@ -393,6 +396,7 @@ internal object SonoraPrefs {
             showTimeLeft = prefs.getBoolean(KEY_SHOW_TIME_LEFT, false),
             keepScreenOn = prefs.getBoolean(KEY_KEEP_SCREEN_ON, false),
             pauseOnNoisy = prefs.getBoolean(KEY_PAUSE_ON_NOISY, true),
+            gaplessPlayback = prefs.getBoolean(KEY_GAPLESS_PLAYBACK, true),
             musicProvider = MusicProviderOption.fromSlug(provider).slug,
             appLanguage = AppLanguage.fromId(language).id,
             onboardingCompleted = onboardingCompleted,
@@ -444,6 +448,7 @@ internal object SonoraPrefs {
             .putBoolean(KEY_SHOW_TIME_LEFT, state.showTimeLeft)
             .putBoolean(KEY_KEEP_SCREEN_ON, state.keepScreenOn)
             .putBoolean(KEY_PAUSE_ON_NOISY, state.pauseOnNoisy)
+            .putBoolean(KEY_GAPLESS_PLAYBACK, state.gaplessPlayback)
             .putString(KEY_MUSIC_PROVIDER, state.musicProvider)
             .putString(KEY_APP_LANGUAGE, state.appLanguage)
             .putBoolean(KEY_ONBOARDING_COMPLETED, state.onboardingCompleted)
@@ -1055,6 +1060,7 @@ internal fun SettingsScreen(
                     SettingsTabItem.Playback -> {
                         val activeProvider = MusicProviderOption.fromSlug(settings.musicProvider)
                         item(key = "playing") {
+                        val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
                         SettingsGroup(title = strings.playingGroup) {
                             SettingsSwitchRow(
                                 title = strings.pauseOnDisconnect,
@@ -1062,6 +1068,15 @@ internal fun SettingsScreen(
                                 checked = settings.pauseOnNoisy,
                                 onCheckedChange = {
                                     onSettingsChange(settings.copy(pauseOnNoisy = it))
+                                },
+                            )
+                            SettingsDivider()
+                            SettingsSwitchRow(
+                                title = s5.gaplessPlayback,
+                                subtitle = s5.gaplessPlaybackSub,
+                                checked = settings.gaplessPlayback,
+                                onCheckedChange = {
+                                    onSettingsChange(settings.copy(gaplessPlayback = it))
                                 },
                             )
                             if (activeProvider == MusicProviderOption.YouTubeMusic) {

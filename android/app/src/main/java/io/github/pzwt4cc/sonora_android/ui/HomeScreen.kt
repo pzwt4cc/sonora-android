@@ -658,10 +658,13 @@ private fun PinnedLocalShelf(
         ) {
             items(playlists, key = { "pin_local_pl:${it.id}" }, contentType = { "shelf_card" }) { playlist ->
                 val resolved = resolvePlaylistTracks(playlist, trackByUri, trackById)
+                val coverUri = remember(playlist.coverPath, resolved) {
+                    playlistCoverFile(playlist.coverPath)?.let(Uri::fromFile) ?: resolved.firstOrNull()?.albumArtUri
+                }
                 ShelfSquareCard(
                     title = playlist.name,
                     subtitle = strings.formatTracksCount(resolved.size),
-                    artworkUri = resolved.firstOrNull()?.albumArtUri,
+                    artworkUri = coverUri,
                     onClick = { onPlaylistClick(playlist) },
                     onUnpinClick = { onUnpinPlaylist(playlist) },
                 )
@@ -834,10 +837,13 @@ private fun LocalPlaylistsShelf(
         ) {
             items(playlists, key = { it.id }, contentType = { "shelf_card" }) { playlist ->
                 val resolved = resolvePlaylistTracks(playlist, trackByUri, trackById)
+                val coverUri = remember(playlist.coverPath, resolved) {
+                    playlistCoverFile(playlist.coverPath)?.let(Uri::fromFile) ?: resolved.firstOrNull()?.albumArtUri
+                }
                 ShelfSquareCard(
                     title = playlist.name,
                     subtitle = strings.formatTracksCount(resolved.size),
-                    artworkUri = resolved.firstOrNull()?.albumArtUri,
+                    artworkUri = coverUri,
                     onClick = { onPlaylistClick(playlist) },
                 )
             }

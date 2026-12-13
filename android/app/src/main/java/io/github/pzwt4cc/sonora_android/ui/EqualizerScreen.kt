@@ -9,6 +9,8 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -19,7 +21,10 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import io.github.pzwt4cc.sonora_android.player.AudioRouteDevice
+import io.github.pzwt4cc.sonora_android.i18n.stage5StringsFor
+import io.github.pzwt4cc.sonora_android.player.AudioSignalStatus
 import io.github.pzwt4cc.sonora_android.player.AudioRouteMonitor
+import io.github.pzwt4cc.sonora_android.player.PlaybackService
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -252,6 +257,8 @@ internal fun EqualizerScreen(
     var showRuleDevicePicker by remember { mutableStateOf(false) }
     var showRuleSoundPicker by remember { mutableStateOf(false) }
 
+    val s5 = remember(appStrings.localeTag) { stage5StringsFor(appStrings.localeTag) }
+    val signalStatus by PlaybackService.audioSignalStatus.collectAsState()
     val activeRouteDevice by AudioRouteMonitor.currentDevice.collectAsState()
     val connectedRouteDevices by AudioRouteMonitor.connectedDevices.collectAsState()
     val routeAppliedSnapshot by AudioRouteMonitor.appliedSnapshot.collectAsState()
@@ -668,6 +675,13 @@ internal fun EqualizerScreen(
                                 eqStrings = eqStrings,
                                 onLowerPreamp = { runAsync { eqLowerPreamp(dataDir) } },
                             )
+                            SignalPathStrip(
+                                signalStatus = signalStatus,
+                                eqEnabled = current.enabled,
+                                normalisationEnabled = current.normalised,
+                                outputDeviceName = activeRouteDevice?.name,
+                                s5 = s5,
+                            )
                         }
                     }
 
@@ -836,36 +850,92 @@ internal fun EqualizerScreen(
                             },
                         )
 
+                        val importApoText: (String, String) -> Unit = { profileName, text ->
+                            scope.launch {
+                                val res = withContext(Dispatchers.IO) {
+                                    runCatching { eqImportApo(dataDir, profileName, text) }
+                                }
+                                res.onSuccess { imported ->
+                                    applyState(imported.state)
+                                    Toast.makeText(
+                                        context,
+                                        imported.state.activeProfileName,
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }.onFailure { err ->
+                                    val msg = if (err is SonoraException.Parse && err.reason == "import-too-large") {
+                                        eqStrings.importTooLargeToast
+                                    } else {
+                                        eqStrings.importNothingToast
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                        val importApoFileLauncher = rememberLauncherForActivityResult(
+                            contract = ActivityResultContracts.OpenDocument(),
+                        ) { uri ->
+                            if (uri == null) return@rememberLauncherForActivityResult
+                            scope.launch {
+                                val loaded = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val content = context.contentResolver.openInputStream(uri)
+                                            ?.bufferedReader()
+                                            ?.use { it.readText() }
+                                            .orEmpty()
+                                        val fileName = uri.lastPathSegment
+                                            ?.substringAfterLast('/')
+                                            ?.substringBeforeLast('.')
+                                            ?.takeIf { it.isNotBlank() }
+                                            ?: "APO"
+                                        fileName to content
+                                    }.getOrNull()
+                                }
+                                if (loaded == null || loaded.second.isBlank()) {
+                                    Toast.makeText(context, eqStrings.importNothingToast, Toast.LENGTH_SHORT).show()
+                                } else {
+                                    importApoText(loaded.first, loaded.second)
+                                }
+                            }
+                        }
+                        val exportApoFileLauncher = rememberLauncherForActivityResult(
+                            contract = ActivityResultContracts.CreateDocument("text/plain"),
+                        ) { uri ->
+                            if (uri == null) return@rememberLauncherForActivityResult
+                            scope.launch {
+                                val ok = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val apo = eqExportApo(dataDir)
+                                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                                            out.write(apo.toByteArray(Charsets.UTF_8))
+                                        }
+                                        true
+                                    }.getOrDefault(false)
+                                }
+                                if (ok) {
+                                    Toast.makeText(context, s5.apoFileExported, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
                         TransferSection(
-                            eqStrings = eqStrings,
-                            onImport = {
+                            s5 = s5,
+                            onImportFile = { importApoFileLauncher.launch(arrayOf("text/plain", "*/*")) },
+                            onExportFile = {
+                                val safeName = current.activeProfileName
+                                    .replace(Regex("[^\\p{L}\\p{N}_ -]+"), "_")
+                                    .trim()
+                                    .ifBlank { "sonora_eq" }
+                                exportApoFileLauncher.launch("$safeName.txt")
+                            },
+                            onImportClipboard = {
                                 val text = clipboard.getText()?.text.orEmpty()
                                 if (text.isBlank()) {
                                     Toast.makeText(context, eqStrings.pasteEmptyToast, Toast.LENGTH_SHORT).show()
                                 } else {
-                                    scope.launch {
-                                        val res = withContext(Dispatchers.IO) {
-                                            runCatching { eqImportApo(dataDir, "APO", text) }
-                                        }
-                                        res.onSuccess { imported ->
-                                            applyState(imported.state)
-                                            Toast.makeText(
-                                                context,
-                                                imported.state.activeProfileName,
-                                                Toast.LENGTH_SHORT,
-                                            ).show()
-                                        }.onFailure { err ->
-                                            val msg = if (err is SonoraException.Parse && err.reason == "import-too-large") {
-                                                eqStrings.importTooLargeToast
-                                            } else {
-                                                eqStrings.importNothingToast
-                                            }
-                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
+                                    importApoText("APO", text)
                                 }
                             },
-                            onExport = {
+                            onExportClipboard = {
                                 scope.launch {
                                     val apo = withContext(Dispatchers.IO) { eqExportApo(dataDir) }
                                     clipboard.setText(AnnotatedString(apo))
@@ -2232,53 +2302,147 @@ private fun ValueChip(
 
 @Composable
 private fun TransferSection(
-    eqStrings: EqStrings,
-    onImport: () -> Unit,
-    onExport: () -> Unit,
+    s5: io.github.pzwt4cc.sonora_android.i18n.Stage5Strings,
+    onImportFile: () -> Unit,
+    onExportFile: () -> Unit,
+    onImportClipboard: () -> Unit,
+    onExportClipboard: () -> Unit,
 ) {
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Surface(
-            shape = RoundedCornerShape(9.dp),
-            color = SonoraPopover,
-            border = BorderStroke(1.dp, SonoraBorder),
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(9.dp))
-                .clickable(onClick = onImport),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Box(
-                modifier = Modifier.padding(vertical = 12.dp),
-                contentAlignment = Alignment.Center,
+            TransferActionButton(
+                label = s5.importApoFile,
+                onClick = onImportFile,
+                modifier = Modifier.weight(1f),
+            )
+            TransferActionButton(
+                label = s5.exportApoFile,
+                onClick = onExportFile,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            TransferActionButton(
+                label = s5.importApoClipboard,
+                onClick = onImportClipboard,
+                modifier = Modifier.weight(1f),
+            )
+            TransferActionButton(
+                label = s5.exportApoClipboard,
+                onClick = onExportClipboard,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun TransferActionButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(9.dp),
+        color = SonoraPopover,
+        border = BorderStroke(1.dp, SonoraBorder),
+        modifier = modifier
+            .clip(RoundedCornerShape(9.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Box(
+            modifier = Modifier.padding(vertical = 11.dp, horizontal = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = SonoraTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SignalPathStrip(
+    signalStatus: AudioSignalStatus,
+    eqEnabled: Boolean,
+    normalisationEnabled: Boolean,
+    outputDeviceName: String?,
+    s5: io.github.pzwt4cc.sonora_android.i18n.Stage5Strings,
+) {
+    val dspActive = eqEnabled || normalisationEnabled
+    val (statusLabel, dotColor) = when {
+        !signalStatus.active -> s5.signalIdle to SonoraTextMuted
+        signalStatus.bitPerfectMixerActive && !dspActive -> s5.signalBitPerfect to Color(0xFF22C55E)
+        dspActive -> s5.signalDspActive to Color(0xFFF59E0B)
+        else -> s5.signalDirectPcm to SonoraPrimary
+    }
+    val detailParts = buildList {
+        if (signalStatus.active && signalStatus.sampleRateHz > 0) {
+            add(String.format(Locale.US, "%.1f kHz", signalStatus.sampleRateHz / 1000.0))
+        }
+        if (signalStatus.active && signalStatus.bitDepth > 0) {
+            add("${signalStatus.bitDepth}-bit")
+        }
+        if (signalStatus.active && signalStatus.channels > 0) {
+            add("${signalStatus.channels}ch")
+        }
+        if (eqEnabled) add("EQ")
+        if (normalisationEnabled) add("Norm")
+        outputDeviceName?.takeIf { it.isNotBlank() }?.let { add(it) }
+    }
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = SonoraBg.copy(alpha = 0.6f),
+        border = BorderStroke(1.dp, SonoraBorder.copy(alpha = 0.7f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp),
+    ) {
+        FlowRow(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(dotColor),
+                )
                 Text(
-                    text = eqStrings.importAction,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
+                    text = statusLabel,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
                     color = SonoraTextPrimary,
                 )
             }
-        }
-        Surface(
-            shape = RoundedCornerShape(9.dp),
-            color = SonoraPopover,
-            border = BorderStroke(1.dp, SonoraBorder),
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(9.dp))
-                .clickable(onClick = onExport),
-        ) {
-            Box(
-                modifier = Modifier.padding(vertical = 12.dp),
-                contentAlignment = Alignment.Center,
-            ) {
+            if (detailParts.isNotEmpty()) {
                 Text(
-                    text = eqStrings.exportAction,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = SonoraTextPrimary,
+                    text = detailParts.joinToString(" · "),
+                    fontSize = 11.sp,
+                    color = SonoraTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

@@ -33,7 +33,7 @@ pub use provider::{
 };
 pub use scrobble::{ScrobbleActionResult, ScrobbleServiceStatus, ScrobbleTrackInput};
 pub use sponsorblock::SponsorBlockSegment;
-pub use tags::AudioTags;
+pub use tags::{AudioFileInfo, AudioTags};
 
 uniffi::setup_scaffolding!();
 
@@ -117,6 +117,43 @@ pub fn add_track_to_playlist(data_dir: String, playlist_id: String, track_id: St
 #[uniffi::export]
 pub fn remove_track_from_playlist(data_dir: String, playlist_id: String, track_id: String) -> bool {
     playlists::remove_track_from_playlist_impl(&data_dir, &playlist_id, &track_id)
+}
+
+#[uniffi::export]
+pub fn update_playlist_details(
+    data_dir: String,
+    playlist_id: String,
+    name: String,
+    description: String,
+) -> bool {
+    playlists::update_playlist_details_impl(&data_dir, &playlist_id, &name, &description)
+}
+
+#[uniffi::export]
+pub fn set_playlist_cover(
+    data_dir: String,
+    playlist_id: String,
+    cover_path: Option<String>,
+) -> bool {
+    playlists::set_playlist_cover_impl(&data_dir, &playlist_id, cover_path.as_deref())
+}
+
+#[uniffi::export]
+pub fn add_tracks_to_playlist(
+    data_dir: String,
+    playlist_id: String,
+    track_ids: Vec<String>,
+) -> u32 {
+    playlists::add_tracks_to_playlist_impl(&data_dir, &playlist_id, &track_ids)
+}
+
+#[uniffi::export]
+pub fn remove_tracks_from_playlist(
+    data_dir: String,
+    playlist_id: String,
+    track_ids: Vec<String>,
+) -> u32 {
+    playlists::remove_tracks_from_playlist_impl(&data_dir, &playlist_id, &track_ids)
 }
 
 #[uniffi::export]
@@ -335,6 +372,11 @@ pub fn read_audio_tags_fd(fd: i32) -> Result<AudioTags, SonoraError> {
 #[uniffi::export]
 pub fn write_audio_tags_fd(fd: i32, tags: AudioTags) -> Result<(), SonoraError> {
     tags::write_audio_tags_fd_impl(fd, tags)
+}
+
+#[uniffi::export]
+pub fn read_audio_file_info_fd(fd: i32) -> Result<AudioFileInfo, SonoraError> {
+    tags::read_audio_file_info_fd_impl(fd)
 }
 
 #[uniffi::export]

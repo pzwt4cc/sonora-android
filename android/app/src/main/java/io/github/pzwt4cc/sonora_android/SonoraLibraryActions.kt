@@ -12,6 +12,7 @@ import io.github.pzwt4cc.sonora_android.data.AppUpdateStatus
 import io.github.pzwt4cc.sonora_android.data.LocalTrack
 import io.github.pzwt4cc.sonora_android.data.OfflineDownloadsStore
 import io.github.pzwt4cc.sonora_android.data.PinnedPlaylistsStore
+import io.github.pzwt4cc.sonora_android.data.SearchHistoryStore
 import io.github.pzwt4cc.sonora_android.data.cachedAvailableUpdate
 import io.github.pzwt4cc.sonora_android.data.cachedReleaseApk
 import io.github.pzwt4cc.sonora_android.data.checkLatestRelease
@@ -403,6 +404,72 @@ internal fun SonoraAppState.refreshPlaylists() {
         playlists = withContext(Dispatchers.IO) {
             runCatching { getPlaylists(dataDir) }.getOrDefault(playlists)
         }
+    }
+}
+
+internal fun SonoraAppState.recordSearchQuery(query: String) {
+    val trimmed = query.trim()
+    if (trimmed.isEmpty()) return
+    val historyScope = searchHistoryScope
+    scope.launch {
+        val updated = withContext(Dispatchers.IO) {
+            SearchHistoryStore.add(context, historyScope, trimmed)
+        }
+        if (searchHistoryScope == historyScope) {
+            searchHistory = updated
+        }
+    }
+}
+
+internal fun SonoraAppState.removeSearchHistoryItem(query: String) {
+    val historyScope = searchHistoryScope
+    scope.launch {
+        val updated = withContext(Dispatchers.IO) {
+            SearchHistoryStore.remove(context, historyScope, query)
+        }
+        if (searchHistoryScope == historyScope) {
+            searchHistory = updated
+        }
+    }
+}
+
+internal fun SonoraAppState.clearSearchHistory() {
+    val historyScope = searchHistoryScope
+    scope.launch {
+        val updated = withContext(Dispatchers.IO) {
+            SearchHistoryStore.clear(context, historyScope)
+        }
+        if (searchHistoryScope == historyScope) {
+            searchHistory = updated
+        }
+    }
+}
+
+internal fun SonoraAppState.clearTrackSelection() {
+    selectedLocalTrackIds = emptySet()
+    selectedRemoteTracks = emptyMap()
+}
+
+internal fun SonoraAppState.toggleSelectLocalTrack(track: LocalTrack) {
+    if (selectedRemoteTracks.isNotEmpty()) {
+        selectedRemoteTracks = emptyMap()
+    }
+    selectedLocalTrackIds = if (track.id in selectedLocalTrackIds) {
+        selectedLocalTrackIds - track.id
+    } else {
+        selectedLocalTrackIds + track.id
+    }
+}
+
+internal fun SonoraAppState.toggleSelectRemoteTrack(track: RemoteTrack) {
+    if (selectedLocalTrackIds.isNotEmpty()) {
+        selectedLocalTrackIds = emptySet()
+    }
+    val key = "${track.provider}:${track.id}"
+    selectedRemoteTracks = if (key in selectedRemoteTracks) {
+        selectedRemoteTracks - key
+    } else {
+        selectedRemoteTracks + (key to track)
     }
 }
 
