@@ -157,8 +157,26 @@ pub fn save_youtube_session(
     authuser: u32,
     page_id: Option<String>,
     account_name: Option<String>,
+    account_detail: Option<String>,
+    avatar_url: Option<String>,
 ) -> AuthActionResult {
-    auth::save_youtube_session_impl(&data_dir, &raw_cookies, authuser, page_id, account_name)
+    auth::save_youtube_session_impl(
+        &data_dir,
+        &raw_cookies,
+        authuser,
+        page_id,
+        account_name,
+        account_detail,
+        avatar_url,
+    )
+}
+
+#[uniffi::export]
+pub fn refresh_provider_profile(
+    data_dir: String,
+    provider: String,
+) -> Option<ProviderSessionSummary> {
+    auth::refresh_provider_profile_impl(&data_dir, &provider)
 }
 
 #[uniffi::export]

@@ -78,6 +78,7 @@ import kotlinx.coroutines.Job
 import uniffi.sonora_ffi.AudioTags
 import uniffi.sonora_ffi.EqStateSnapshot
 import uniffi.sonora_ffi.PlaylistRecord
+import uniffi.sonora_ffi.ProviderSessionSummary
 import uniffi.sonora_ffi.RemoteAlbum
 import uniffi.sonora_ffi.RemotePlaylist
 import uniffi.sonora_ffi.RemoteSearchResults
@@ -134,6 +135,9 @@ internal class SonoraAppState(
     var settings by mutableStateOf(SonoraPrefs.load(context))
     var updateStatus by mutableStateOf<AppUpdateStatus>(AppUpdateStatus.Idle)
     var signedInProviders by mutableStateOf<Set<String>>(emptySet())
+    var providerSessions by mutableStateOf<Map<String, ProviderSessionSummary>>(emptyMap())
+    var showAccountScreen by mutableStateOf(false)
+    var authTargetProvider by mutableStateOf<MusicProviderOption?>(null)
     var showSettings by mutableStateOf(false)
     var showEqualizer by mutableStateOf(false)
     var showSleepTimerDialog by mutableStateOf(false)
@@ -529,7 +533,9 @@ internal class SonoraAppState(
             !showSettings &&
             !showPlayHistory &&
             !showDownloadsManager &&
-            !showEqualizer
+            !showEqualizer &&
+            !showAccountScreen &&
+            authTargetProvider == null
 
     var homeRecentLocalTracks by mutableStateOf<List<LocalTrack>>(emptyList())
     var homeRecentRemoteTracks by mutableStateOf<List<RemoteTrack>>(emptyList())

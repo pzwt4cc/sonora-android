@@ -133,6 +133,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import uniffi.sonora_ffi.ProviderSessionSummary
 import uniffi.sonora_ffi.RemoteAlbum
 import io.github.pzwt4cc.sonora_android.data.remoteAlbumPinKey
 import io.github.pzwt4cc.sonora_android.data.remotePlaylistPinKey
@@ -311,11 +312,14 @@ internal fun LibraryTopBar(
     isRefreshing: Boolean,
     hasUpdateAvailable: Boolean = false,
     activeDownloadCount: Int = 0,
+    hasSignedInAccount: Boolean = false,
+    onAccountClick: (() -> Unit)? = null,
     onDownloadsClick: (() -> Unit)? = null,
     onRefreshClick: () -> Unit,
     onSettingsClick: () -> Unit,
 ) {
     val strings = LocalAppStrings.current
+    val s4 = remember(strings.localeTag) { stage4StringsFor(strings.localeTag) }
     val refreshRotation = remember { Animatable(0f) }
 
     LaunchedEffect(isRefreshing) {
@@ -334,7 +338,7 @@ internal fun LibraryTopBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+            .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(
@@ -342,13 +346,21 @@ internal fun LibraryTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = "Sonora",
-                fontSize = 24.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = (-0.5).sp,
-                color = SonoraTextPrimary,
-            )
+            if (onAccountClick != null) {
+                IconButton(
+                    onClick = onAccountClick,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_sonora_account),
+                        contentDescription = s4.accountTitle,
+                        tint = if (hasSignedInAccount) SonoraTextPrimary else SonoraTextSecondary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            } else {
+                Spacer(modifier = Modifier.size(36.dp))
+            }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -2323,5 +2335,131 @@ private fun LikeDestinationOptionRow(
                 )
             }
         }
+    }
+}
+
+
+private fun profileInitials(label: String): String {
+    val parts = label.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+    return when {
+        parts.isEmpty() -> "?"
+        parts.size == 1 -> parts[0].take(2).uppercase()
+        else -> (parts[0].take(1) + parts[1].take(1)).uppercase()
+    }
+}
+
+@Composable
+internal fun ProviderProfileCard(
+    provider: MusicProviderOption,
+    session: ProviderSessionSummary?,
+    modifier: Modifier = Modifier,
+    avatarSize: Dp = 52.dp,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val strings = LocalAppStrings.current
+    val context = LocalContext.current
+    val isOffline = provider == MusicProviderOption.Offline
+    val primaryTitle = when {
+        isOffline -> strings.providerOfflineLabel
+        session != null -> session.accountLabel?.takeIf { it.isNotBlank() } ?: provider.label(strings)
+        else -> provider.label(strings)
+    }
+    val detailText = when {
+        isOffline -> strings.providerOfflineDesc
+        session != null -> session.accountDetail?.takeIf { it.isNotBlank() } ?: provider.displayName
+        else -> strings.providerSignedOutStatus
+    }
+    val avatarUrl = if (isOffline) null else session?.avatarUrl?.takeIf { it.isNotBlank() }
+
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(avatarSize)
+                .clip(CircleShape)
+                .background(SonoraSurface)
+                .border(1.dp, SonoraBorder, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            when {
+                isOffline -> {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_sonora_music_note),
+                        contentDescription = null,
+                        tint = SonoraPrimary,
+                        modifier = Modifier.size(avatarSize * 0.44f),
+                    )
+                }
+                session != null -> {
+                    Text(
+                        text = profileInitials(primaryTitle),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SonoraTextPrimary,
+                    )
+                    if (avatarUrl != null) {
+                        val sizePx = with(LocalDensity.current) { avatarSize.roundToPx() }
+                        val request = remember(context, avatarUrl, sizePx) {
+                            ImageRequest.Builder(context)
+                                .data(avatarUrl)
+                                .size(sizePx)
+                                .crossfade(true)
+                                .build()
+                        }
+                        AsyncImage(
+                            model = request,
+                            contentDescription = primaryTitle,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+                else -> {
+                    Icon(
+                        painter = painterResource(provider.iconRes()),
+                        contentDescription = null,
+                        tint = provider.brandColor(),
+                        modifier = Modifier.size(avatarSize * 0.44f),
+                    )
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text(
+                text = primaryTitle,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = SonoraTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    painter = painterResource(provider.iconRes()),
+                    contentDescription = null,
+                    tint = if (isOffline) SonoraTextSecondary else provider.brandColor(),
+                    modifier = Modifier.size(13.dp),
+                )
+                Text(
+                    text = detailText,
+                    fontSize = 13.sp,
+                    color = SonoraTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        trailing?.invoke()
     }
 }

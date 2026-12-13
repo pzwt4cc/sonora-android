@@ -23,6 +23,8 @@ import io.github.pzwt4cc.sonora_android.ui.FAVORITE_PROVIDERS
 import io.github.pzwt4cc.sonora_android.ui.LIBRARY_IS_FAVORITES_PROVIDERS
 import io.github.pzwt4cc.sonora_android.ui.LibraryAlbum
 import io.github.pzwt4cc.sonora_android.ui.LibraryDetail
+import io.github.pzwt4cc.sonora_android.ui.MusicProviderOption
+import io.github.pzwt4cc.sonora_android.ui.clearSonoraWebViewData
 import io.github.pzwt4cc.sonora_android.ui.SonoraPrefs
 import io.github.pzwt4cc.sonora_android.ui.favoriteTrackKey
 import io.github.pzwt4cc.sonora_android.ui.formatSonoraError
@@ -40,6 +42,7 @@ import uniffi.sonora_ffi.addTrackToRemotePlaylist
 import uniffi.sonora_ffi.fetchProviderFavoriteIds
 import uniffi.sonora_ffi.fetchProviderPlaylistTracks
 import uniffi.sonora_ffi.getPlaylists
+import uniffi.sonora_ffi.deleteProviderSession
 import uniffi.sonora_ffi.getSignedInProviders
 import uniffi.sonora_ffi.searchProvider
 import uniffi.sonora_ffi.setProviderTrackFavorite
@@ -464,11 +467,32 @@ internal fun SonoraAppState.downloadRemoteTracks(tracks: List<RemoteTrack>) {
 
 internal fun SonoraAppState.refreshSignedInProviders() {
     scope.launch {
-        signedInProviders = withContext(Dispatchers.IO) {
+        val sessions = withContext(Dispatchers.IO) {
             runCatching {
-                getSignedInProviders(dataDir).mapTo(HashSet()) { it.provider }
-            }.getOrDefault(signedInProviders)
+                getSignedInProviders(dataDir).associateBy { it.provider }
+            }.getOrDefault(providerSessions)
         }
+        providerSessions = sessions
+        signedInProviders = sessions.keys
+    }
+}
+
+internal fun SonoraAppState.selectMusicProvider(option: MusicProviderOption) {
+    val updated = settings.copy(musicProvider = option.slug)
+    settings = updated
+    scope.launch(Dispatchers.IO) { SonoraPrefs.save(context, updated) }
+}
+
+internal fun SonoraAppState.signOutMusicProvider(option: MusicProviderOption) {
+    clearSonoraWebViewData(providerSlug = option.slug)
+    if (option == activeProvider) {
+        selectMusicProvider(MusicProviderOption.Offline)
+    }
+    scope.launch {
+        withContext(Dispatchers.IO) {
+            runCatching { deleteProviderSession(dataDir, option.slug) }
+        }
+        refreshSignedInProviders()
     }
 }
 

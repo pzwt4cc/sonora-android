@@ -70,7 +70,9 @@ import uniffi.sonora_ffi.fetchProviderPlaylists
 import uniffi.sonora_ffi.fetchSponsorblockSegments
 import uniffi.sonora_ffi.fetchUpNextTracks
 import uniffi.sonora_ffi.getPlaylists
+import uniffi.sonora_ffi.ProviderSessionSummary
 import uniffi.sonora_ffi.getSignedInProviders
+import uniffi.sonora_ffi.refreshProviderProfile
 import uniffi.sonora_ffi.reportYoutubePlay
 import uniffi.sonora_ffi.scrobbleFlushBacklog
 import uniffi.sonora_ffi.scrobbleNowPlaying
@@ -210,15 +212,29 @@ internal fun SonoraAppEffects(
             runCatching { checkStorage(dataDir) }
             runCatching { eqSetNormalisation(dataDir, state.settings.normalizeLoudness) }
             val pl = runCatching { getPlaylists(dataDir) }.getOrDefault(emptyList())
-            val signed = runCatching {
-                getSignedInProviders(dataDir).mapTo(HashSet()) { it.provider }
-            }.getOrDefault(emptySet())
+            val sessions = runCatching {
+                getSignedInProviders(dataDir).associateBy { it.provider }
+            }.getOrDefault(emptyMap())
             val eqOn = runCatching { eqGetState(dataDir).enabled }.getOrDefault(false)
-            Triple(pl, signed, eqOn)
+            Triple(pl, sessions, eqOn)
         }
         state.playlists = loaded.first
-        state.signedInProviders = loaded.second
+        state.providerSessions = loaded.second
+        state.signedInProviders = loaded.second.keys
         state.eqEnabled = loaded.third
+    }
+
+    LaunchedEffect(dataDir, state.activeProvider.slug, state.isOnlineAuthorized, state.isLocalFallback, state.remoteRefreshNonce) {
+        val slug = state.activeProvider.slug
+        if (!state.isOnlineAuthorized || slug != "youtube") return@LaunchedEffect
+        val cur = state.providerSessions[slug]
+        if (cur != null && !cur.avatarUrl.isNullOrBlank() && !cur.accountDetail.isNullOrBlank()) return@LaunchedEffect
+        val updated = withContext(Dispatchers.IO) {
+            runCatching { refreshProviderProfile(dataDir, slug) }.getOrNull()
+        }
+        if (updated != null) {
+            state.providerSessions = state.providerSessions + (slug to updated)
+        }
     }
 
     LaunchedEffect(state.routeAppliedSnapshot) {
@@ -974,12 +990,25 @@ internal fun SonoraAppEffects(
         state.playRemoteTrack(state.activeRemoteQueue, state.activeRemoteIndex, preserveBase = true)
     }
 
-    BackHandler(enabled = state.searchExpanded && state.activeDetail == null && !state.showSettings && !state.showNowPlaying) {
+    BackHandler(
+        enabled = state.searchExpanded &&
+            state.activeDetail == null &&
+            !state.showSettings &&
+            !state.showNowPlaying &&
+            !state.showAccountScreen &&
+            state.authTargetProvider == null,
+    ) {
         state.searchQuery = ""
         state.searchExpanded = false
     }
 
-    BackHandler(enabled = state.activeDetail != null && !state.showSettings && !state.showNowPlaying) {
+    BackHandler(
+        enabled = state.activeDetail != null &&
+            !state.showSettings &&
+            !state.showNowPlaying &&
+            !state.showAccountScreen &&
+            state.authTargetProvider == null,
+    ) {
         state.detailStack = state.detailStack.dropLast(1)
     }
 
@@ -988,7 +1017,9 @@ internal fun SonoraAppEffects(
             state.activeDetail == null &&
             !state.searchExpanded &&
             !state.showSettings &&
-            !state.showNowPlaying,
+            !state.showNowPlaying &&
+            !state.showAccountScreen &&
+            state.authTargetProvider == null,
     ) {
         state.mainSection = MainSection.Home
     }
