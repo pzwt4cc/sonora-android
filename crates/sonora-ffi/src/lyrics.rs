@@ -4,7 +4,7 @@ use std::io::{BufReader, Read as _, Seek as _, SeekFrom};
 use std::ops::Range;
 use std::path::Path;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use storage::Cache;
 
-use crate::auth::{StoredSession, jellyfin_auth_header, load_session};
+use crate::auth::{StoredSession, http_client as shared_http_client, jellyfin_auth_header, load_session};
 use crate::provider::{
     jellyfin_get_json, plex_get_json, plex_resolve_music_section, subsonic_get_json,
 };
@@ -242,7 +242,6 @@ struct Query<'a> {
     data_dir: Option<&'a str>,
 }
 
-static HTTP_CLIENT: OnceLock<Option<reqwest::blocking::Client>> = OnceLock::new();
 static LYRICS_CACHE: OnceLock<Mutex<Option<(PathBuf, Cache)>>> = OnceLock::new();
 
 fn open_lyrics_cache(dir: &Path) -> Cache {
@@ -262,27 +261,7 @@ fn open_lyrics_cache(dir: &Path) -> Cache {
 }
 
 fn http_client() -> Option<&'static reqwest::blocking::Client> {
-    HTTP_CLIENT
-        .get_or_init(|| {
-            let _ = rustls::crypto::ring::default_provider().install_default();
-            let mut roots = rustls::RootCertStore::empty();
-            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-            let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(
-                rustls::crypto::ring::default_provider(),
-            ))
-            .with_safe_default_protocol_versions()
-            .ok()?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-            tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-
-            reqwest::blocking::Client::builder()
-                .use_preconfigured_tls(tls)
-                .timeout(Duration::from_secs(10))
-                .build()
-                .ok()
-        })
-        .as_ref()
+    shared_http_client().ok()
 }
 
 pub fn fetch_lyrics_with_options(
@@ -1632,9 +1611,9 @@ fn collect_values<'a>(val: &'a Value, key: &str, out: &mut Vec<&'a Value>) {
     }
 }
 
-fn parse_yt_search_candidate(
-    r: &Value,
-) -> Option<(String, String, String, Option<String>, Option<u64>)> {
+type YtSearchCandidate = (String, String, String, Option<String>, Option<u64>);
+
+fn parse_yt_search_candidate(r: &Value) -> Option<YtSearchCandidate> {
     let video_id = r
         .pointer("/playlistItemData/videoId")
         .and_then(Value::as_str)
@@ -2305,6 +2284,7 @@ fn fetch_netease(query: &Query<'_>) -> Vec<Hit> {
     songs.truncate(NETEASE_CANDIDATES);
 
     std::thread::scope(|s| {
+        #[allow(clippy::needless_collect)]
         let handles: Vec<_> = songs
             .into_iter()
             .filter(|song| {

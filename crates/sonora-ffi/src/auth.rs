@@ -801,23 +801,22 @@ pub(crate) fn save_youtube_session_impl(
     let mut clean_avatar = avatar_url
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
-    if clean_name.is_none() || clean_detail.is_none() || clean_avatar.is_none() {
-        if let Some((fetched_name, fetched_detail, fetched_avatar)) =
+    if (clean_name.is_none() || clean_detail.is_none() || clean_avatar.is_none())
+        && let Some((fetched_name, fetched_detail, fetched_avatar)) =
             crate::provider::fetch_youtube_account_profile(
                 &cookies,
                 authuser as usize,
                 clean_page_id.as_deref(),
             )
-        {
-            if clean_name.is_none() {
-                clean_name = Some(fetched_name);
-            }
-            if clean_detail.is_none() {
-                clean_detail = fetched_detail;
-            }
-            if clean_avatar.is_none() {
-                clean_avatar = fetched_avatar;
-            }
+    {
+        if clean_name.is_none() {
+            clean_name = Some(fetched_name);
+        }
+        if clean_detail.is_none() {
+            clean_detail = fetched_detail;
+        }
+        if clean_avatar.is_none() {
+            clean_avatar = fetched_avatar;
         }
     }
     let session = StoredSession::Youtube {

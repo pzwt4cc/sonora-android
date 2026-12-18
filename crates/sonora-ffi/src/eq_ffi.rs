@@ -1722,11 +1722,11 @@ fn process_pcm_bytes(
             let frame_bytes = channels * 2;
             for frame in bytes.chunks_exact_mut(frame_bytes) {
                 pipeline.begin_frame();
-                for (ch, sample_bytes) in frame.chunks_exact_mut(2).enumerate() {
-                    let raw = i16::from_ne_bytes([sample_bytes[0], sample_bytes[1]]);
+                for (ch, sample_bytes) in frame.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                    let raw = i16::from_ne_bytes(*sample_bytes);
                     let processed = pipeline.process_sample(ch, f32::from(raw) / 32768.0);
                     let out = (processed * 32768.0).clamp(-32768.0, 32767.0).round() as i16;
-                    sample_bytes.copy_from_slice(&out.to_ne_bytes());
+                    *sample_bytes = out.to_ne_bytes();
                 }
             }
         }
@@ -1734,20 +1734,15 @@ fn process_pcm_bytes(
             let frame_bytes = channels * 4;
             for frame in bytes.chunks_exact_mut(frame_bytes) {
                 pipeline.begin_frame();
-                for (ch, sample_bytes) in frame.chunks_exact_mut(4).enumerate() {
-                    let raw = f32::from_ne_bytes([
-                        sample_bytes[0],
-                        sample_bytes[1],
-                        sample_bytes[2],
-                        sample_bytes[3],
-                    ]);
+                for (ch, sample_bytes) in frame.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    let raw = f32::from_ne_bytes(*sample_bytes);
                     let processed = pipeline.process_sample(ch, raw);
                     let safe = if processed.is_finite() {
                         processed
                     } else {
                         0.0
                     };
-                    sample_bytes.copy_from_slice(&safe.to_ne_bytes());
+                    *sample_bytes = safe.to_ne_bytes();
                 }
             }
         }
@@ -1755,7 +1750,7 @@ fn process_pcm_bytes(
             let frame_bytes = channels * 3;
             for frame in bytes.chunks_exact_mut(frame_bytes) {
                 pipeline.begin_frame();
-                for (ch, sample_bytes) in frame.chunks_exact_mut(3).enumerate() {
+                for (ch, sample_bytes) in frame.as_chunks_mut::<3>().0.iter_mut().enumerate() {
                     let raw = if cfg!(target_endian = "little") {
                         i32::from(sample_bytes[0])
                             | (i32::from(sample_bytes[1]) << 8)
@@ -1786,19 +1781,14 @@ fn process_pcm_bytes(
             let frame_bytes = channels * 4;
             for frame in bytes.chunks_exact_mut(frame_bytes) {
                 pipeline.begin_frame();
-                for (ch, sample_bytes) in frame.chunks_exact_mut(4).enumerate() {
-                    let raw = i32::from_ne_bytes([
-                        sample_bytes[0],
-                        sample_bytes[1],
-                        sample_bytes[2],
-                        sample_bytes[3],
-                    ]);
+                for (ch, sample_bytes) in frame.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    let raw = i32::from_ne_bytes(*sample_bytes);
                     let processed =
                         pipeline.process_sample(ch, (f64::from(raw) / 2_147_483_648.0) as f32);
                     let out = (f64::from(processed) * 2_147_483_648.0)
                         .clamp(-2_147_483_648.0, 2_147_483_647.0)
                         .round() as i32;
-                    sample_bytes.copy_from_slice(&out.to_ne_bytes());
+                    *sample_bytes = out.to_ne_bytes();
                 }
             }
         }
