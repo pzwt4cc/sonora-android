@@ -1124,9 +1124,9 @@ internal fun MultiSelectActionBar(
     onSelectAll: () -> Unit,
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
+    modifier: Modifier = Modifier,
     onAddToPlaylist: (() -> Unit)? = null,
     onRemoveFromPlaylist: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
     val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
@@ -1222,9 +1222,9 @@ internal fun MultiSelectActionBar(
 private fun BatchBarButton(
     iconRes: Int,
     label: String,
-    danger: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    danger: Boolean = false,
 ) {
     val tint = if (danger) Color(0xFFF87171) else SonoraTextPrimary
     Surface(

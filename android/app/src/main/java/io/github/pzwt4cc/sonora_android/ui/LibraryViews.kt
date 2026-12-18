@@ -213,8 +213,8 @@ internal fun resolvePlaylistTracks(
 internal fun LibraryTabStrip(
     selectedTab: LibraryTab,
     onSelectTab: (LibraryTab) -> Unit,
-    pageProgressProvider: (() -> Float)? = null,
     modifier: Modifier = Modifier,
+    pageProgressProvider: (() -> Float)? = null,
 ) {
     val strings = LocalAppStrings.current
     val currentProgress by if (pageProgressProvider != null) {

@@ -471,7 +471,6 @@ internal fun NowPlayingScreen(
     onToggleFavorite: (() -> Unit)? = null,
     onArtistClick: (() -> Unit)? = null,
     onAlbumClick: (() -> Unit)? = null,
-    onCoverClick: ((Any) -> Unit)? = null,
     onViewTrackDetails: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -888,25 +887,35 @@ internal fun NowPlayingScreen(
                         }
                     }
 
-                    if (onViewTrackDetails != null) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = onViewTrackDetails,
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_sonora_info),
-                                contentDescription = null,
-                                tint = SonoraTextSecondary,
-                                modifier = Modifier.size(19.dp),
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(if (sleepTimerActive) accentColor.copy(alpha = 0.14f) else Color.Transparent)
+                            .then(
+                                if (sleepTimerActive) {
+                                    Modifier.border(
+                                        1.dp,
+                                        accentColor.copy(alpha = 0.35f),
+                                        CircleShape,
+                                    )
+                                } else {
+                                    Modifier
+                                },
                             )
-                        }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onOpenSleepTimer,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_sonora_sleep),
+                            contentDescription = appStrings.sleepTimerTitle,
+                            tint = if (sleepTimerActive) accentColor else SonoraTextSecondary,
+                            modifier = Modifier.size(19.dp),
+                        )
                     }
 
                     Box(
@@ -940,35 +949,25 @@ internal fun NowPlayingScreen(
                         )
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(if (sleepTimerActive) accentColor.copy(alpha = 0.14f) else Color.Transparent)
-                            .then(
-                                if (sleepTimerActive) {
-                                    Modifier.border(
-                                        1.dp,
-                                        accentColor.copy(alpha = 0.35f),
-                                        CircleShape,
-                                    )
-                                } else {
-                                    Modifier
-                                },
+                    if (onViewTrackDetails != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = onViewTrackDetails,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_sonora_info),
+                                contentDescription = null,
+                                tint = SonoraTextSecondary,
+                                modifier = Modifier.size(19.dp),
                             )
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = onOpenSleepTimer,
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_sonora_sleep),
-                            contentDescription = appStrings.sleepTimerTitle,
-                            tint = if (sleepTimerActive) accentColor else SonoraTextSecondary,
-                            modifier = Modifier.size(19.dp),
-                        )
+                        }
                     }
                 }
             }
@@ -995,16 +994,6 @@ internal fun NowPlayingScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .aspectRatio(1f)
-                                        .then(
-                                            if (onCoverClick != null && state.artworkUri != null) {
-                                                Modifier.clickable(
-                                                    interactionSource = remember { MutableInteractionSource() },
-                                                    indication = null,
-                                                ) { onCoverClick(state.artworkUri) }
-                                            } else {
-                                                Modifier
-                                            },
-                                        )
                                         .onGloballyPositioned { coords ->
                                             coverSlotHolder.rect = coords.boundsInRoot().translate(0f, -dragYHolder.value)
                                         },
@@ -2370,7 +2359,7 @@ private fun NowPlayingModePill(
     ) {
         Box(
             modifier = Modifier
-                .offset(x = indicatorOffset)
+                .offset { IntOffset(indicatorOffset.roundToPx(), 0) }
                 .size(width = itemWidth, height = itemHeight)
                 .clip(RoundedCornerShape(9.dp))
                 .background(activeBg)

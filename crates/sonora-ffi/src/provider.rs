@@ -558,28 +558,27 @@ fn tidal_radio(
     .into_iter()
     .filter(|t| t.id != track_id)
     .collect();
-    if tracks.is_empty() {
-        if let Ok(mix_body) = tidal_get_json(
+    if tracks.is_empty()
+        && let Ok(mix_body) = tidal_get_json(
             client,
             token,
             &format!("/tracks/{track_id}/mix"),
             &[("countryCode", country_code)],
-        ) {
-            if let Some(mix_id) = mix_body.get("id").and_then(Value::as_str) {
-                tracks = tidal_get_json(
-                    client,
-                    token,
-                    &format!("/mixes/{mix_id}/items"),
-                    &[("countryCode", country_code), ("limit", "25")],
-                )
-                .ok()
-                .map(|b| parse_tidal_tracks(b.get("items"), true))
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|t| t.id != track_id)
-                .collect();
-            }
-        }
+        )
+        && let Some(mix_id) = mix_body.get("id").and_then(Value::as_str)
+    {
+        tracks = tidal_get_json(
+            client,
+            token,
+            &format!("/mixes/{mix_id}/items"),
+            &[("countryCode", country_code), ("limit", "25")],
+        )
+        .ok()
+        .map(|b| parse_tidal_tracks(b.get("items"), true))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|t| t.id != track_id)
+        .collect();
     }
     Ok(tracks)
 }
@@ -1466,27 +1465,45 @@ fn check_youtube_response_error(
     Ok(())
 }
 
+struct YtPostSpec<'a> {
+    origin: &'a str,
+    client_id: &'a str,
+    client_name: &'a str,
+    client_version: &'a str,
+}
+
+const YT_REMIX_POST: YtPostSpec<'static> = YtPostSpec {
+    origin: YT_ORIGIN,
+    client_id: "67",
+    client_name: "WEB_REMIX",
+    client_version: YT_CLIENT_VERSION,
+};
+
+const YT_WEB_POST: YtPostSpec<'static> = YtPostSpec {
+    origin: YT_WEB_ORIGIN,
+    client_id: "1",
+    client_name: "WEB",
+    client_version: YT_WEB_VERSION,
+};
+
 fn youtube_post_with(
     client: &reqwest::blocking::Client,
     url: &str,
-    origin: &str,
-    client_id: &str,
-    client_name: &str,
-    client_version: &str,
+    spec: &YtPostSpec<'_>,
     cookies: &str,
     authuser: usize,
     page_id: Option<&str>,
     mut payload: Value,
 ) -> Result<Value, SonoraError> {
-    let auth = youtube_sapisid_hash_for_origin(cookies, now_secs(), origin).ok_or_else(|| {
+    let auth = youtube_sapisid_hash_for_origin(cookies, now_secs(), spec.origin).ok_or_else(|| {
         SonoraError::AuthExpired {
             reason: "missing YouTube SAPISID cookie".to_string(),
         }
     })?;
     if let Some(obj) = payload.as_object_mut() {
         obj.entry("context".to_string())
-            .or_insert_with(|| yt_client_context(client_name, client_version, origin));
-        if origin == YT_ORIGIN {
+            .or_insert_with(|| yt_client_context(spec.client_name, spec.client_version, spec.origin));
+        if spec.origin == YT_ORIGIN {
             obj.entry("isAudioOnly".to_string()).or_insert(json!(true));
         }
     }
@@ -1497,12 +1514,12 @@ fn youtube_post_with(
         .header("Content-Type", "application/json")
         .header("Authorization", auth)
         .header("Cookie", cookies)
-        .header("Origin", origin)
-        .header("Referer", format!("{origin}/"))
-        .header("X-Origin", origin)
+        .header("Origin", spec.origin)
+        .header("Referer", format!("{}/", spec.origin))
+        .header("X-Origin", spec.origin)
         .header("X-Goog-AuthUser", authuser.to_string())
-        .header("X-Youtube-Client-Name", client_id)
-        .header("X-Youtube-Client-Version", client_version)
+        .header("X-Youtube-Client-Name", spec.client_id)
+        .header("X-Youtube-Client-Version", spec.client_version)
         .header("User-Agent", YT_CHROME_UA);
     if let Some(page) = page_id.map(str::trim).filter(|s| !s.is_empty()) {
         req = req.header("X-Goog-PageId", page);
@@ -1553,18 +1570,7 @@ fn youtube_post(
     page_id: Option<&str>,
     payload: Value,
 ) -> Result<Value, SonoraError> {
-    youtube_post_with(
-        client,
-        url,
-        YT_ORIGIN,
-        "67",
-        "WEB_REMIX",
-        YT_CLIENT_VERSION,
-        cookies,
-        authuser,
-        page_id,
-        payload,
-    )
+    youtube_post_with(client, url, &YT_REMIX_POST, cookies, authuser, page_id, payload)
 }
 
 fn find_first_object<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
@@ -1672,12 +1678,14 @@ fn parse_youtube_accounts_list(authuser: u32, response: &Value) -> Vec<YoutubeAc
         .collect()
 }
 
+type YtAccountInfo = (String, Option<String>, Option<String>);
+
 fn youtube_account_menu(
     client: &reqwest::blocking::Client,
     cookies: &str,
     authuser: usize,
     page_id: Option<&str>,
-) -> Result<Option<(String, Option<String>, Option<String>)>, SonoraError> {
+) -> Result<Option<YtAccountInfo>, SonoraError> {
     let body = youtube_post(
         client,
         YT_ACCOUNT_MENU_URL,
@@ -1734,10 +1742,7 @@ pub(crate) fn list_youtube_accounts_impl(
         let resp = youtube_post_with(
             client,
             YT_ACCOUNTS_LIST_URL,
-            YT_WEB_ORIGIN,
-            "1",
-            "WEB",
-            YT_WEB_VERSION,
+            &YT_WEB_POST,
             &cookies,
             index,
             None,
@@ -6690,13 +6695,56 @@ fn json_id(v: &Value) -> Option<String> {
 }
 
 
+struct YtPlayerClient<'a> {
+    client_name: &'a str,
+    client_version: &'a str,
+    client_id: &'a str,
+    user_agent: &'a str,
+    extra: &'a [(&'a str, &'a str)],
+}
+
+const YT_VISIONOS_CLIENT: YtPlayerClient<'static> = YtPlayerClient {
+    client_name: "VISIONOS",
+    client_version: "1.02",
+    client_id: "101",
+    user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+    extra: &[
+        ("deviceMake", "Apple"),
+        ("deviceModel", "RealityDevice17,1"),
+        ("osName", "visionOS"),
+        ("osVersion", "26.5.23O471"),
+    ],
+};
+
+const YT_IOS_PRODUCER_CLIENT: YtPlayerClient<'static> = YtPlayerClient {
+    client_name: "IOS_PRODUCER",
+    client_version: "0.147.945",
+    client_id: "92",
+    user_agent: "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+    extra: &[
+        ("deviceMake", "Apple"),
+        ("deviceModel", "iPhone16,2"),
+        ("osName", "iPhone"),
+        ("osVersion", "18.3.2.22D82"),
+    ],
+};
+
+const YT_IOS_CLIENT: YtPlayerClient<'static> = YtPlayerClient {
+    client_name: "IOS",
+    client_version: "20.10.4",
+    client_id: "5",
+    user_agent: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)",
+    extra: &[
+        ("deviceMake", "Apple"),
+        ("deviceModel", "iPhone16,2"),
+        ("osName", "iOS"),
+        ("osVersion", "18.3.2.22D82"),
+    ],
+};
+
 fn youtube_player_request(
     client: &reqwest::blocking::Client,
-    client_name: &str,
-    client_version: &str,
-    client_id: &str,
-    user_agent: &str,
-    extra_client: Value,
+    spec: &YtPlayerClient<'_>,
     video_id: &str,
     visitor_data: Option<&str>,
     cookies: Option<&str>,
@@ -6707,17 +6755,17 @@ fn youtube_player_request(
     let mut client_obj = json!({
         "hl": "en",
         "gl": "US",
-        "clientName": client_name,
-        "clientVersion": client_version,
-        "userAgent": user_agent,
+        "clientName": spec.client_name,
+        "clientVersion": spec.client_version,
+        "userAgent": spec.user_agent,
         "utcOffsetMinutes": 0,
     });
     if let Some(v) = visitor_data.filter(|v| !v.is_empty()) {
         client_obj["visitorData"] = Value::String(v.to_string());
     }
-    if let (Some(target), Some(extra)) = (client_obj.as_object_mut(), extra_client.as_object()) {
-        for (k, v) in extra {
-            target.insert(k.clone(), v.clone());
+    if let Some(target) = client_obj.as_object_mut() {
+        for (k, v) in spec.extra {
+            target.insert((*k).to_string(), Value::String((*v).to_string()));
         }
     }
     let mut payload = json!({
@@ -6741,15 +6789,15 @@ fn youtube_player_request(
         .header("Accept-Language", "*")
         .header("Content-Type", "application/json")
         .header("Origin", YT_WEB_ORIGIN)
-        .header("User-Agent", user_agent)
-        .header("X-Youtube-Client-Name", client_id)
-        .header("X-Youtube-Client-Version", client_version)
+        .header("User-Agent", spec.user_agent)
+        .header("X-Youtube-Client-Name", spec.client_id)
+        .header("X-Youtube-Client-Version", spec.client_version)
         .json(&payload);
     if let Some(v) = visitor_data.filter(|v| !v.is_empty()) {
         req = req.header("X-Goog-Visitor-Id", v);
     }
-    if let Some(ck) = cookies.filter(|c| !c.is_empty()) {
-        if let Some(sapisid) = ck
+    if let Some(ck) = cookies.filter(|c| !c.is_empty())
+        && let Some(sapisid) = ck
             .split(';')
             .filter_map(|p| p.trim().split_once('='))
             .find_map(|(k, v)| {
@@ -6757,18 +6805,17 @@ fn youtube_player_request(
                 let v = v.trim();
                 ((k == "SAPISID" || k == "__Secure-3PAPISID") && !v.is_empty()).then_some(v)
             })
-        {
-            let stamp = now_secs();
-            let digest = Sha1::digest(format!("{stamp} {sapisid} {YT_WEB_ORIGIN}").as_bytes());
-            let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
-            req = req
-                .header("Cookie", ck)
-                .header("Authorization", format!("SAPISIDHASH {stamp}_{hex}"))
-                .header("X-Origin", YT_WEB_ORIGIN)
-                .header("X-Goog-AuthUser", authuser.to_string());
-            if let Some(page) = page_id.map(str::trim).filter(|s| !s.is_empty()) {
-                req = req.header("X-Goog-PageId", page);
-            }
+    {
+        let stamp = now_secs();
+        let digest = Sha1::digest(format!("{stamp} {sapisid} {YT_WEB_ORIGIN}").as_bytes());
+        let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        req = req
+            .header("Cookie", ck)
+            .header("Authorization", format!("SAPISIDHASH {stamp}_{hex}"))
+            .header("X-Origin", YT_WEB_ORIGIN)
+            .header("X-Goog-AuthUser", authuser.to_string());
+        if let Some(page) = page_id.map(str::trim).filter(|s| !s.is_empty()) {
+            req = req.header("X-Goog-PageId", page);
         }
     }
     let resp = req.send().map_err(|e| SonoraError::Network {
@@ -6818,8 +6865,16 @@ fn select_youtube_direct_audio(
         .ok_or_else(|| SonoraError::Parse {
             reason: "YouTube player response contains no formats".to_string(),
         })?;
-    let mut within_cap: Option<(bool, u64, String, Option<String>, Option<f32>)> = None;
-    let mut lowest_any: Option<(bool, u64, String, Option<String>, Option<f32>)> = None;
+    struct YtFormatCandidate {
+        is_aac: bool,
+        bitrate: u64,
+        url: String,
+        mime_type: Option<String>,
+        loudness_db: Option<f32>,
+    }
+
+    let mut within_cap: Option<YtFormatCandidate> = None;
+    let mut lowest_any: Option<YtFormatCandidate> = None;
     for fmt in formats {
         let Some(mime) = fmt.get("mimeType").and_then(Value::as_str) else {
             continue;
@@ -6838,28 +6893,37 @@ fn select_youtube_direct_audio(
         let base_mime = mime.split(';').next().map(|s| s.trim().to_string());
         let fmt_loudness = json_f32(fmt.get("loudnessDb"));
         let fits = ceiling_bps.is_none_or(|cap| bitrate <= cap);
-        if fits {
-            let replace = match &within_cap {
-                None => true,
-                Some((best_aac, best_bitrate, _, _, _)) => {
-                    (is_aac && !*best_aac) || (is_aac == *best_aac && bitrate > *best_bitrate)
-                }
-            };
-            if replace {
-                within_cap = Some((is_aac, bitrate, url.to_string(), base_mime.clone(), fmt_loudness));
-            }
+        if fits
+            && within_cap.as_ref().is_none_or(|best| {
+                (is_aac && !best.is_aac) || (is_aac == best.is_aac && bitrate > best.bitrate)
+            })
+        {
+            within_cap = Some(YtFormatCandidate {
+                is_aac,
+                bitrate,
+                url: url.to_string(),
+                mime_type: base_mime.clone(),
+                loudness_db: fmt_loudness,
+            });
         }
-        let replace_lowest = match &lowest_any {
-            None => true,
-            Some((low_aac, low_bitrate, _, _, _)) => {
-                bitrate < *low_bitrate || (bitrate == *low_bitrate && is_aac && !*low_aac)
-            }
-        };
-        if replace_lowest {
-            lowest_any = Some((is_aac, bitrate, url.to_string(), base_mime, fmt_loudness));
+        if lowest_any.as_ref().is_none_or(|low| {
+            bitrate < low.bitrate || (bitrate == low.bitrate && is_aac && !low.is_aac)
+        }) {
+            lowest_any = Some(YtFormatCandidate {
+                is_aac,
+                bitrate,
+                url: url.to_string(),
+                mime_type: base_mime,
+                loudness_db: fmt_loudness,
+            });
         }
     }
-    let (_, _, url, mime_type, fmt_loudness) = within_cap
+    let YtFormatCandidate {
+        url,
+        mime_type,
+        loudness_db: fmt_loudness,
+        ..
+    } = within_cap
         .or(lowest_any)
         .ok_or_else(|| SonoraError::Parse {
             reason: "YouTube returned no direct audio stream URL".to_string(),
@@ -6888,14 +6952,9 @@ fn youtube_url_serves(client: &reqwest::blocking::Client, info: &StreamInfo) -> 
     matches!(req.send(), Ok(resp) if resp.status().is_success())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn youtube_guest_stream(
     client: &reqwest::blocking::Client,
-    client_name: &str,
-    client_version: &str,
-    client_id: &str,
-    user_agent: &str,
-    extra_client: Value,
+    spec: &YtPlayerClient<'_>,
     video_id: &str,
     authuser: usize,
     page_id: Option<&str>,
@@ -6903,11 +6962,7 @@ fn youtube_guest_stream(
 ) -> Option<StreamInfo> {
     let mut body = youtube_player_request(
         client,
-        client_name,
-        client_version,
-        client_id,
-        user_agent,
-        extra_client.clone(),
+        spec,
         video_id,
         None,
         None,
@@ -6922,11 +6977,7 @@ fn youtube_guest_stream(
             .map(str::to_string)
         && let Ok(retried) = youtube_player_request(
             client,
-            client_name,
-            client_version,
-            client_id,
-            user_agent,
-            extra_client,
+            spec,
             video_id,
             Some(&visitor),
             None,
@@ -6936,7 +6987,7 @@ fn youtube_guest_stream(
     {
         body = retried;
     }
-    let info = select_youtube_direct_audio(&body, user_agent, ceiling_bps).ok()?;
+    let info = select_youtube_direct_audio(&body, spec.user_agent, ceiling_bps).ok()?;
     youtube_url_serves(client, &info).then_some(info)
 }
 
@@ -6949,71 +7000,24 @@ fn youtube_stream(
     stream_quality: &str,
 ) -> Result<StreamInfo, SonoraError> {
     let ceiling_bps = youtube_quality_ceiling(stream_quality);
-    const VISIONOS_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
-    let visionos_extra = json!({
-        "deviceMake": "Apple",
-        "deviceModel": "RealityDevice17,1",
-        "osName": "visionOS",
-        "osVersion": "26.5.23O471",
-    });
-    if let Some(info) = youtube_guest_stream(
-        client,
-        "VISIONOS",
-        "1.02",
-        "101",
-        VISIONOS_UA,
-        visionos_extra,
-        video_id,
-        authuser,
-        page_id,
-        ceiling_bps,
-    ) {
-        return Ok(info);
+    for guest in [&YT_VISIONOS_CLIENT, &YT_IOS_PRODUCER_CLIENT] {
+        if let Some(info) =
+            youtube_guest_stream(client, guest, video_id, authuser, page_id, ceiling_bps)
+        {
+            return Ok(info);
+        }
     }
 
-    const IOS_PRODUCER_UA: &str = "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
-    let ios_producer_extra = json!({
-        "deviceMake": "Apple",
-        "deviceModel": "iPhone16,2",
-        "osName": "iPhone",
-        "osVersion": "18.3.2.22D82",
-    });
-    if let Some(info) = youtube_guest_stream(
-        client,
-        "IOS_PRODUCER",
-        "0.147.945",
-        "92",
-        IOS_PRODUCER_UA,
-        ios_producer_extra,
-        video_id,
-        authuser,
-        page_id,
-        ceiling_bps,
-    ) {
-        return Ok(info);
-    }
-
-    const IOS_UA: &str = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)";
-    let ios_extra = json!({
-        "deviceMake": "Apple",
-        "deviceModel": "iPhone16,2",
-        "osName": "iOS",
-        "osVersion": "18.3.2.22D82",
-    });
     let ios_body = youtube_player_request(
         client,
-        "IOS",
-        "20.10.4",
-        "5",
-        IOS_UA,
-        ios_extra,
+        &YT_IOS_CLIENT,
         video_id,
         None,
         Some(cookies),
         authuser,
         page_id,
     )?;
-    select_youtube_direct_audio(&ios_body, IOS_UA, ceiling_bps)
+    select_youtube_direct_audio(&ios_body, YT_IOS_CLIENT.user_agent, ceiling_bps)
 }
 
 fn youtube_cpn_nonce() -> String {

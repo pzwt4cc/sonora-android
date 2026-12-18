@@ -96,6 +96,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -2392,7 +2393,7 @@ private fun CacheSizeSliderRow(
     valueLabel: String,
     onValueChange: (Int) -> Unit,
 ) {
-    var sliderValue by remember(valueGb) { mutableStateOf(valueGb.toFloat()) }
+    var sliderValue by remember(valueGb) { mutableFloatStateOf(valueGb.toFloat()) }
     Column(
         modifier = Modifier
             .fillMaxWidth()

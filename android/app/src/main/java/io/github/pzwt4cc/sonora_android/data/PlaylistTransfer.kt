@@ -137,8 +137,10 @@ internal object PlaylistTransfer {
     private fun fileNameOf(normPath: String): String =
         normPath.substringAfterLast('/').substringBefore('?').trim()
 
+    private val normalizeRegex = Regex("[^\\p{L}\\p{N}]+")
+
     private fun normalizeText(value: String): String =
         value.lowercase()
-            .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+            .replace(normalizeRegex, " ")
             .trim()
 }

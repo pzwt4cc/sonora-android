@@ -562,6 +562,7 @@ pub fn eq_add_filter(
 }
 
 #[uniffi::export]
+#[allow(clippy::too_many_arguments)]
 pub fn eq_update_filter(
     data_dir: String,
     index: u32,

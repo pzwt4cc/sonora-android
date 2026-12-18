@@ -97,11 +97,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.platform.LocalClipboardManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -226,7 +226,7 @@ internal fun EqualizerScreen(
     val context = LocalContext.current
     val appStrings = LocalAppStrings.current
     val eqStrings = remember(appStrings.localeTag) { eqStringsFor(appStrings.localeTag) }
-    val clipboard = LocalClipboardManager.current
+    val clipboard = remember(context) { context.getSystemService(ClipboardManager::class.java) }
     val scope = rememberCoroutineScope()
 
     var state by remember { mutableStateOf<EqStateSnapshot?>(null) }
@@ -922,13 +922,18 @@ internal fun EqualizerScreen(
                             onImportFile = { importApoFileLauncher.launch(arrayOf("text/plain", "*/*")) },
                             onExportFile = {
                                 val safeName = current.activeProfileName
-                                    .replace(Regex("[^\\p{L}\\p{N}_ -]+"), "_")
+                                    .replace(SAFE_PROFILE_NAME_REGEX, "_")
                                     .trim()
                                     .ifBlank { "sonora_eq" }
                                 exportApoFileLauncher.launch("$safeName.txt")
                             },
                             onImportClipboard = {
-                                val text = clipboard.getText()?.text.orEmpty()
+                                val clip = clipboard?.primaryClip
+                                val text = if (clip != null && clip.itemCount > 0) {
+                                    clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
+                                } else {
+                                    ""
+                                }
                                 if (text.isBlank()) {
                                     Toast.makeText(context, eqStrings.pasteEmptyToast, Toast.LENGTH_SHORT).show()
                                 } else {
@@ -938,7 +943,7 @@ internal fun EqualizerScreen(
                             onExportClipboard = {
                                 scope.launch {
                                     val apo = withContext(Dispatchers.IO) { eqExportApo(dataDir) }
-                                    clipboard.setText(AnnotatedString(apo))
+                                    clipboard?.setPrimaryClip(ClipData.newPlainText("APO EQ", apo))
                                     Toast.makeText(context, eqStrings.copiedToast, Toast.LENGTH_SHORT).show()
                                 }
                             },
@@ -2269,12 +2274,14 @@ private fun FilterRowCard(
     }
 }
 
+private val SAFE_PROFILE_NAME_REGEX = Regex("[^\\p{L}\\p{N}_ -]+")
+
 @Composable
 private fun ValueChip(
     text: String,
-    enabled: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     Surface(
         shape = RoundedCornerShape(6.dp),

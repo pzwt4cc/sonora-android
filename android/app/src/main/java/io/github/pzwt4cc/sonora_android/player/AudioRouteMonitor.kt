@@ -236,7 +236,10 @@ internal object AudioRouteMonitor {
             AudioDeviceInfo.TYPE_LINE_ANALOG,
             AudioDeviceInfo.TYPE_LINE_DIGITAL,
             AudioDeviceInfo.TYPE_HEARING_AID -> true
-            30, 26, 27, 29 -> true
+            AudioDeviceInfo.TYPE_BLE_BROADCAST,
+            AudioDeviceInfo.TYPE_BLE_HEADSET,
+            AudioDeviceInfo.TYPE_BLE_SPEAKER,
+            AudioDeviceInfo.TYPE_HDMI_EARC -> true
             else -> false
         }
     }
@@ -247,12 +250,14 @@ internal object AudioRouteMonitor {
         AudioDeviceInfo.TYPE_USB_ACCESSORY -> 0
         AudioDeviceInfo.TYPE_WIRED_HEADSET,
         AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> 1
-        26, 27, 30,
+        AudioDeviceInfo.TYPE_BLE_HEADSET,
+        AudioDeviceInfo.TYPE_BLE_SPEAKER,
+        AudioDeviceInfo.TYPE_BLE_BROADCAST,
         AudioDeviceInfo.TYPE_HEARING_AID -> 2
         AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> 3
         AudioDeviceInfo.TYPE_HDMI,
         AudioDeviceInfo.TYPE_HDMI_ARC,
-        29,
+        AudioDeviceInfo.TYPE_HDMI_EARC,
         AudioDeviceInfo.TYPE_AUX_LINE,
         AudioDeviceInfo.TYPE_LINE_ANALOG,
         AudioDeviceInfo.TYPE_LINE_DIGITAL -> 4

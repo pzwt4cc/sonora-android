@@ -418,7 +418,6 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                 } else {
                     null
                 },
-                onCoverClick = { model -> state.coverViewerModel = model },
                 onViewTrackDetails = if (!isRadio && (activeRemote != null || localTrack != null)) {
                     {
                         state.showNowPlaying = false
