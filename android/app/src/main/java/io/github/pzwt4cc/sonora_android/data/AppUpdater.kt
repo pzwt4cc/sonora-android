@@ -321,9 +321,7 @@ internal suspend fun downloadReleaseApk(
 }
 
 internal fun launchApkInstall(context: Context, apkFile: File): Boolean {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-        !context.packageManager.canRequestPackageInstalls()
-    ) {
+    if (!context.packageManager.canRequestPackageInstalls()) {
         val settingsIntent = Intent(
             Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
             Uri.parse("package:${context.packageName}"),

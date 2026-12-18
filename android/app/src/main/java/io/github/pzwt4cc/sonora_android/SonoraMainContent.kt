@@ -73,6 +73,8 @@ import uniffi.sonora_ffi.RemotePlaylist
 import uniffi.sonora_ffi.removeTrackFromPlaylist
 import uniffi.sonora_ffi.removeTracksFromPlaylist
 
+private val SAFE_PLAYLIST_NAME_REGEX = Regex("[\\\\/:*?\"<>|]")
+
 @Composable
 internal fun SonoraMainContent(state: SonoraAppState) {
     val context = state.context
@@ -266,7 +268,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                 onExportPlaylist = {
                     state.pendingExportPlaylist = detailPlaylist to plTracks
                     val safeName = detailPlaylist.name
-                        .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                        .replace(SAFE_PLAYLIST_NAME_REGEX, "_")
                         .trim()
                         .ifEmpty { "playlist" }
                     state.onLaunchExportPlaylist("$safeName.m3u8")

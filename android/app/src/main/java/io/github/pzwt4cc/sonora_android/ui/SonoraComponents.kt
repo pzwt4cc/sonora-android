@@ -763,8 +763,8 @@ internal fun Modifier.slidingTabIndicator(
 private fun RemoteSearchFilterStrip(
     selectedTab: RemoteSearchTab,
     onSelectTab: (RemoteSearchTab) -> Unit,
-    pageProgressProvider: (() -> Float)? = null,
     modifier: Modifier = Modifier,
+    pageProgressProvider: (() -> Float)? = null,
 ) {
     val strings = LocalAppStrings.current
     val currentProgress by if (pageProgressProvider != null) {
@@ -1252,9 +1252,9 @@ internal fun RemoteLibraryContent(
 internal fun RemoteAlbumGridCard(
     album: RemoteAlbum,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     isPinned: Boolean = false,
     onTogglePin: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
     val artworkUri = remember(album.artworkUrl) {
@@ -2408,8 +2408,10 @@ private fun LikeDestinationOptionRow(
 }
 
 
+private val PROFILE_SPLIT_REGEX = Regex("\\s+")
+
 private fun profileInitials(label: String): String {
-    val parts = label.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+    val parts = label.trim().split(PROFILE_SPLIT_REGEX).filter { it.isNotBlank() }
     return when {
         parts.isEmpty() -> "?"
         parts.size == 1 -> parts[0].take(2).uppercase()

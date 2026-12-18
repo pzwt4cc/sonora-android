@@ -407,8 +407,11 @@ internal object OfflineDownloadsStore {
     private fun downloadsDir(context: Context): File =
         File(context.applicationContext.filesDir, DIR_NAME)
 
+    private val safeNameRegex = Regex("[^A-Za-z0-9._-]")
+    private val supportedExts = setOf("flac", "mp3", "ogg", "opus", "webm", "aac", "m4a", "wav")
+
     private fun sanitizeName(raw: String): String =
-        raw.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        raw.replace(safeNameRegex, "_")
 
     private fun inferExtension(mimeType: String?, url: String): String {
         val cleanMime = mimeType?.substringBefore(';')?.trim()?.lowercase()
@@ -423,7 +426,7 @@ internal object OfflineDownloadsStore {
             else -> {
                 val path = url.substringBefore('?').substringAfterLast('/')
                 val ext = path.substringAfterLast('.', "").lowercase()
-                if (ext in setOf("flac", "mp3", "ogg", "opus", "webm", "aac", "m4a", "wav")) ext else "m4a"
+                if (ext in supportedExts) ext else "m4a"
             }
         }
     }
