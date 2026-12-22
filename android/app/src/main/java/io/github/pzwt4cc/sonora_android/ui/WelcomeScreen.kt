@@ -2,8 +2,10 @@ package io.github.pzwt4cc.sonora_android.ui
 
 import io.github.pzwt4cc.sonora_android.R
 import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
+import io.github.pzwt4cc.sonora_android.i18n.stage5StringsFor
 
 import android.graphics.RuntimeShader
+import android.widget.Toast
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.AnimatedVisibility
@@ -38,7 +40,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -49,6 +53,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -60,6 +65,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -70,7 +76,11 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.sonora_ffi.saveYoutubeGuestSession
 import kotlinx.coroutines.isActive
 import kotlin.math.cos
 import kotlin.math.max
@@ -258,10 +268,14 @@ internal fun WelcomeScreen(
     onAuthenticated: (MusicProviderOption) -> Unit,
 ) {
     val strings = LocalAppStrings.current
+    val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val onlineProviders = remember {
         MusicProviderOption.entries.filter { it != MusicProviderOption.Offline }
     }
     var authTargetProvider by remember { mutableStateOf<MusicProviderOption?>(null) }
+    var showYoutubeSignInChoice by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -342,7 +356,13 @@ internal fun WelcomeScreen(
                                     .fillMaxWidth()
                                     .heightIn(min = 50.dp)
                                     .clip(RoundedCornerShape(8.dp))
-                                    .clickable { authTargetProvider = option }
+                                    .clickable {
+                                        if (option == MusicProviderOption.YouTubeMusic) {
+                                            showYoutubeSignInChoice = true
+                                        } else {
+                                            authTargetProvider = option
+                                        }
+                                    }
                                     .padding(horizontal = 8.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -448,6 +468,31 @@ internal fun WelcomeScreen(
             }
         }
 
+        if (showYoutubeSignInChoice) {
+            YoutubeSignInChoiceDialog(
+                onSignIn = {
+                    showYoutubeSignInChoice = false
+                    authTargetProvider = MusicProviderOption.YouTubeMusic
+                },
+                onUseGuest = {
+                    showYoutubeSignInChoice = false
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) { saveYoutubeGuestSession(dataDir) }
+                        if (result.ok) {
+                            onAuthenticated(MusicProviderOption.YouTubeMusic)
+                        } else {
+                            Toast.makeText(
+                                context,
+                                result.error ?: s5.youtubeGuestOption,
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    }
+                },
+                onDismiss = { showYoutubeSignInChoice = false },
+            )
+        }
+
         AnimatedVisibility(
             visible = authTargetProvider != null,
             enter = slideInVertically(initialOffsetY = { it / 6 }) + fadeIn(),
@@ -468,4 +513,50 @@ internal fun WelcomeScreen(
             }
         }
     }
+}
+
+@Composable
+internal fun YoutubeSignInChoiceDialog(
+    onSignIn: () -> Unit,
+    onUseGuest: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SonoraPopover,
+        titleContentColor = SonoraTextPrimary,
+        textContentColor = SonoraTextSecondary,
+        title = {
+            Text(
+                text = MusicProviderOption.YouTubeMusic.label(strings),
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        },
+        text = {
+            Text(
+                text = s5.youtubeGuestHint,
+                fontSize = 13.sp,
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onSignIn) {
+                Text(
+                    text = s5.youtubeSignInOption,
+                    color = SonoraPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onUseGuest) {
+                Text(
+                    text = s5.youtubeGuestOption,
+                    color = SonoraTextSecondary,
+                )
+            }
+        },
+    )
 }

@@ -112,7 +112,13 @@ internal fun SonoraOverlays(state: SonoraAppState) {
             accountsRefreshNonce = state.accountsRefreshNonce,
             onBack = { state.showAccountScreen = false },
             onSelectProvider = { option -> state.selectMusicProvider(option) },
-            onSignInProvider = { option -> state.authTargetProvider = option },
+            onSignInProvider = { option ->
+                if (option == MusicProviderOption.YouTubeMusic && state.providerSessions["youtube"] == null) {
+                    state.showYoutubeSignInChoice = true
+                } else {
+                    state.authTargetProvider = option
+                }
+            },
             onSignOutProvider = { option -> state.signOutMusicProvider(option) },
             onSwitchAccount = state::switchProviderAccountAction,
             onRemoveAccount = state::removeProviderAccountAction,
@@ -377,7 +383,7 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                 skipRanges = state.sponsorSkipRanges,
                 isFavorite = activeFavoriteRemote != null &&
                     favoriteTrackKey(activeFavoriteRemote.provider, activeFavoriteRemote.id) in state.favoriteTrackKeys,
-                onToggleFavorite = if (activeFavoriteRemote != null && state.canUseNetwork) {
+                onToggleFavorite = if (activeFavoriteRemote != null && state.canUseNetwork && !state.isYoutubeGuest) {
                     { state.toggleRemoteFavorite(activeFavoriteRemote) }
                 } else {
                     null

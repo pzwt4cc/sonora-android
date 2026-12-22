@@ -212,6 +212,11 @@ pub fn save_youtube_session(
 }
 
 #[uniffi::export]
+pub fn save_youtube_guest_session(data_dir: String) -> AuthActionResult {
+    auth::save_youtube_guest_session_impl(&data_dir)
+}
+
+#[uniffi::export]
 pub fn refresh_provider_profile(
     data_dir: String,
     provider: String,

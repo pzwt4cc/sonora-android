@@ -6,6 +6,7 @@ import io.github.pzwt4cc.sonora_android.i18n.AppStrings
 import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
 import io.github.pzwt4cc.sonora_android.i18n.stage2StringsFor
 import io.github.pzwt4cc.sonora_android.i18n.stage4StringsFor
+import io.github.pzwt4cc.sonora_android.i18n.stage5StringsFor
 
 import android.net.Uri
 import androidx.annotation.DrawableRes
@@ -2430,8 +2431,10 @@ internal fun ProviderProfileCard(
     val strings = LocalAppStrings.current
     val context = LocalContext.current
     val isOffline = provider == MusicProviderOption.Offline
+    val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
     val primaryTitle = when {
         isOffline -> strings.providerOfflineLabel
+        session?.isGuest == true -> s5.guestBadge
         session != null -> session.accountLabel?.takeIf { it.isNotBlank() } ?: provider.label(strings)
         else -> provider.label(strings)
     }

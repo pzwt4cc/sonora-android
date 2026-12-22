@@ -39,6 +39,7 @@ pub struct ProviderSessionSummary {
     pub account_label: Option<String>,
     pub account_detail: Option<String>,
     pub avatar_url: Option<String>,
+    pub is_guest: bool,
     pub updated_at: i64,
 }
 
@@ -95,6 +96,8 @@ pub(crate) enum StoredSession {
         account_detail: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         avatar_url: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        guest: bool,
     },
     Apple {
         user_token: String,
@@ -176,8 +179,12 @@ impl StoredSession {
                 page_id,
                 account_detail,
                 account_name,
+                guest,
                 ..
             } => {
+                if *guest {
+                    return "youtube:guest".to_string();
+                }
                 let tag = page_id
                     .as_deref()
                     .or(account_detail.as_deref())
@@ -220,7 +227,14 @@ impl StoredSession {
 
     fn account_label(&self) -> Option<String> {
         match self {
-            Self::Youtube { account_name, .. } => account_name.clone().filter(|s| !s.is_empty()),
+            Self::Youtube {
+                account_name,
+                guest,
+                ..
+            } => account_name
+                .clone()
+                .filter(|s| !s.is_empty())
+                .or_else(|| (*guest).then(|| "Guest".to_string())),
             Self::Plex { username, .. } => username.clone().filter(|s| !s.is_empty()),
             Self::Jellyfin { username, .. } => (!username.is_empty()).then(|| username.clone()),
             Self::Subsonic { username, .. } => (!username.is_empty()).then(|| username.clone()),
@@ -257,6 +271,7 @@ impl StoredSession {
             account_label: self.account_label(),
             account_detail: self.account_detail(),
             avatar_url: self.avatar_url(),
+            is_guest: matches!(self, Self::Youtube { guest: true, .. }),
             updated_at,
         }
     }
@@ -826,6 +841,24 @@ pub(crate) fn save_youtube_session_impl(
         account_name: clean_name,
         account_detail: clean_detail,
         avatar_url: clean_avatar,
+        guest: false,
+    };
+    let label = session.account_label();
+    match save_session(data_dir, "youtube", session) {
+        Ok(()) => ok_result(label),
+        Err(e) => err_result(e),
+    }
+}
+
+pub(crate) fn save_youtube_guest_session_impl(data_dir: &str) -> AuthActionResult {
+    let session = StoredSession::Youtube {
+        cookies: String::new(),
+        authuser: 0,
+        page_id: None,
+        account_name: Some("Guest".to_string()),
+        account_detail: None,
+        avatar_url: None,
+        guest: true,
     };
     let label = session.account_label();
     match save_session(data_dir, "youtube", session) {
@@ -847,8 +880,9 @@ pub(crate) fn refresh_provider_profile_impl(
             account_name,
             account_detail,
             avatar_url,
+            guest,
         } => {
-            if account_name.is_some() && account_detail.is_some() && avatar_url.is_some() {
+            if guest || (account_name.is_some() && account_detail.is_some() && avatar_url.is_some()) {
                 return Some(
                     StoredSession::Youtube {
                         cookies,
@@ -857,6 +891,7 @@ pub(crate) fn refresh_provider_profile_impl(
                         account_name,
                         account_detail,
                         avatar_url,
+                        guest,
                     }
                     .summary(provider, now_secs()),
                 );
@@ -874,6 +909,7 @@ pub(crate) fn refresh_provider_profile_impl(
                 account_name: account_name.or(Some(fetched_name)),
                 account_detail: account_detail.or(fetched_detail),
                 avatar_url: avatar_url.or(fetched_avatar),
+                guest: false,
             };
             let _ = save_session(data_dir, provider, updated.clone());
             Some(updated.summary(provider, now_secs()))
@@ -1660,6 +1696,16 @@ mod tests {
         assert_eq!(list[0].account_label.as_deref(), Some("MyChannel"));
         assert_eq!(list[0].account_detail.as_deref(), Some("@mychannel"));
         assert_eq!(list[0].avatar_url.as_deref(), Some("https://yt3.ggpht.com/a.jpg"));
+        assert!(!list[0].is_guest);
+
+        let guest_res = save_youtube_guest_session_impl(&dir_str);
+        assert!(guest_res.ok);
+        let guest_list = get_signed_in_providers_impl(&dir_str);
+        assert_eq!(guest_list.len(), 1);
+        assert!(guest_list[0].is_guest);
+        assert_eq!(guest_list[0].account_label.as_deref(), Some("Guest"));
+        assert_eq!(load_session(&dir_str, "youtube").unwrap().account_id(), "youtube:guest");
+        assert!(refresh_provider_profile_impl(&dir_str, "youtube").unwrap().is_guest);
         let _ = fs::remove_dir_all(&dir);
     }
 

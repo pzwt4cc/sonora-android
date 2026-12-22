@@ -312,6 +312,7 @@ internal fun SonoraAppState.applyDefaultLikeDestination(
 
 internal fun SonoraAppState.toggleRemoteFavorite(track: RemoteTrack) {
     if (track.provider !in FAVORITE_PROVIDERS) return
+    if (track.provider == "youtube" && providerSessions["youtube"]?.isGuest == true) return
     val key = favoriteTrackKey(track.provider, track.id)
     val wasLiked = key in favoriteTrackKeys
     val activeDest = defaultLikePlaylist?.takeIf { activeProvider.slug == track.provider }

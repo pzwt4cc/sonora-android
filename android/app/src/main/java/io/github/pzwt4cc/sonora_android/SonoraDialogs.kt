@@ -37,6 +37,7 @@ import uniffi.sonora_ffi.addTrackToPlaylist
 import uniffi.sonora_ffi.addTracksToPlaylist
 import uniffi.sonora_ffi.createPlaylist
 import uniffi.sonora_ffi.deletePlaylist
+import uniffi.sonora_ffi.saveYoutubeGuestSession
 import uniffi.sonora_ffi.setPlaylistCover
 import uniffi.sonora_ffi.updatePlaylistDetails
 import java.io.File
@@ -55,6 +56,34 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
             onSelectMinutes = { mins -> PlaybackService.startSleepCountdown(mins) },
             onSelectEndOfTrack = { PlaybackService.startSleepEndOfTrack() },
             onCancelTimer = { PlaybackService.cancelSleepTimer() },
+        )
+    }
+
+    if (state.showYoutubeSignInChoice) {
+        YoutubeSignInChoiceDialog(
+            onSignIn = {
+                state.showYoutubeSignInChoice = false
+                state.authTargetProvider = MusicProviderOption.YouTubeMusic
+            },
+            onUseGuest = {
+                state.showYoutubeSignInChoice = false
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) { saveYoutubeGuestSession(dataDir) }
+                    if (result.ok) {
+                        state.selectMusicProvider(MusicProviderOption.YouTubeMusic)
+                        state.refreshSignedInProviders()
+                        state.accountsRefreshNonce++
+                        state.remoteRefreshNonce++
+                    } else {
+                        Toast.makeText(
+                            context,
+                            result.error ?: state.s5.youtubeGuestOption,
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            },
+            onDismiss = { state.showYoutubeSignInChoice = false },
         )
     }
 
@@ -77,7 +106,11 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
             isDownloading = menuKey in state.downloadingKeys,
             isFavorite = favoriteTrackKey(remoteMenuTrack.provider, remoteMenuTrack.id) in state.favoriteTrackKeys,
             onDismiss = { state.remoteTrackForMenu = null },
-            onToggleFavorite = if (state.canUseNetwork && remoteMenuTrack.provider in FAVORITE_PROVIDERS) {
+            onToggleFavorite = if (
+                state.canUseNetwork &&
+                remoteMenuTrack.provider in FAVORITE_PROVIDERS &&
+                !(remoteMenuTrack.provider == "youtube" && state.providerSessions["youtube"]?.isGuest == true)
+            ) {
                 {
                     val target = remoteMenuTrack
                     state.remoteTrackForMenu = null

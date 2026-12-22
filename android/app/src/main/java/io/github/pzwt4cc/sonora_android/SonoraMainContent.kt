@@ -194,7 +194,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                 } else {
                     null
                 },
-                onToggleFavorite = if (state.canUseNetwork && detailRemoteSong.provider in FAVORITE_PROVIDERS) {
+                onToggleFavorite = if (state.canUseNetwork && !state.isYoutubeGuest && detailRemoteSong.provider in FAVORITE_PROVIDERS) {
                     { state.toggleRemoteFavorite(detailRemoteSong) }
                 } else {
                     null
@@ -309,7 +309,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                 downloadedKeys = state.downloadedEntries.keys,
                 downloadingKeys = state.downloadingKeys,
                 favoriteKeys = state.favoriteTrackKeys,
-                onToggleFavoriteTrack = if (state.canUseNetwork) state::toggleRemoteFavorite else null,
+                onToggleFavoriteTrack = if (state.canUseNetwork && !state.isYoutubeGuest) state::toggleRemoteFavorite else null,
                 nowPlayingId = state.nowPlaying?.mediaId,
                 isPlaying = state.isPlaying,
                 resolvingTrackId = state.resolvingRemoteTrackId,
@@ -337,7 +337,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                 downloadedKeys = state.downloadedEntries.keys,
                 downloadingKeys = state.downloadingKeys,
                 favoriteKeys = state.favoriteTrackKeys,
-                onToggleFavoriteTrack = if (state.canUseNetwork) state::toggleRemoteFavorite else null,
+                onToggleFavoriteTrack = if (state.canUseNetwork && !state.isYoutubeGuest) state::toggleRemoteFavorite else null,
                 nowPlayingId = state.nowPlaying?.mediaId,
                 isPlaying = state.isPlaying,
                 resolvingTrackId = state.resolvingRemoteTrackId,
@@ -370,7 +370,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                 downloadedKeys = state.downloadedEntries.keys,
                 downloadingKeys = state.downloadingKeys,
                 favoriteKeys = state.favoriteTrackKeys,
-                onToggleFavoriteTrack = if (state.canUseNetwork) state::toggleRemoteFavorite else null,
+                onToggleFavoriteTrack = if (state.canUseNetwork && !state.isYoutubeGuest) state::toggleRemoteFavorite else null,
                 nowPlayingId = state.nowPlaying?.mediaId,
                 isPlaying = state.isPlaying,
                 resolvingTrackId = state.resolvingRemoteTrackId,
@@ -408,7 +408,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                 onOpenPlaylist = { pl -> state.detailStack = state.detailStack + LibraryDetail.RemotePlaylist(pl) },
                 onOpenArtist = { ar -> state.detailStack = state.detailStack + LibraryDetail.RemoteArtist(ar) },
                 onOpenGenre = { g -> state.detailStack = state.detailStack + LibraryDetail.RemoteGenre(g) },
-                onToggleFavorite = if (state.canUseNetwork) state::toggleRemoteFavorite else null,
+                onToggleFavorite = if (state.canUseNetwork && !state.isYoutubeGuest) state::toggleRemoteFavorite else null,
                 onTogglePinPlaylist = { pl -> state.togglePinRemotePlaylist(pl) },
                 onTogglePinAlbum = { alb -> state.togglePinRemoteAlbum(alb) },
                 onTrackMenu = { track -> state.remoteTrackForMenu = track },
@@ -564,7 +564,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                                     downloadedKeys = state.downloadedEntries.keys,
                                     downloadingKeys = state.downloadingKeys,
                                     favoriteKeys = state.favoriteTrackKeys,
-                                    onToggleFavoriteTrack = if (state.canUseNetwork) state::toggleRemoteFavorite else null,
+                                    onToggleFavoriteTrack = if (state.canUseNetwork && !state.isYoutubeGuest) state::toggleRemoteFavorite else null,
                                     selectedSearchTab = state.remoteSearchTab,
                                     onSelectSearchTab = { state.remoteSearchTab = it },
                                     recentItems = emptyList(),
@@ -797,7 +797,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                                 downloadedKeys = state.downloadedEntries.keys,
                                 downloadingKeys = state.downloadingKeys,
                                 favoriteKeys = state.favoriteTrackKeys,
-                                onToggleFavoriteTrack = if (state.canUseNetwork) state::toggleRemoteFavorite else null,
+                                onToggleFavoriteTrack = if (state.canUseNetwork && !state.isYoutubeGuest) state::toggleRemoteFavorite else null,
                                 selectedSearchTab = state.remoteSearchTab,
                                 onSelectSearchTab = { state.remoteSearchTab = it },
                                 recentItems = remoteRecentCards,

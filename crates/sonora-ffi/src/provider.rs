@@ -215,6 +215,7 @@ pub(crate) fn fetch_provider_library_impl(
     };
     let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
     match (provider, session) {
+        ("youtube", StoredSession::Youtube { guest: true, .. }) => Ok(Vec::new()),
         ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => youtube_library(client, &cookies, authuser, page_id.as_deref()),
         (
             "spotify",
@@ -293,6 +294,7 @@ pub(crate) fn fetch_provider_playlists_impl(
     };
     let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
     match (provider, session) {
+        ("youtube", StoredSession::Youtube { guest: true, .. }) => Ok(Vec::new()),
         ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
             youtube_playlists(client, &cookies, authuser, page_id.as_deref())
         }
@@ -1083,6 +1085,7 @@ pub(crate) fn fetch_provider_favorite_ids_impl(
     };
     let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
     match (provider, session) {
+        ("youtube", StoredSession::Youtube { guest: true, .. }) => Ok(Vec::new()),
         ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
             Ok(youtube_liked_tracks(client, &cookies, authuser, page_id.as_deref())?
                 .into_iter()
@@ -1167,6 +1170,9 @@ pub(crate) fn set_provider_track_favorite_impl(
     };
     let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
     match (provider, session) {
+        ("youtube", StoredSession::Youtube { guest: true, .. }) => Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        }),
         ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
             let url = if liked { YT_LIKE_URL } else { YT_REMOVELIKE_URL };
             youtube_post(
@@ -1284,6 +1290,9 @@ pub(crate) fn add_track_to_remote_playlist_impl(
     };
     let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
     match (provider, session) {
+        ("youtube", StoredSession::Youtube { guest: true, .. }) => Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        }),
         ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
             let clean_pid = pid.trim_start_matches("VL");
             let body = youtube_post(
@@ -1495,11 +1504,16 @@ fn youtube_post_with(
     page_id: Option<&str>,
     mut payload: Value,
 ) -> Result<Value, SonoraError> {
-    let auth = youtube_sapisid_hash_for_origin(cookies, now_secs(), spec.origin).ok_or_else(|| {
-        SonoraError::AuthExpired {
-            reason: "missing YouTube SAPISID cookie".to_string(),
-        }
-    })?;
+    let is_guest = cookies.trim().is_empty();
+    let auth = if is_guest {
+        None
+    } else {
+        Some(youtube_sapisid_hash_for_origin(cookies, now_secs(), spec.origin).ok_or_else(|| {
+            SonoraError::AuthExpired {
+                reason: "missing YouTube SAPISID cookie".to_string(),
+            }
+        })?)
+    };
     if let Some(obj) = payload.as_object_mut() {
         obj.entry("context".to_string())
             .or_insert_with(|| yt_client_context(spec.client_name, spec.client_version, spec.origin));
@@ -1512,17 +1526,20 @@ fn youtube_post_with(
         .header("Accept", "*/*")
         .header("Accept-Language", "*")
         .header("Content-Type", "application/json")
-        .header("Authorization", auth)
-        .header("Cookie", cookies)
         .header("Origin", spec.origin)
         .header("Referer", format!("{}/", spec.origin))
         .header("X-Origin", spec.origin)
-        .header("X-Goog-AuthUser", authuser.to_string())
         .header("X-Youtube-Client-Name", spec.client_id)
         .header("X-Youtube-Client-Version", spec.client_version)
         .header("User-Agent", YT_CHROME_UA);
-    if let Some(page) = page_id.map(str::trim).filter(|s| !s.is_empty()) {
-        req = req.header("X-Goog-PageId", page);
+    if let Some(auth) = auth {
+        req = req
+            .header("Authorization", auth)
+            .header("Cookie", cookies)
+            .header("X-Goog-AuthUser", authuser.to_string());
+        if let Some(page) = page_id.map(str::trim).filter(|s| !s.is_empty()) {
+            req = req.header("X-Goog-PageId", page);
+        }
     }
     let resp = req
         .json(&payload)
@@ -7008,6 +7025,11 @@ fn youtube_stream(
         }
     }
 
+    if cookies.trim().is_empty() {
+        return Err(SonoraError::Network {
+            reason: "YouTube Music guest playback unavailable for this track".to_string(),
+        });
+    }
     let ios_body = youtube_player_request(
         client,
         &YT_IOS_CLIENT,
@@ -7062,6 +7084,7 @@ pub(crate) fn report_youtube_play_impl(data_dir: &str, video_id: &str) {
         cookies,
         authuser,
         page_id,
+        guest: false,
         ..
     }) = load_session(data_dir, "youtube")
     else {
