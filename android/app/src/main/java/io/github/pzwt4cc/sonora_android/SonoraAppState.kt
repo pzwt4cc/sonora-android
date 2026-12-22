@@ -281,6 +281,7 @@ internal class SonoraAppState(
     var durationMs by mutableLongStateOf(0L)
     var shuffleEnabled by mutableStateOf(false)
     var repeatMode by mutableIntStateOf(Player.REPEAT_MODE_OFF)
+    var bottomChromeHeightPx by mutableIntStateOf(0)
 
     var isLocalFallback by mutableStateOf(false)
     var cachedTrackKeys by mutableStateOf<Set<String>>(emptySet())

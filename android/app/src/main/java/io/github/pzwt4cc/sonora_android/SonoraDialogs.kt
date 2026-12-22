@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.AlertDialog
@@ -22,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -512,22 +514,35 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
         lastLikeDestName = it.destinationName
         lastLikeAlreadyPresent = it.alreadyPresent
     }
+    val toastDensity = LocalDensity.current
     val toastNavInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val toastBottomPad = toastNavInset + when {
-        state.showNowPlaying -> 16.dp
-        state.activeDetail == null && state.nowPlaying != null -> 112.dp
-        state.activeDetail == null -> 56.dp
-        state.nowPlaying != null -> 76.dp
-        else -> 16.dp
+    val toastStatusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val toastBottomPad = if (state.bottomChromeHeightPx > 0) {
+        with(toastDensity) { state.bottomChromeHeightPx.toDp() } + 10.dp
+    } else {
+        toastNavInset + when {
+            state.activeDetail == null && state.nowPlaying != null -> 124.dp
+            state.activeDetail == null -> 60.dp
+            state.nowPlaying != null -> 78.dp
+            else -> 16.dp
+        }
     }
+    val toastAtTop = state.showNowPlaying
+    val toastSlideSign = if (toastAtTop) -1 else 1
+    val toastModifier = Modifier
+        .align(if (toastAtTop) Alignment.TopCenter else Alignment.BottomCenter)
+        .padding(
+            start = 14.dp,
+            end = 14.dp,
+            top = if (toastAtTop) toastStatusInset + 58.dp else 0.dp,
+            bottom = if (toastAtTop) 0.dp else toastBottomPad,
+        )
+        .widthIn(max = 520.dp)
     AnimatedVisibility(
         visible = state.pendingFavoriteRemoval != null,
-        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-        exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
-        modifier = Modifier
-            .align(Alignment.BottomCenter)
-            .padding(start = 14.dp, end = 14.dp, bottom = toastBottomPad)
-            .widthIn(max = 520.dp),
+        enter = slideInVertically(initialOffsetY = { it * toastSlideSign }) + fadeIn(),
+        exit = slideOutVertically(targetOffsetY = { it * toastSlideSign }) + fadeOut(),
+        modifier = toastModifier,
     ) {
         FavoriteUndoToast(
             trackTitle = lastToastTitle,
@@ -536,12 +551,9 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
     }
     AnimatedVisibility(
         visible = state.pendingFavoriteRemoval == null && state.likeToast != null,
-        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-        exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
-        modifier = Modifier
-            .align(Alignment.BottomCenter)
-            .padding(start = 14.dp, end = 14.dp, bottom = toastBottomPad)
-            .widthIn(max = 520.dp),
+        enter = slideInVertically(initialOffsetY = { it * toastSlideSign }) + fadeIn(),
+        exit = slideOutVertically(targetOffsetY = { it * toastSlideSign }) + fadeOut(),
+        modifier = toastModifier,
     ) {
         LikeAddedToast(
             destinationName = lastLikeDestName,

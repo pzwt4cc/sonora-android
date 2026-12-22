@@ -1861,6 +1861,8 @@ internal fun MiniPlayer(
     progressProvider: () -> Float,
     artworkAlphaProvider: () -> Float = { 1f },
     onArtworkBoundsChanged: ((Rect) -> Unit)? = null,
+    isFavorite: Boolean = false,
+    onToggleFavorite: (() -> Unit)? = null,
     onOpenNowPlaying: () -> Unit,
     onDismiss: () -> Unit,
     onPrevious: () -> Unit,
@@ -2026,6 +2028,26 @@ internal fun MiniPlayer(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+
+                if (onToggleFavorite != null) {
+                    IconButton(
+                        onClick = onToggleFavorite,
+                        modifier = Modifier.size(30.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(
+                                if (isFavorite) R.drawable.ic_sonora_heart_filled else R.drawable.ic_sonora_heart,
+                            ),
+                            contentDescription = if (isFavorite) {
+                                LocalAppStrings.current.removeFromFavoritesAction
+                            } else {
+                                LocalAppStrings.current.addToFavoritesAction
+                            },
+                            tint = if (isFavorite) SonoraDanger else SonoraTextMuted,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
                 }
 
                 IconButton(

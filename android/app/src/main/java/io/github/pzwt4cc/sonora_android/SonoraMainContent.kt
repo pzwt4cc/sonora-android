@@ -1200,7 +1200,8 @@ internal fun SonoraMainContent(state: SonoraAppState) {
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .fillMaxWidth(),
+                .fillMaxWidth()
+                .onSizeChanged { state.bottomChromeHeightPx = it.height },
         ) {
             AnimatedVisibility(
                 visible = state.hasTrackSelection,
@@ -1316,8 +1317,18 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                     ),
             ) {
                 state.nowPlaying?.let { current ->
+                    val isRadio = current.mediaId.startsWith("radio:")
+                    val activeFavoriteRemote = state.activeRemoteQueue.getOrNull(state.activeRemoteIndex)
+                        ?.takeIf { !isRadio && it.provider in FAVORITE_PROVIDERS }
                     MiniPlayer(
                         state = current,
+                        isFavorite = activeFavoriteRemote != null &&
+                            favoriteTrackKey(activeFavoriteRemote.provider, activeFavoriteRemote.id) in state.favoriteTrackKeys,
+                        onToggleFavorite = if (activeFavoriteRemote != null && state.canUseNetwork && !state.isYoutubeGuest) {
+                            { state.toggleRemoteFavorite(activeFavoriteRemote) }
+                        } else {
+                            null
+                        },
                         isPlaying = state.isPlaying,
                         progressProvider = {
                             if (state.durationMs > 0L) {
