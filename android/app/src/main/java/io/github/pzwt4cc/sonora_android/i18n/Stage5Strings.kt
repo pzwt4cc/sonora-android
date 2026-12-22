@@ -103,6 +103,10 @@ internal data class Stage5Strings(
     val updateChannelTitle: String,
     val updateChannelStable: String,
     val updateChannelNightly: String,
+    val youtubeSignInOption: String,
+    val youtubeGuestOption: String,
+    val youtubeGuestHint: String,
+    val guestBadge: String,
 )
 
 private val Stage5En = Stage5Strings(
@@ -208,6 +212,10 @@ private val Stage5En = Stage5Strings(
     updateChannelTitle = "Update channel",
     updateChannelStable = "Stable",
     updateChannelNightly = "Nightly",
+    youtubeSignInOption = "Sign in with YouTube Music",
+    youtubeGuestOption = "Use guest mode",
+    youtubeGuestHint = "Browse, search, and play without signing in. Likes and library changes require an account.",
+    guestBadge = "Guest",
 )
 
 private val Stage5Ru = Stage5Strings(
@@ -313,6 +321,10 @@ private val Stage5Ru = Stage5Strings(
     updateChannelTitle = "Канал обновлений",
     updateChannelStable = "Стабильный",
     updateChannelNightly = "Ночной",
+    youtubeSignInOption = "Войти в YouTube Music",
+    youtubeGuestOption = "Гостевой режим",
+    youtubeGuestHint = "Поиск и прослушивание без входа. Лайки и изменения медиатеки требуют аккаунт.",
+    guestBadge = "Гость",
 )
 
 internal fun stage5StringsFor(localeTag: String): Stage5Strings =

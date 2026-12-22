@@ -181,6 +181,7 @@ internal fun AccountScreen(
                             stored = stored,
                             selected = selected,
                             addLabel = s5.addAccountAction,
+                            guestLabel = s5.guestBadge,
                             foldersLabel = s5.subsonicFoldersTitle,
                             onCardClick = {
                                 if (stored) {
@@ -217,6 +218,7 @@ private fun AccountProviderTile(
     stored: Boolean,
     selected: Boolean,
     addLabel: String,
+    guestLabel: String,
     foldersLabel: String,
     onCardClick: () -> Unit,
     onSignInClick: () -> Unit,
@@ -233,8 +235,12 @@ private fun AccountProviderTile(
         else -> Color.Transparent
     }
     val borderColor = if (selected) SonoraPrimary.copy(alpha = 0.72f) else SonoraBorder
-    val accountHint = session?.accountDetail?.takeIf { it.isNotBlank() }
-        ?: session?.accountLabel?.takeIf { it.isNotBlank() && it != option.label(strings) && it != option.displayName }
+    val accountHint = if (session?.isGuest == true) {
+        guestLabel
+    } else {
+        session?.accountDetail?.takeIf { it.isNotBlank() }
+            ?: session?.accountLabel?.takeIf { it.isNotBlank() && it != option.label(strings) && it != option.displayName }
+    }
 
     val statusText: String? = when {
         selected && option == MusicProviderOption.Offline -> strings.providerActiveStatus
@@ -242,6 +248,7 @@ private fun AccountProviderTile(
             strings.providerActiveStatus,
             accountHint,
         ).joinToString(" · ")
+        session?.isGuest == true -> guestLabel
         session != null -> listOfNotNull(
             strings.providerSignedInStatus,
             accountHint,

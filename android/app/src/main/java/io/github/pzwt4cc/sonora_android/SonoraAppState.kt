@@ -166,6 +166,7 @@ internal class SonoraAppState(
     var providerSessions by mutableStateOf<Map<String, ProviderSessionSummary>>(emptyMap())
     var showAccountScreen by mutableStateOf(false)
     var authTargetProvider by mutableStateOf<MusicProviderOption?>(null)
+    var showYoutubeSignInChoice by mutableStateOf(false)
     var showSettings by mutableStateOf(false)
     var showEqualizer by mutableStateOf(false)
     var showSleepTimerDialog by mutableStateOf(false)
@@ -280,6 +281,7 @@ internal class SonoraAppState(
     var durationMs by mutableLongStateOf(0L)
     var shuffleEnabled by mutableStateOf(false)
     var repeatMode by mutableIntStateOf(Player.REPEAT_MODE_OFF)
+    var bottomChromeHeightPx by mutableIntStateOf(0)
 
     var isLocalFallback by mutableStateOf(false)
     var cachedTrackKeys by mutableStateOf<Set<String>>(emptySet())
@@ -335,6 +337,10 @@ internal class SonoraAppState(
         get() = activeProvider != MusicProviderOption.Offline && activeProvider.slug in signedInProviders
     val isRemoteMode: Boolean
         get() = isOnlineAuthorized && (settings.offlineMode || (isNetworkOnline && !isLocalFallback))
+    val isYoutubeGuest: Boolean
+        get() = activeProvider == MusicProviderOption.YouTubeMusic &&
+            providerSessions["youtube"]?.isGuest == true
+
     val showingOnlineLibrary: Boolean get() = isRemoteMode && canUseNetwork
     val showingRemoteOffline: Boolean get() = isRemoteMode && !canUseNetwork
     val searchHistoryScope: String get() = if (isRemoteMode) activeProvider.slug else "local"

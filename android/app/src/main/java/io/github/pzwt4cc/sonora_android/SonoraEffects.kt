@@ -266,6 +266,7 @@ internal fun SonoraAppEffects(
         val slug = state.activeProvider.slug
         if (!state.isOnlineAuthorized || slug != "youtube") return@LaunchedEffect
         val cur = state.providerSessions[slug]
+        if (cur?.isGuest == true) return@LaunchedEffect
         if (cur != null && !cur.avatarUrl.isNullOrBlank() && !cur.accountDetail.isNullOrBlank()) return@LaunchedEffect
         val updated = withContext(Dispatchers.IO) {
             runCatching { refreshProviderProfile(dataDir, slug) }.getOrNull()

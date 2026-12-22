@@ -6,6 +6,7 @@ import io.github.pzwt4cc.sonora_android.i18n.AppStrings
 import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
 import io.github.pzwt4cc.sonora_android.i18n.stage2StringsFor
 import io.github.pzwt4cc.sonora_android.i18n.stage4StringsFor
+import io.github.pzwt4cc.sonora_android.i18n.stage5StringsFor
 
 import android.net.Uri
 import androidx.annotation.DrawableRes
@@ -1860,6 +1861,8 @@ internal fun MiniPlayer(
     progressProvider: () -> Float,
     artworkAlphaProvider: () -> Float = { 1f },
     onArtworkBoundsChanged: ((Rect) -> Unit)? = null,
+    isFavorite: Boolean = false,
+    onToggleFavorite: (() -> Unit)? = null,
     onOpenNowPlaying: () -> Unit,
     onDismiss: () -> Unit,
     onPrevious: () -> Unit,
@@ -2025,6 +2028,26 @@ internal fun MiniPlayer(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+
+                if (onToggleFavorite != null) {
+                    IconButton(
+                        onClick = onToggleFavorite,
+                        modifier = Modifier.size(30.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(
+                                if (isFavorite) R.drawable.ic_sonora_heart_filled else R.drawable.ic_sonora_heart,
+                            ),
+                            contentDescription = if (isFavorite) {
+                                LocalAppStrings.current.removeFromFavoritesAction
+                            } else {
+                                LocalAppStrings.current.addToFavoritesAction
+                            },
+                            tint = if (isFavorite) SonoraDanger else SonoraTextMuted,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
                 }
 
                 IconButton(
@@ -2430,8 +2453,10 @@ internal fun ProviderProfileCard(
     val strings = LocalAppStrings.current
     val context = LocalContext.current
     val isOffline = provider == MusicProviderOption.Offline
+    val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
     val primaryTitle = when {
         isOffline -> strings.providerOfflineLabel
+        session?.isGuest == true -> s5.guestBadge
         session != null -> session.accountLabel?.takeIf { it.isNotBlank() } ?: provider.label(strings)
         else -> provider.label(strings)
     }
