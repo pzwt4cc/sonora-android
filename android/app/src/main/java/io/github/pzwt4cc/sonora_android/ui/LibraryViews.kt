@@ -286,6 +286,60 @@ internal fun LibraryTabStrip(
 }
 
 @Composable
+internal fun LibrarySourceSwitch(
+    providerLabel: String,
+    onDeviceLabel: String,
+    showLocal: Boolean,
+    onSelectLocal: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val animatedIndex by animateFloatAsState(
+        targetValue = if (showLocal) 1f else 0f,
+        animationSpec = SonoraTabSpring,
+        label = "library_source_indicator",
+    )
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(8.dp),
+        color = SonoraPopover,
+        border = BorderStroke(1.dp, SonoraBorder),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp)
+                .slidingTabIndicator(
+                    tabCount = 2,
+                    progressProvider = { animatedIndex },
+                ),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            listOf(providerLabel to false, onDeviceLabel to true).forEachIndexed { idx, (label, isLocal) ->
+                val activeFraction = (1f - abs(animatedIndex - idx.toFloat())).coerceIn(0f, 1f)
+                val itemColor = lerp(SonoraTextSecondary, SonoraOnPrimary, activeFraction)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { onSelectLocal(isLocal) }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 12.sp,
+                        fontWeight = if (activeFraction >= 0.5f) FontWeight.SemiBold else FontWeight.Medium,
+                        color = itemColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun AlbumsGrid(
     albums: List<LibraryAlbum>,
     bottomPadding: Dp,
@@ -1437,7 +1491,7 @@ internal fun RemotePlaylistDetailView(
                         }
                     }
                 }
-                if (tracks.isNotEmpty() && playlist.provider in FAVORITE_PROVIDERS) {
+                if (tracks.isNotEmpty() && playlist.provider in FAVORITE_PROVIDERS && (onToggleFavoriteTrack != null || tracks.any { "${it.provider}:${it.id}" in favoriteKeys })) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1801,7 +1855,7 @@ internal fun RemoteAlbumDetailView(
                         }
                     }
                 }
-                if (tracks.isNotEmpty() && album.provider in FAVORITE_PROVIDERS) {
+                if (tracks.isNotEmpty() && album.provider in FAVORITE_PROVIDERS && (onToggleFavoriteTrack != null || tracks.any { "${it.provider}:${it.id}" in favoriteKeys })) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

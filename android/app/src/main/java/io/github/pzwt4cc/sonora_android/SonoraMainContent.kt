@@ -419,14 +419,16 @@ internal fun SonoraMainContent(state: SonoraAppState) {
             var topBarHeightPx by remember { mutableFloatStateOf(with(density) { 56.dp.toPx() }) }
             var tabStripHeightPx by remember { mutableFloatStateOf(with(density) { 68.dp.toPx() }) }
             val isSearchingView = state.searchExpanded || state.isSearchFiltering
-            val hasLibraryTabs = !state.isRemoteMode && state.mainSection == MainSection.Library && !isSearchingView
-            val totalHeaderHeightPx = topBarHeightPx + if (hasLibraryTabs) tabStripHeightPx else 0f
+            val showSourceSwitch = state.isRemoteMode && state.mainSection == MainSection.Library && !isSearchingView
+            val hasLibraryTabs = state.viewingLocalLibrary && state.mainSection == MainSection.Library && !isSearchingView
+            val hasHeaderStrip = showSourceSwitch || hasLibraryTabs
+            val totalHeaderHeightPx = topBarHeightPx + if (hasHeaderStrip) tabStripHeightPx else 0f
             val canCollapseHeader = !state.searchExpanded && totalHeaderHeightPx > 0f
             var headerOffsetPx by remember { mutableFloatStateOf(0f) }
             var snapHeaderJob by remember { mutableStateOf<Job?>(null) }
 
             val currentCanCollapse by rememberUpdatedState(canCollapseHeader)
-            val currentHasLibraryTabs by rememberUpdatedState(hasLibraryTabs)
+            val currentHasLibraryTabs by rememberUpdatedState(hasHeaderStrip)
             val currentTopBarHeightPx by rememberUpdatedState(topBarHeightPx)
             val currentTabStripHeightPx by rememberUpdatedState(tabStripHeightPx)
             val currentTotalHeaderPx by rememberUpdatedState(totalHeaderHeightPx)
@@ -444,7 +446,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                 }
             }
 
-            LaunchedEffect(state.mainSection, state.selectedTab, state.searchExpanded, state.isRemoteMode, state.isSearchFiltering) {
+            LaunchedEffect(state.mainSection, state.selectedTab, state.searchExpanded, state.isRemoteMode, state.showLocalInRemote, state.isSearchFiltering) {
                 if (headerOffsetPx != 0f) {
                     animateHeaderTo(0f)
                 }
@@ -509,7 +511,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
 
             val topBarHeightDp = with(density) { topBarHeightPx.toDp() }
             val tabStripHeightDp = with(density) { tabStripHeightPx.toDp() }
-            val libraryTopPadding = topBarHeightDp + if (hasLibraryTabs) tabStripHeightDp else 0.dp
+            val libraryTopPadding = topBarHeightDp + if (hasHeaderStrip) tabStripHeightDp else 0.dp
 
             Box(
                 modifier = Modifier
@@ -539,7 +541,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                     label = "main_section_transition",
                 ) { section ->
                     Box(modifier = Modifier.fillMaxSize()) {
-                        if (state.isRemoteMode && isSearchingView) {
+                        if (!state.viewingLocalLibrary && isSearchingView) {
                             if (!state.isSearchFiltering) {
                                 SearchHistoryView(
                                     queries = state.searchHistory,
@@ -605,7 +607,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                                     topPadding = topBarHeightDp,
                                 )
                             }
-                        } else if (!state.isRemoteMode && isSearchingView) {
+                        } else if (state.viewingLocalLibrary && isSearchingView) {
                             if (!state.hasAudioPermission) {
                                 PermissionCard(
                                     onGrantClick = { state.onLaunchPermissions(arrayOf(state.permission)) },
@@ -768,7 +770,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                                 },
                                 topPadding = topBarHeightDp,
                             )
-                        } else if (state.isRemoteMode) {
+                        } else if (!state.viewingLocalLibrary) {
                             val remoteRecentCards = remember(
                                 state.showingRemoteOffline,
                                 state.effectiveRecentRemote,
@@ -845,7 +847,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                                 onTrackMenuClick = { track -> state.remoteTrackForMenu = track },
                                 selectedTrackKeys = state.selectedRemoteTrackKeys,
                                 onToggleSelectTrack = state::toggleSelectRemoteTrack,
-                                topPadding = topBarHeightDp,
+                                topPadding = libraryTopPadding,
                             )
                         } else {
                             Box(modifier = Modifier.fillMaxSize()) {
@@ -1079,42 +1081,62 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                                     }
                                 }
 
-                                if (hasLibraryTabs) {
-                                    Column(
-                                        modifier = Modifier
-                                            .align(Alignment.TopCenter)
-                                            .fillMaxWidth()
-                                            .onSizeChanged {
-                                                if (it.height > 0) tabStripHeightPx = it.height.toFloat()
-                                            }
-                                            .graphicsLayer {
-                                                translationY = topBarHeightPx + headerOffsetPx
-                                                val extra = (headerOffsetPx + topBarHeightPx).coerceAtMost(0f)
-                                                alpha = if (tabStripHeightPx > 0f) {
-                                                    (1f + extra / tabStripHeightPx).coerceIn(0f, 1f)
-                                                } else {
-                                                    1f
-                                                }
-                                            }
-                                            .background(SonoraBg),
-                                    ) {
-                                        LibraryTabStrip(
-                                            selectedTab = state.selectedTab,
-                                            onSelectTab = { tab ->
-                                                state.selectedTab = tab
-                                                state.detailStack = emptyList()
-                                            },
-                                            pageProgressProvider = libraryPagerSync.progressProvider,
-                                            modifier = Modifier.padding(
-                                                start = 14.dp,
-                                                end = 10.dp,
-                                                top = 10.dp,
-                                                bottom = 10.dp,
-                                            ),
-                                        )
-                                        HorizontalDivider(color = SonoraRowDivider, thickness = 0.5.dp)
+                            }
+                        }
+                        if (hasHeaderStrip && section == MainSection.Library) {
+                            Column(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .fillMaxWidth()
+                                    .onSizeChanged {
+                                        if (it.height > 0) tabStripHeightPx = it.height.toFloat()
                                     }
+                                    .graphicsLayer {
+                                        translationY = topBarHeightPx + headerOffsetPx
+                                        val extra = (headerOffsetPx + topBarHeightPx).coerceAtMost(0f)
+                                        alpha = if (tabStripHeightPx > 0f) {
+                                            (1f + extra / tabStripHeightPx).coerceIn(0f, 1f)
+                                        } else {
+                                            1f
+                                        }
+                                    }
+                                    .background(SonoraBg),
+                            ) {
+                                if (showSourceSwitch) {
+                                    LibrarySourceSwitch(
+                                        providerLabel = state.activeProvider.displayName,
+                                        onDeviceLabel = s5.onDeviceTab,
+                                        showLocal = state.showLocalInRemote,
+                                        onSelectLocal = { isLocal ->
+                                            state.showLocalInRemote = isLocal
+                                            state.detailStack = emptyList()
+                                            state.clearTrackSelection()
+                                        },
+                                        modifier = Modifier.padding(
+                                            start = 14.dp,
+                                            end = 10.dp,
+                                            top = 10.dp,
+                                            bottom = if (hasLibraryTabs) 0.dp else 10.dp,
+                                        ),
+                                    )
                                 }
+                                if (hasLibraryTabs) {
+                                    LibraryTabStrip(
+                                        selectedTab = state.selectedTab,
+                                        onSelectTab = { tab ->
+                                            state.selectedTab = tab
+                                            state.detailStack = emptyList()
+                                        },
+                                        pageProgressProvider = libraryPagerSync.progressProvider,
+                                        modifier = Modifier.padding(
+                                            start = 14.dp,
+                                            end = 10.dp,
+                                            top = if (showSourceSwitch) 8.dp else 10.dp,
+                                            bottom = 10.dp,
+                                        ),
+                                    )
+                                }
+                                HorizontalDivider(color = SonoraRowDivider, thickness = 0.5.dp)
                             }
                         }
                     }
@@ -1142,7 +1164,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                         searchExpanded = state.searchExpanded,
                         onExpandSearch = {
                             state.clearTrackSelection()
-                            if (!state.isRemoteMode) {
+                            if (state.viewingLocalLibrary) {
                                 state.detailStack = emptyList()
                                 state.selectedTab = LibraryTab.Tracks
                                 state.mainSection = MainSection.Library
@@ -1155,7 +1177,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                         },
                         onSearchQueryChange = { state.searchQuery = it },
                         onSearchSubmit = { q -> state.recordSearchQuery(q) },
-                        searchPlaceholder = if (state.isRemoteMode) {
+                        searchPlaceholder = if (!state.viewingLocalLibrary) {
                             strings.searchProviderPlaceholder(state.activeProvider.displayName)
                         } else {
                             strings.searchPlaceholder
@@ -1168,7 +1190,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                         onAccountClick = { state.showAccountScreen = true },
                         onDownloadsClick = { state.showDownloadsManager = true },
                         onRefreshClick = {
-                            if (state.isRemoteMode) {
+                            if (!state.viewingLocalLibrary) {
                                 if (state.canUseNetwork && !state.isRemoteBusy && !state.remotePlaylistsLoading) {
                                     if (state.isRemoteSearchActive) {
                                         state.remoteSearchNonce++
@@ -1180,7 +1202,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                                         state.remoteRefreshNonce++
                                     }
                                 }
-                            } else if (state.isOnlineAuthorized && !state.settings.offlineMode && state.isNetworkOnline) {
+                            } else if (!state.showLocalInRemote && state.isOnlineAuthorized && !state.settings.offlineMode && state.isNetworkOnline) {
                                 state.isLocalFallback = false
                             } else if (!state.isLocalRefreshing) {
                                 if (state.hasAudioPermission) {

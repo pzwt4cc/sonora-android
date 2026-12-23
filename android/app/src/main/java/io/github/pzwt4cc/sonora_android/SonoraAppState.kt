@@ -167,6 +167,7 @@ internal class SonoraAppState(
     var showAccountScreen by mutableStateOf(false)
     var authTargetProvider by mutableStateOf<MusicProviderOption?>(null)
     var showYoutubeSignInChoice by mutableStateOf(false)
+    var showLocalInRemote by mutableStateOf(false)
     var showSettings by mutableStateOf(false)
     var showEqualizer by mutableStateOf(false)
     var showSleepTimerDialog by mutableStateOf(false)
@@ -340,10 +341,12 @@ internal class SonoraAppState(
     val isYoutubeGuest: Boolean
         get() = activeProvider == MusicProviderOption.YouTubeMusic &&
             providerSessions["youtube"]?.isGuest == true
+    val viewingLocalLibrary: Boolean
+        get() = !isRemoteMode || (mainSection == MainSection.Library && showLocalInRemote)
 
     val showingOnlineLibrary: Boolean get() = isRemoteMode && canUseNetwork
     val showingRemoteOffline: Boolean get() = isRemoteMode && !canUseNetwork
-    val searchHistoryScope: String get() = if (isRemoteMode) activeProvider.slug else "local"
+    val searchHistoryScope: String get() = if (isRemoteMode && !viewingLocalLibrary) activeProvider.slug else "local"
     val hasTrackSelection: Boolean
         get() = selectedLocalTrackIds.isNotEmpty() || selectedRemoteTracks.isNotEmpty()
     val selectedRemoteTrackKeys: Set<String> get() = selectedRemoteTracks.keys
@@ -526,7 +529,7 @@ internal class SonoraAppState(
     val isSearchFiltering: Boolean get() = searchQuery.trim().isNotEmpty()
     val isRemoteSearchActive: Boolean get() = showingOnlineLibrary && isSearchFiltering
     val showLocalLibraryPager: Boolean
-        get() = !isRemoteMode &&
+        get() = viewingLocalLibrary &&
             mainSection == MainSection.Library &&
             !searchExpanded &&
             !isSearchFiltering &&
@@ -580,7 +583,7 @@ internal class SonoraAppState(
             else -> remoteLoading
         }
     val isRefreshing: Boolean
-        get() = if (isRemoteMode) {
+        get() = if (isRemoteMode && !viewingLocalLibrary) {
             isRemoteBusy || (!showingRemoteOffline && mainSection == MainSection.Home && remotePlaylistsLoading)
         } else {
             isLocalRefreshing

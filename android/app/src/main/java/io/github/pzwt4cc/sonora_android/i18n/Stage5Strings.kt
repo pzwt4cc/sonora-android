@@ -107,6 +107,7 @@ internal data class Stage5Strings(
     val youtubeGuestOption: String,
     val youtubeGuestHint: String,
     val guestBadge: String,
+    val onDeviceTab: String,
 )
 
 private val Stage5En = Stage5Strings(
@@ -216,6 +217,7 @@ private val Stage5En = Stage5Strings(
     youtubeGuestOption = "Use guest mode",
     youtubeGuestHint = "Browse, search, and play without signing in. Likes and library changes require an account.",
     guestBadge = "Guest",
+    onDeviceTab = "On device",
 )
 
 private val Stage5Ru = Stage5Strings(
@@ -325,6 +327,7 @@ private val Stage5Ru = Stage5Strings(
     youtubeGuestOption = "Гостевой режим",
     youtubeGuestHint = "Поиск и прослушивание без входа. Лайки и изменения медиатеки требуют аккаунт.",
     guestBadge = "Гость",
+    onDeviceTab = "На устройстве",
 )
 
 internal fun stage5StringsFor(localeTag: String): Stage5Strings =
