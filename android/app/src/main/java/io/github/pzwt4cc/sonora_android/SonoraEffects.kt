@@ -320,6 +320,7 @@ internal fun SonoraAppEffects(
         state.serverSmartSupported = false
         state.remoteSearchResults = RemoteSearchResults(emptyList(), emptyList(), emptyList(), emptyList())
         state.remoteSearchTab = RemoteSearchTab.Tracks
+        state.showLocalInRemote = false
         state.remoteError = null
         if (!state.isOnlineAuthorized) {
             state.remoteLoading = false
@@ -333,6 +334,8 @@ internal fun SonoraAppEffects(
         state.searchExpanded = false
         if (state.isRemoteMode) {
             state.detailStack = emptyList()
+        } else {
+            state.showLocalInRemote = false
         }
     }
 
@@ -370,7 +373,9 @@ internal fun SonoraAppEffects(
             runCatching { fetchProviderPlaylists(dataDir, providerSlug) }
         }
         val initialLikeDest = SonoraPrefs.getDefaultLikePlaylist(context, providerSlug)
-        val favIdsDeferred = if (initialLikeDest != null) {
+        val favIdsDeferred = if (state.isYoutubeGuest) {
+            null
+        } else if (initialLikeDest != null) {
             scope.async(Dispatchers.IO) {
                 runCatching {
                     fetchProviderPlaylistTracks(dataDir, providerSlug, initialLikeDest.first).map { it.id }
@@ -475,10 +480,11 @@ internal fun SonoraAppEffects(
         dataDir,
         state.activeProvider.slug,
         state.showingOnlineLibrary,
+        state.viewingLocalLibrary,
         state.searchQuery,
         state.remoteSearchNonce,
     ) {
-        if (!state.showingOnlineLibrary) {
+        if (!state.showingOnlineLibrary || state.viewingLocalLibrary) {
             state.remoteSearching = false
             return@LaunchedEffect
         }

@@ -25,7 +25,7 @@ use crate::provider::{
 };
 use crate::romanize;
 
-const LYRICS_CACHE_VERSION: u32 = 3;
+const LYRICS_CACHE_VERSION: u32 = 5;
 const LYRICS_CACHE_LIMIT: usize = 250;
 
 const LRCLIB_GET_URL: &str = "https://lrclib.net/api/get";
@@ -384,12 +384,7 @@ pub fn fetch_lyrics_with_options(
     }
 
     let online_hits = fetch_online_parallel(&query, &online_providers);
-    let instrumental = online_hits_instrumental(&query, &online_hits);
-    let ranked_online = rank_hits(&query, online_hits, &priority, request.word_synced_first);
-
-    let best_online_data = if let Some(top) = ranked_online.into_iter().next() {
-        Some(top.into_data())
-    } else if instrumental {
+    let best_online_data = if online_hits_instrumental(&query, &online_hits, &priority) {
         Some(LyricsData {
             lines: Vec::new(),
             is_synced: false,
@@ -399,7 +394,10 @@ pub fn fetch_lyrics_with_options(
             credit_url: None,
         })
     } else {
-        None
+        rank_hits(&query, online_hits, &priority, request.word_synced_first)
+            .into_iter()
+            .next()
+            .map(Hit::into_data)
     };
 
     if let Some(ref online_data) = best_online_data
@@ -640,28 +638,24 @@ fn parse_unison_answer(ans: UnisonAnswer, query: &Query<'_>) -> Option<Hit> {
         .unwrap_or("")
         .trim()
         .to_ascii_lowercase();
-    let (lines, is_synced) = match fmt.as_str() {
-        "ttml" => {
-            if let Some((lines, synced, _)) = parse_ttml(raw)
-                && !lines.is_empty()
-            {
-                (lines, synced)
-            } else {
-                let plain = parse_plain(raw);
-                (plain, false)
-            }
-        }
+    let trimmed = raw.trim_start_matches('\u{feff}').trim_start();
+    let looks_like_ttml = trimmed.starts_with("<tt") || trimmed.starts_with("<?xml");
+    let (lines, is_synced, instrumental) = match fmt.as_str() {
+        "ttml" => parse_ttml(trimmed)?,
         "lrc" => {
             let lrc = parse_lrc(raw);
             if !lrc.is_empty() {
-                (lrc, true)
+                (lrc, true, false)
+            } else if looks_like_ttml {
+                parse_ttml(trimmed)?
             } else {
-                (parse_plain(raw), false)
+                (parse_plain(raw), false, only_instrumental(raw))
             }
         }
-        _ => (parse_plain(raw), false),
+        _ if looks_like_ttml => parse_ttml(trimmed)?,
+        _ => (parse_plain(raw), false, only_instrumental(raw)),
     };
-    if lines.is_empty() {
+    if lines.is_empty() && !instrumental {
         return None;
     }
     let video_id = ans
@@ -687,7 +681,7 @@ fn parse_unison_answer(ans: UnisonAnswer, query: &Query<'_>) -> Option<Hit> {
         trust: UNISON_TRUST,
         lines,
         is_synced,
-        instrumental: false,
+        instrumental,
         title: ans
             .song
             .filter(|s| !s.trim().is_empty())
@@ -2350,7 +2344,7 @@ fn parse_netease_hit(song: &NetEaseSong, sheet: &NetEaseSheet) -> Option<Hit> {
                 .map(|lrc| parse_lrc(&lrc))
                 .filter(|lines| !lines.is_empty())
         });
-    let quiet = sheet.pure_music || parsed_lines.as_deref().is_some_and(is_instrumental);
+    let mut quiet = sheet.pure_music;
     let (lines, is_synced) = match (parsed_lines, quiet) {
         (_, true) => (Vec::new(), false),
         (Some(mut lines), false) => {
@@ -2358,10 +2352,14 @@ fn parse_netease_hit(song: &NetEaseSong, sheet: &NetEaseSheet) -> Option<Hit> {
             if !headed(&mut lines, &song.name, &artists) {
                 return None;
             }
-            if lines.is_empty() {
+            if is_instrumental(&lines) {
+                quiet = true;
+                (Vec::new(), false)
+            } else if lines.is_empty() {
                 return None;
+            } else {
+                (lines, true)
             }
-            (lines, true)
         }
         (None, false) => return None,
     };
@@ -2706,9 +2704,27 @@ fn rank_hits(
         .collect()
 }
 
-fn online_hits_instrumental(query: &Query<'_>, hits: &[Hit]) -> bool {
-    hits.iter().any(|h| matched(query, h) && h.instrumental)
-        && !hits.iter().any(|h| matched(query, h) && !h.is_empty())
+fn online_hits_instrumental(query: &Query<'_>, hits: &[Hit], priority: &[String]) -> bool {
+    let position = |source: &str| {
+        priority
+            .iter()
+            .position(|p| p == source)
+            .unwrap_or(priority.len())
+    };
+    let Some(inst_pos) = hits
+        .iter()
+        .filter(|h| matched(query, h) && h.instrumental)
+        .map(|h| position(h.source))
+        .min()
+    else {
+        return false;
+    };
+    let best_lyric = hits
+        .iter()
+        .filter(|h| matched(query, h) && !h.is_empty())
+        .map(|h| position(h.source))
+        .min();
+    best_lyric.is_none_or(|lyric_pos| inst_pos < lyric_pos)
 }
 
 fn eligible(query: &Query<'_>, hit: &Hit) -> bool {
@@ -3019,12 +3035,13 @@ const SHEET_RIGHTS: &[&str] = &[
     "\u{2117}",
 ];
 
+fn is_quiet_line(text: &str) -> bool {
+    let text = text.trim().to_lowercase();
+    text.is_empty() || SHEET_QUIET.iter().any(|mark| text.contains(mark))
+}
+
 fn is_instrumental(lines: &[LyricsLine]) -> bool {
-    !lines.is_empty()
-        && lines.iter().all(|line| {
-            let text = line.text.trim().to_lowercase();
-            text.is_empty() || SHEET_QUIET.iter().any(|mark| text.contains(mark))
-        })
+    !lines.is_empty() && lines.iter().all(|line| is_quiet_line(&line.text))
 }
 
 fn headed(lines: &mut Vec<LyricsLine>, title: &str, artists: &[String]) -> bool {
@@ -3279,16 +3296,18 @@ fn parse_plain(plain: &str) -> Vec<LyricsLine> {
 }
 
 fn only_instrumental(text: &str) -> bool {
-    let cleaned: String = text
-        .lines()
-        .filter(|line| !is_header_tag(line.trim()))
-        .collect::<Vec<_>>()
-        .join("\n");
-    cleaned
-        .trim()
-        .trim_matches(['[', ']', '(', ')'])
-        .trim()
-        .eq_ignore_ascii_case("instrumental")
+    let mut non_empty = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || is_header_tag(trimmed) {
+            continue;
+        }
+        non_empty = true;
+        if !is_quiet_line(trimmed.trim_matches(['[', ']', '(', ')'])) {
+            return false;
+        }
+    }
+    non_empty
 }
 
 fn apply_shift(lines: &mut [LyricsLine], delta_ms: i64) {
@@ -4410,5 +4429,97 @@ mod tests {
             data.credit_url.as_deref(),
             Some("https://unison.betterlyrics.org/song/Ugr4KKK_SqY")
         );
+    }
+
+    #[test]
+    fn instrumental_respects_provider_priority_and_netease_headers() {
+        let query = Query {
+            title: "Sweden",
+            artist: "C418",
+            album: None,
+            duration_secs: 215,
+            track_id: None,
+            track_provider: None,
+            data_dir: None,
+        };
+        let inst = Hit {
+            source: "LrcLib",
+            trust: 0,
+            lines: Vec::new(),
+            is_synced: false,
+            instrumental: true,
+            title: "Sweden".to_owned(),
+            artist: "C418".to_owned(),
+            album: None,
+            duration_secs: Some(215),
+            credit_name: None,
+            credit_url: None,
+        };
+        let prose = Hit {
+            source: "Kugou",
+            trust: 0,
+            lines: vec![LyricsLine {
+                time_ms: 5000,
+                end_ms: None,
+                text: "寂静的夜晚".to_owned(),
+                romanized: None,
+                writing_system: None,
+                words: Vec::new(),
+                voice_counter: false,
+                secondary_lines: Vec::new(),
+            }],
+            is_synced: true,
+            instrumental: false,
+            title: "Sweden".to_owned(),
+            artist: "C418".to_owned(),
+            album: None,
+            duration_secs: Some(215),
+            credit_name: None,
+            credit_url: None,
+        };
+        let priority = vec!["LrcLib".to_owned(), "Kugou".to_owned()];
+        assert!(online_hits_instrumental(
+            &query,
+            &[inst.clone(), prose.clone()],
+            &priority
+        ));
+        let reversed = vec!["Kugou".to_owned(), "LrcLib".to_owned()];
+        assert!(!online_hits_instrumental(&query, &[inst, prose], &reversed));
+
+        let song = NetEaseSong {
+            id: 1,
+            name: "Sweden".to_owned(),
+            artists: vec![NetEaseNamed {
+                name: Some("C418".to_owned()),
+            }],
+            album: None,
+            duration: 215_000,
+        };
+        let sheet = NetEaseSheet {
+            pure_music: false,
+            lrc: Some(NetEaseVerse {
+                lyric: Some("[00:00.00]作词 : 无\n[00:05.00]纯音乐，请欣赏".to_owned()),
+            }),
+            yrc: None,
+        };
+        let hit = parse_netease_hit(&song, &sheet).unwrap();
+        assert!(hit.instrumental);
+        assert!(hit.lines.is_empty());
+
+        let empty_ttml = UnisonAnswer {
+            video_id: Some("lXoVugTertI".to_owned()),
+            song: Some("Subwoofer Lullaby".to_owned()),
+            artist: Some("C418".to_owned()),
+            album: None,
+            lyrics: Some(
+                r#"<?xml version="1.0" encoding="UTF-8"?><tt xmlns="http://www.w3.org/ns/ttml"><head><metadata/></head><body dur="00:00.000"></body></tt>"#.to_owned(),
+            ),
+            format: Some("ttml".to_owned()),
+            submitter: None,
+        };
+        assert!(parse_unison_answer(empty_ttml, &query).is_none());
+        assert!(only_instrumental("This song is instrumental"));
+        assert!(only_instrumental("[ar:C418]\n纯音乐，请欣赏"));
+        assert!(!only_instrumental("Hello world\nThis song is instrumental"));
     }
 }
