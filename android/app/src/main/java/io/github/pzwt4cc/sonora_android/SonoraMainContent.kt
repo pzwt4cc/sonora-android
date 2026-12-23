@@ -47,6 +47,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -69,6 +70,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import uniffi.sonora_ffi.RemotePlaylist
 import uniffi.sonora_ffi.removeTrackFromPlaylist
 import uniffi.sonora_ffi.removeTracksFromPlaylist
@@ -449,6 +451,34 @@ internal fun SonoraMainContent(state: SonoraAppState) {
             LaunchedEffect(state.mainSection, state.selectedTab, state.searchExpanded, state.isRemoteMode, state.showLocalInRemote, state.isSearchFiltering) {
                 if (headerOffsetPx != 0f) {
                     animateHeaderTo(0f)
+                }
+            }
+
+            LaunchedEffect(state.libraryPagerState, state.showLocalLibraryPager) {
+                if (!state.showLocalLibraryPager) return@LaunchedEffect
+                var startPage: Float? = null
+                var startOffset = 0f
+                snapshotFlow {
+                    Triple(
+                        state.libraryPagerState.isScrollInProgress,
+                        state.libraryPagerState.currentPage,
+                        state.libraryPagerState.currentPageOffsetFraction,
+                    )
+                }.collect { (scrolling, page, fraction) ->
+                    if (!scrolling) {
+                        startPage = null
+                        return@collect
+                    }
+                    val pos = page + fraction
+                    val origin = startPage ?: pos.also {
+                        startPage = it
+                        startOffset = headerOffsetPx
+                        if (startOffset < 0f) snapHeaderJob?.cancel()
+                    }
+                    if (startOffset < 0f) {
+                        val progress = abs(pos - origin).coerceIn(0f, 1f)
+                        headerOffsetPx = startOffset * (1f - progress)
+                    }
                 }
             }
 
