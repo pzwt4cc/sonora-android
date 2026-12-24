@@ -17,6 +17,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -524,6 +525,8 @@ internal fun YoutubeSignInChoiceDialog(
     val strings = LocalAppStrings.current
     val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
     AlertDialog(
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
         titleContentColor = SonoraTextPrimary,
@@ -542,7 +545,7 @@ internal fun YoutubeSignInChoiceDialog(
             )
         },
         confirmButton = {
-            TextButton(onClick = onSignIn) {
+            TextButton(shape = SonoraButtonShape, onClick = onSignIn) {
                 Text(
                     text = s5.youtubeSignInOption,
                     color = SonoraPrimary,
@@ -551,7 +554,7 @@ internal fun YoutubeSignInChoiceDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onUseGuest) {
+            TextButton(shape = SonoraButtonShape, onClick = onUseGuest) {
                 Text(
                     text = s5.youtubeGuestOption,
                     color = SonoraTextSecondary,

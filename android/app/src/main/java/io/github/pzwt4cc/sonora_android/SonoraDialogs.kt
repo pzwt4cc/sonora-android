@@ -6,6 +6,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -51,6 +53,35 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
     val dataDir = state.dataDir
     val strings = state.strings
 
+    if (state.showYoutubeGuestLibraryModal) {
+        AlertDialog(
+            onDismissRequest = { state.showYoutubeGuestLibraryModal = false },
+            containerColor = SonoraPopover,
+            titleContentColor = SonoraTextPrimary,
+            textContentColor = SonoraTextSecondary,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
+            title = {
+                Text(
+                    text = MusicProviderOption.YouTubeMusic.label(strings),
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+            text = {
+                Text(
+                    text = state.s5.youtubeGuestLibraryNotice,
+                    fontSize = 13.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(shape = SonoraButtonShape, onClick = { state.showYoutubeGuestLibraryModal = false }) {
+                    Text(state.s5.closeAction, color = SonoraPrimary)
+                }
+            },
+        )
+    }
+
     if (state.showSleepTimerDialog) {
         SleepTimerDialog(
             mode = state.sleepTimerMode,
@@ -72,6 +103,9 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
                 scope.launch {
                     val result = withContext(Dispatchers.IO) { saveYoutubeGuestSession(dataDir) }
                     if (result.ok) {
+                        SonoraPrefs.setYoutubeGuestModalShown(context, false)
+                        state.youtubeGuestLibraryNoticeShown = false
+                        state.showYoutubeGuestLibraryModal = false
                         state.selectMusicProvider(MusicProviderOption.YouTubeMusic)
                         state.refreshSignedInProviders()
                         state.accountsRefreshNonce++
@@ -308,6 +342,8 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
     val pendingDelete = state.pendingPlaylistDelete
     if (pendingDelete != null) {
         AlertDialog(
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
             onDismissRequest = { state.pendingPlaylistDelete = null },
             containerColor = SonoraPopover,
             title = {
@@ -514,6 +550,8 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
         lastLikeDestName = it.destinationName
         lastLikeAlreadyPresent = it.alreadyPresent
     }
+    var lastInfoMessage by remember { mutableStateOf("") }
+    state.infoToast?.let { lastInfoMessage = it.message }
     val toastDensity = LocalDensity.current
     val toastNavInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val toastStatusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -564,6 +602,17 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
                     state.likeToast = null
                 }
             },
+        )
+    }
+    AnimatedVisibility(
+        visible = state.pendingFavoriteRemoval == null && state.likeToast == null && state.infoToast != null,
+        enter = slideInVertically(initialOffsetY = { it * toastSlideSign }) + fadeIn(),
+        exit = slideOutVertically(targetOffsetY = { it * toastSlideSign }) + fadeOut(),
+        modifier = toastModifier,
+    ) {
+        SonoraInfoToast(
+            message = lastInfoMessage,
+            onDismiss = { state.infoToast = null },
         )
     }
     val destDialogPair = state.likeDestDialogTrack

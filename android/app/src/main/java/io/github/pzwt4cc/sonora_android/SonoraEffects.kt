@@ -56,11 +56,13 @@ import io.github.pzwt4cc.sonora_android.ui.lerpPalette
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.sonora_ffi.RemoteAlbum
+import uniffi.sonora_ffi.RemoteGenreSection
 import uniffi.sonora_ffi.RemotePlaylist
 import uniffi.sonora_ffi.RemoteSearchResults
 import uniffi.sonora_ffi.ScrobbleTrackInput
@@ -70,6 +72,7 @@ import uniffi.sonora_ffi.eqSetNormalisation
 import uniffi.sonora_ffi.eqSetTrackLoudness
 import uniffi.sonora_ffi.fetchProviderFavoriteIds
 import uniffi.sonora_ffi.fetchProviderGenres
+import uniffi.sonora_ffi.fetchProviderHome
 import uniffi.sonora_ffi.fetchProviderLibrary
 import uniffi.sonora_ffi.fetchProviderPlaylistTracks
 import uniffi.sonora_ffi.fetchProviderPlaylists
@@ -301,6 +304,31 @@ internal fun SonoraAppEffects(
         delay(4_500L)
         if (state.likeToast?.id == current.id) {
             state.likeToast = null
+        state.infoToast = null
+        }
+    }
+
+    LaunchedEffect(state.infoToast?.id) {
+        val current = state.infoToast ?: return@LaunchedEffect
+        delay(3_500L)
+        if (state.infoToast?.id == current.id) {
+            state.infoToast = null
+        }
+    }
+
+    LaunchedEffect(state.isYoutubeGuest, state.mainSection) {
+        if (!state.isYoutubeGuest) {
+            state.youtubeGuestLibraryNoticeShown = false
+            state.showYoutubeGuestLibraryModal = false
+        } else if (state.mainSection == MainSection.Library) {
+            if (!SonoraPrefs.isYoutubeGuestModalShown(context)) {
+                SonoraPrefs.setYoutubeGuestModalShown(context, true)
+                state.youtubeGuestLibraryNoticeShown = true
+                state.showYoutubeGuestLibraryModal = true
+            } else if (!state.youtubeGuestLibraryNoticeShown) {
+                state.youtubeGuestLibraryNoticeShown = true
+                state.showInfoToast(state.s5.youtubeGuestLibraryNotice)
+            }
         }
     }
 
@@ -316,6 +344,7 @@ internal fun SonoraAppEffects(
         state.remoteLibraryTracks = emptyList()
         state.remotePlaylists = emptyList()
         state.remoteGenres = emptyList()
+        state.remoteHomeSections = emptyList()
         state.serverSmartPlaylists = emptyList()
         state.serverSmartSupported = false
         state.remoteSearchResults = RemoteSearchResults(emptyList(), emptyList(), emptyList(), emptyList())
@@ -503,13 +532,6 @@ internal fun SonoraAppEffects(
         }
         result.onSuccess { fetched ->
             state.remoteSearchResults = fetched
-            if (fetched.tracks.isNotEmpty() ||
-                fetched.albums.isNotEmpty() ||
-                fetched.artists.isNotEmpty() ||
-                fetched.playlists.isNotEmpty()
-            ) {
-                state.recordSearchQuery(trimmed)
-            }
         }.onFailure { err ->
             val msg = formatSonoraError(err, state.strings)
             state.remoteError = msg
@@ -550,13 +572,28 @@ internal fun SonoraAppEffects(
 
     LaunchedEffect(dataDir, state.activeProvider.slug, state.showingOnlineLibrary, state.remoteRefreshNonce) {
         val slug = state.activeProvider.slug
-        if (!state.showingOnlineLibrary || slug !in setOf("tidal", "soundcloud")) {
+        if (!state.showingOnlineLibrary || slug !in setOf("tidal", "soundcloud", "youtube")) {
             state.remoteGenres = emptyList()
+            state.remoteHomeSections = emptyList()
             return@LaunchedEffect
         }
-        state.remoteGenres = withContext(Dispatchers.IO) {
-            runCatching { fetchProviderGenres(dataDir, slug) }.getOrDefault(emptyList())
+        val (genres, homeSections) = withContext(Dispatchers.IO) {
+            coroutineScope {
+                val genresDeferred = async {
+                    runCatching { fetchProviderGenres(dataDir, slug) }.getOrDefault(emptyList())
+                }
+                val homeDeferred = async {
+                    if (slug == "youtube") {
+                        runCatching { fetchProviderHome(dataDir, slug) }.getOrDefault(emptyList())
+                    } else {
+                        emptyList<RemoteGenreSection>()
+                    }
+                }
+                genresDeferred.await() to homeDeferred.await()
+            }
         }
+        state.remoteGenres = genres
+        state.remoteHomeSections = homeSections
     }
 
     LaunchedEffect(

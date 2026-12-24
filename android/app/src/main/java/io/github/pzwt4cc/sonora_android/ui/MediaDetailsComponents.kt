@@ -15,6 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -86,6 +87,7 @@ import uniffi.sonora_ffi.AudioFileInfo
 import uniffi.sonora_ffi.LyricsData
 import uniffi.sonora_ffi.LyricsQueryRequest
 import uniffi.sonora_ffi.PlaylistRecord
+import uniffi.sonora_ffi.RemoteGenre
 import uniffi.sonora_ffi.RemoteTrack
 import uniffi.sonora_ffi.fetchLyrics
 import uniffi.sonora_ffi.readAudioFileInfoFd
@@ -200,13 +202,16 @@ internal fun SearchHistoryView(
     onSelectQuery: (String) -> Unit,
     onRemoveQuery: (String) -> Unit,
     onClearAll: () -> Unit,
+    genres: List<RemoteGenre> = emptyList(),
+    genresTitle: String = "",
+    onOpenGenre: (RemoteGenre) -> Unit = {},
     topPadding: Dp = 0.dp,
     bottomPadding: Dp = 0.dp,
 ) {
     val strings = LocalAppStrings.current
     val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
 
-    if (queries.isEmpty()) {
+    if (queries.isEmpty() && genres.isEmpty()) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -237,7 +242,7 @@ internal fun SearchHistoryView(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = topPadding + 8.dp, bottom = bottomPadding),
     ) {
-        item(key = "history_header") {
+        if (queries.isNotEmpty()) item(key = "history_header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -304,6 +309,16 @@ internal fun SearchHistoryView(
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
         }
+        if (genres.isNotEmpty()) {
+            item(key = "search_genres_shelf") {
+                Spacer(Modifier.height(if (queries.isNotEmpty()) 18.dp else 4.dp))
+                GenresAndMoodsShelf(
+                    title = genresTitle.ifBlank { s5.genresAndMoodsTitle },
+                    genres = genres,
+                    onOpenGenre = onOpenGenre,
+                )
+            }
+        }
     }
 }
 
@@ -364,6 +379,8 @@ internal fun AboutArtistDialog(
     val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
 
     AlertDialog(
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
         title = {
@@ -413,7 +430,7 @@ internal fun AboutArtistDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
                 Text(s5.closeAction, color = SonoraPrimary)
             }
         },
@@ -463,6 +480,8 @@ internal fun PlaylistEditorDialog(
     val previewFile = remember(coverPath) { playlistCoverFile(coverPath) }
 
     AlertDialog(
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
         title = {
@@ -584,12 +603,13 @@ internal fun PlaylistEditorDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
                 Text(strings.cancelAction, color = SonoraTextSecondary)
             }
         },
         confirmButton = {
             TextButton(
+                shape = SonoraButtonShape,
                 enabled = name.trim().isNotEmpty() && !copyingCover,
                 onClick = { onSave(name.trim(), description.trim(), coverPath) },
             ) {
@@ -1269,6 +1289,8 @@ internal fun BatchAddToPlaylistDialog(
     val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
 
     AlertDialog(
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
         title = {
@@ -1344,7 +1366,7 @@ internal fun BatchAddToPlaylistDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
                 Text(strings.cancelAction, color = SonoraTextSecondary)
             }
         },

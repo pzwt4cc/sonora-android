@@ -421,7 +421,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
             var topBarHeightPx by remember { mutableFloatStateOf(with(density) { 56.dp.toPx() }) }
             var tabStripHeightPx by remember { mutableFloatStateOf(with(density) { 68.dp.toPx() }) }
             val isSearchingView = state.searchExpanded || state.isSearchFiltering
-            val showSourceSwitch = state.isRemoteMode && state.mainSection == MainSection.Library && !isSearchingView
+            val showSourceSwitch = state.isRemoteMode && !state.isYoutubeGuest && state.mainSection == MainSection.Library && !isSearchingView
             val hasLibraryTabs = state.viewingLocalLibrary && state.mainSection == MainSection.Library && !isSearchingView
             val hasHeaderStrip = showSourceSwitch || hasLibraryTabs
             val totalHeaderHeightPx = topBarHeightPx + if (hasHeaderStrip) tabStripHeightPx else 0f
@@ -582,6 +582,9 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                                     },
                                     onRemoveQuery = state::removeSearchHistoryItem,
                                     onClearAll = state::clearSearchHistory,
+                                    genres = if (state.showingOnlineLibrary) state.remoteGenres else emptyList(),
+                                    genresTitle = s5.genresAndMoodsTitle,
+                                    onOpenGenre = { genre -> state.detailStack = state.detailStack + LibraryDetail.RemoteGenre(genre) },
                                     topPadding = topBarHeightDp,
                                     bottomPadding = listBottomPadding,
                                 )
@@ -743,6 +746,9 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                                         state.openRemoteAlbum(album.title, album.artist, album.provider.ifBlank { state.activeProvider.slug })
                                     }
                                 },
+                                onOpenRemoteArtist = { ar -> state.detailStack = listOf(LibraryDetail.RemoteArtist(ar)) },
+                                onRemoteTrackMenu = { track -> state.remoteTrackForMenu = track },
+                                onLocalTrackMenu = { track -> state.trackForPlaylistDialog = track },
                                 onOpenLocalPlaylist = { pl -> state.detailStack = listOf(LibraryDetail.Playlist(pl.id)) },
                                 onOpenRemotePlaylist = { pl -> state.detailStack = listOf(LibraryDetail.RemotePlaylist(pl)) },
                                 onUnpinRemotePlaylist = { pl -> state.togglePinRemotePlaylist(pl) },
@@ -764,6 +770,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                                 onPlayRadioStation = state::playRadioStation,
                                 onOpenRadioManager = { state.showRadioOverlay = true },
                                 remoteGenres = if (state.showingOnlineLibrary) state.remoteGenres else emptyList(),
+                                remoteHomeSections = if (state.showingOnlineLibrary) state.remoteHomeSections else emptyList(),
                                 onOpenGenre = { genre -> state.detailStack = listOf(LibraryDetail.RemoteGenre(genre)) },
                                 serverSmartPlaylists = if (state.showingOnlineLibrary && state.activeProvider == MusicProviderOption.Subsonic) {
                                     state.serverSmartPlaylists
@@ -836,6 +843,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                                 isLoading = state.isRemoteBusy,
                                 isSearchActive = false,
                                 errorMessage = if (state.showingRemoteOffline) null else state.remoteError,
+                                emptyMessage = if (state.isYoutubeGuest && !state.showingRemoteOffline) s5.youtubeGuestHint else null,
                                 nowPlayingId = state.nowPlaying?.mediaId,
                                 isPlaying = state.isPlaying,
                                 resolvingTrackId = state.resolvingRemoteTrackId,

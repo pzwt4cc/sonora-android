@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -49,6 +50,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -61,6 +63,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -330,6 +333,8 @@ private fun RadioStationEditorDialog(
     }
 
     AlertDialog(
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
         title = {
@@ -392,6 +397,7 @@ private fun RadioStationEditorDialog(
         },
         confirmButton = {
             TextButton(
+                shape = SonoraButtonShape,
                 enabled = name.isNotBlank() && validUrl,
                 onClick = {
                     onSave(
@@ -406,7 +412,7 @@ private fun RadioStationEditorDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
                 Text(strings.cancelAction, color = SonoraTextSecondary)
             }
         },
@@ -450,6 +456,8 @@ internal fun SubsonicMusicFoldersDialog(
     val supportsMulti = folders.any { it.supportsMulti }
 
     AlertDialog(
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
         title = {
@@ -516,6 +524,7 @@ internal fun SubsonicMusicFoldersDialog(
         },
         confirmButton = {
             TextButton(
+                shape = SonoraButtonShape,
                 enabled = !loading && !saving && error == null,
                 onClick = {
                     saving = true
@@ -533,7 +542,7 @@ internal fun SubsonicMusicFoldersDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
                 Text(strings.cancelAction, color = SonoraTextSecondary)
             }
         },
@@ -610,8 +619,9 @@ internal fun RemoteGenreDetailView(
     var loading by remember(genre.provider, genre.id) { mutableStateOf(true) }
     var detail by remember(genre.provider, genre.id) { mutableStateOf<RemoteGenreDetail?>(null) }
     var error by remember(genre.provider, genre.id) { mutableStateOf<String?>(null) }
+    var retryNonce by remember(genre.provider, genre.id) { mutableIntStateOf(0) }
 
-    LaunchedEffect(dataDir, genre.provider, genre.id) {
+    LaunchedEffect(dataDir, genre.provider, genre.id, retryNonce) {
         loading = true
         error = null
         val res = withContext(Dispatchers.IO) {
@@ -658,11 +668,24 @@ internal fun RemoteGenreDetailView(
                         .padding(horizontal = 24.dp, vertical = 20.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = error.orEmpty(),
-                        fontSize = 13.sp,
-                        color = SonoraTextSecondary,
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            text = error.orEmpty(),
+                            fontSize = 13.sp,
+                            color = SonoraTextSecondary,
+                            textAlign = TextAlign.Center,
+                        )
+                        OutlinedButton(
+                            shape = SonoraButtonShape,
+                            border = BorderStroke(1.dp, SonoraBorder),
+                            onClick = { retryNonce++ },
+                        ) {
+                            Text(strings.retryAction, color = SonoraTextPrimary)
+                        }
+                    }
                 }
             }
             else -> {
@@ -813,6 +836,8 @@ internal fun AppLogsDialog(
     }
 
     AlertDialog(
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
         title = {
@@ -863,6 +888,7 @@ internal fun AppLogsDialog(
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(
+                    shape = SonoraButtonShape,
                     enabled = reportText != null,
                     onClick = {
                         val content = reportText ?: return@TextButton
@@ -874,6 +900,7 @@ internal fun AppLogsDialog(
                     Text(s5.copyLogsAction, color = SonoraPrimary)
                 }
                 TextButton(
+                    shape = SonoraButtonShape,
                     enabled = reportText != null,
                     onClick = {
                         scope.launch(Dispatchers.IO) {
@@ -886,7 +913,7 @@ internal fun AppLogsDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
                 Text(s5.closeAction, color = SonoraTextSecondary)
             }
         },

@@ -831,6 +831,14 @@ pub fn fetch_provider_genre_detail(
 }
 
 #[uniffi::export]
+pub fn fetch_provider_home(
+    data_dir: String,
+    provider: String,
+) -> Result<Vec<RemoteGenreSection>, SonoraError> {
+    provider::fetch_provider_home_impl(&data_dir, &provider)
+}
+
+#[uniffi::export]
 pub fn fetch_radio_stations(
     data_dir: String,
     provider: String,

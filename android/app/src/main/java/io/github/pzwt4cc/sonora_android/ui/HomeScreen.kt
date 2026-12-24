@@ -13,7 +13,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,7 +61,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uniffi.sonora_ffi.PlaylistRecord
 import uniffi.sonora_ffi.RemoteAlbum
+import uniffi.sonora_ffi.RemoteArtist
 import uniffi.sonora_ffi.RemoteGenre
+import uniffi.sonora_ffi.RemoteGenreSection
 import uniffi.sonora_ffi.RemotePlaylist
 import uniffi.sonora_ffi.ServerSmartPlaylist
 import uniffi.sonora_ffi.RemoteTrack
@@ -205,6 +209,9 @@ internal fun HomeScreenContent(
     onPlayRemoteQueue: (List<RemoteTrack>, Int) -> Unit,
     onOpenAlbum: (LibraryAlbum) -> Unit,
     onOpenRemoteAlbum: (RemoteAlbum) -> Unit = {},
+    onOpenRemoteArtist: (RemoteArtist) -> Unit = {},
+    onRemoteTrackMenu: (RemoteTrack) -> Unit = {},
+    onLocalTrackMenu: (LocalTrack) -> Unit = {},
     onOpenLocalPlaylist: (PlaylistRecord) -> Unit,
     onOpenRemotePlaylist: (RemotePlaylist) -> Unit,
     onUnpinRemotePlaylist: (RemotePlaylist) -> Unit = {},
@@ -218,6 +225,7 @@ internal fun HomeScreenContent(
     onPlayRadioStation: (RadioStationItem) -> Unit = {},
     onOpenRadioManager: () -> Unit = {},
     remoteGenres: List<RemoteGenre> = emptyList(),
+    remoteHomeSections: List<RemoteGenreSection> = emptyList(),
     onOpenGenre: (RemoteGenre) -> Unit = {},
     serverSmartPlaylists: List<ServerSmartPlaylist> = emptyList(),
     showServerSmartSection: Boolean = false,
@@ -237,7 +245,8 @@ internal fun HomeScreenContent(
             remotePlaylists.isEmpty() &&
             recentRemoteTracks.isEmpty() &&
             pinnedRemotePlaylists.isEmpty() &&
-            pinnedRemoteAlbums.isEmpty()
+            pinnedRemoteAlbums.isEmpty() &&
+            remoteHomeSections.isEmpty()
         if ((remoteLoading || remotePlaylistsLoading) && nothingLoaded) {
             Box(
                 modifier = Modifier
@@ -330,6 +339,7 @@ internal fun HomeScreenContent(
             !remotePlaylistsLoading &&
             quickPicks.isEmpty() &&
             remoteGenres.isEmpty() &&
+            remoteHomeSections.isEmpty() &&
             radioStations.isEmpty() &&
             !showServerSmartSection
         ) {
@@ -375,6 +385,7 @@ internal fun HomeScreenContent(
                         onShuffleClick = { pickSeed++ },
                         onSeeAllClick = { onOpenLibraryTab(LibraryTab.Tracks) },
                         onItemClick = { idx -> onPlayRemoteQueue(quickPicks, idx) },
+                        onItemMenuClick = { idx -> quickPicks.getOrNull(idx)?.let(onRemoteTrackMenu) },
                     )
                 }
             }
@@ -409,6 +420,22 @@ internal fun HomeScreenContent(
                         title = s5.genresAndMoodsTitle,
                         genres = remoteGenres,
                         onOpenGenre = onOpenGenre,
+                    )
+                }
+            }
+
+            remoteHomeSections.forEachIndexed { secIdx, section ->
+                item(key = "home_remote_section_${secIdx}_${section.title}") {
+                    RemoteHomeSectionShelf(
+                        section = section,
+                        nowPlayingId = nowPlayingId,
+                        isPlaying = isPlaying,
+                        resolvingTrackId = resolvingTrackId,
+                        onPlayTracks = onPlayRemoteQueue,
+                        onTrackMenu = onRemoteTrackMenu,
+                        onPlaylistClick = onOpenRemotePlaylist,
+                        onAlbumClick = onOpenRemoteAlbum,
+                        onArtistClick = onOpenRemoteArtist,
                     )
                 }
             }
@@ -504,6 +531,7 @@ internal fun HomeScreenContent(
                     onShuffleClick = { pickSeed++ },
                     onSeeAllClick = { onOpenLibraryTab(LibraryTab.Tracks) },
                     onItemClick = { idx -> onPlayLocalQueue(quickPicks, idx) },
+                    onItemMenuClick = { idx -> quickPicks.getOrNull(idx)?.let(onLocalTrackMenu) },
                 )
             }
         }
@@ -565,6 +593,7 @@ internal fun HomeScreenContent(
                     onShuffleClick = null,
                     onSeeAllClick = onOpenDownloadsManager,
                     onItemClick = { idx -> onPlayRemoteQueue(downloadedRemoteTracks, idx) },
+                    onItemMenuClick = { idx -> downloadedRemoteTracks.getOrNull(idx)?.let(onRemoteTrackMenu) },
                 )
             }
         }
@@ -995,6 +1024,7 @@ private fun ShelfSquareCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun QuickPicksSection(
     items: List<HomePickItem>,
@@ -1005,6 +1035,7 @@ private fun QuickPicksSection(
     onSeeAllClick: (() -> Unit)?,
     onItemClick: (Int) -> Unit,
     title: String? = null,
+    onItemMenuClick: ((Int) -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     val visibleItems = remember(items) { items.take(6) }
@@ -1013,7 +1044,7 @@ private fun QuickPicksSection(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        HomeSectionHeader(
+        if (title != "") HomeSectionHeader(
             title = title ?: strings.quickPicksTitle,
             actionLabel = if (onSeeAllClick != null) strings.seeAllAction else null,
             onActionClick = onSeeAllClick,
@@ -1053,7 +1084,10 @@ private fun QuickPicksSection(
                             .fillMaxWidth()
                             .heightIn(min = 56.dp)
                             .background(if (isCurrent) SonoraTableActive else Color.Transparent)
-                            .clickable { onItemClick(index) }
+                            .combinedClickable(
+                                onClick = { onItemClick(index) },
+                                onLongClick = onItemMenuClick?.let { fn -> { fn(index) } },
+                            )
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1098,6 +1132,19 @@ private fun QuickPicksSection(
                                     .clip(CircleShape)
                                     .background(SonoraPrimary),
                             )
+                        }
+                        if (onItemMenuClick != null) {
+                            IconButton(
+                                onClick = { onItemMenuClick(index) },
+                                modifier = Modifier.size(30.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_sonora_ellipsis),
+                                    contentDescription = strings.trackActionsTitle,
+                                    tint = SonoraTextMuted,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
                         }
                     }
                     if (index < visibleItems.lastIndex) {
@@ -1241,7 +1288,121 @@ private fun RadioStationsShelf(
 }
 
 @Composable
-private fun GenresAndMoodsShelf(
+private fun RemoteHomeSectionShelf(
+    section: RemoteGenreSection,
+    nowPlayingId: String?,
+    isPlaying: Boolean,
+    resolvingTrackId: String?,
+    onPlayTracks: (List<RemoteTrack>, Int) -> Unit,
+    onTrackMenu: (RemoteTrack) -> Unit,
+    onPlaylistClick: (RemotePlaylist) -> Unit,
+    onAlbumClick: (RemoteAlbum) -> Unit,
+    onArtistClick: (RemoteArtist) -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    val hasCards = section.playlists.isNotEmpty() || section.albums.isNotEmpty() || section.artists.isNotEmpty()
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (section.tracks.isNotEmpty() && !hasCards) {
+            val pickItems = remember(section.tracks) {
+                section.tracks.map { tr ->
+                    HomePickItem(
+                        id = tr.id,
+                        title = tr.title,
+                        subtitle = if (tr.album.isNotBlank()) "${tr.artist} · ${tr.album}" else tr.artist,
+                        artworkUri = tr.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse),
+                    )
+                }
+            }
+            QuickPicksSection(
+                title = section.title.ifBlank { strings.quickPicksTitle },
+                items = pickItems,
+                nowPlayingId = nowPlayingId,
+                isPlaying = isPlaying,
+                resolvingTrackId = resolvingTrackId,
+                onShuffleClick = null,
+                onSeeAllClick = null,
+                onItemClick = { idx -> onPlayTracks(section.tracks, idx) },
+                onItemMenuClick = { idx -> section.tracks.getOrNull(idx)?.let(onTrackMenu) },
+            )
+            return@Column
+        }
+
+        if (section.title.isNotBlank()) {
+            HomeSectionHeader(title = section.title)
+        }
+
+        if (hasCards) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                items(section.playlists, key = { "pl:${it.provider}:${it.id}" }, contentType = { "shelf_card" }) { playlist ->
+                    val artworkUri = remember(playlist.artworkUrl) {
+                        playlist.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+                    }
+                    ShelfSquareCard(
+                        title = playlist.title,
+                        subtitle = playlist.subtitle.ifBlank { strings.playlistDetailTitle },
+                        artworkUri = artworkUri,
+                        onClick = { onPlaylistClick(playlist) },
+                    )
+                }
+                items(section.albums, key = { "al:${it.provider}:${it.id}" }, contentType = { "shelf_card" }) { album ->
+                    val artworkUri = remember(album.artworkUrl) {
+                        album.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+                    }
+                    ShelfSquareCard(
+                        title = album.title,
+                        subtitle = album.artist.ifBlank { strings.albumDetailTitle },
+                        artworkUri = artworkUri,
+                        onClick = { onAlbumClick(album) },
+                    )
+                }
+                items(section.artists, key = { "ar:${it.provider}:${it.id}" }, contentType = { "shelf_card" }) { artist ->
+                    val artworkUri = remember(artist.artworkUrl) {
+                        artist.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+                    }
+                    ShelfSquareCard(
+                        title = artist.name,
+                        subtitle = artist.subtitle,
+                        artworkUri = artworkUri,
+                        onClick = { onArtistClick(artist) },
+                    )
+                }
+            }
+        }
+
+        if (section.tracks.isNotEmpty()) {
+            val pickItems = remember(section.tracks) {
+                section.tracks.map { tr ->
+                    HomePickItem(
+                        id = tr.id,
+                        title = tr.title,
+                        subtitle = if (tr.album.isNotBlank()) "${tr.artist} · ${tr.album}" else tr.artist,
+                        artworkUri = tr.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse),
+                    )
+                }
+            }
+            QuickPicksSection(
+                title = "",
+                items = pickItems,
+                nowPlayingId = nowPlayingId,
+                isPlaying = isPlaying,
+                resolvingTrackId = resolvingTrackId,
+                onShuffleClick = null,
+                onSeeAllClick = null,
+                onItemClick = { idx -> onPlayTracks(section.tracks, idx) },
+                onItemMenuClick = { idx -> section.tracks.getOrNull(idx)?.let(onTrackMenu) },
+            )
+        }
+    }
+}
+
+@Composable
+internal fun GenresAndMoodsShelf(
     title: String,
     genres: List<RemoteGenre>,
     onOpenGenre: (RemoteGenre) -> Unit,

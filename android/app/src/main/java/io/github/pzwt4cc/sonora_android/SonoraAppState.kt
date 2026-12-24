@@ -90,6 +90,7 @@ import uniffi.sonora_ffi.PlaylistRecord
 import uniffi.sonora_ffi.ProviderSessionSummary
 import uniffi.sonora_ffi.RemoteAlbum
 import uniffi.sonora_ffi.RemoteGenre
+import uniffi.sonora_ffi.RemoteGenreSection
 import uniffi.sonora_ffi.RemotePlaylist
 import uniffi.sonora_ffi.RemoteSearchResults
 import uniffi.sonora_ffi.RemoteTrack
@@ -125,6 +126,11 @@ internal data class PendingFavoriteRemoval(
     val id: Long,
     val track: RemoteTrack,
     val libraryIndex: Int,
+)
+
+internal data class InfoToastState(
+    val id: Long,
+    val message: String,
 )
 
 internal data class LikeToastState(
@@ -181,6 +187,7 @@ internal class SonoraAppState(
     var serverSmartRefreshNonce by mutableIntStateOf(0)
     var radioStations by mutableStateOf<List<RadioStationItem>>(emptyList())
     var remoteGenres by mutableStateOf<List<RemoteGenre>>(emptyList())
+    var remoteHomeSections by mutableStateOf<List<RemoteGenreSection>>(emptyList())
     var serverSmartPlaylists by mutableStateOf<List<ServerSmartPlaylist>>(emptyList())
     var serverSmartSupported by mutableStateOf(false)
     var editingServerSmartPlaylist by mutableStateOf<ServerSmartPlaylist?>(null)
@@ -257,6 +264,15 @@ internal class SonoraAppState(
     var pendingRemovalSeq by mutableLongStateOf(0L)
     var likeToast by mutableStateOf<LikeToastState?>(null)
     var likeToastSeq by mutableLongStateOf(0L)
+    var infoToast by mutableStateOf<InfoToastState?>(null)
+    var infoToastSeq by mutableLongStateOf(0L)
+    var youtubeGuestLibraryNoticeShown by mutableStateOf(false)
+    var showYoutubeGuestLibraryModal by mutableStateOf(false)
+
+    fun showInfoToast(message: String) {
+        infoToastSeq += 1L
+        infoToast = InfoToastState(id = infoToastSeq, message = message)
+    }
     var likeDestDialogTrack by mutableStateOf<Pair<RemoteTrack, Boolean>?>(null)
     var defaultLikePlaylist by mutableStateOf(
         SonoraPrefs.getDefaultLikePlaylist(context, settings.musicProvider),
@@ -342,7 +358,7 @@ internal class SonoraAppState(
         get() = activeProvider == MusicProviderOption.YouTubeMusic &&
             providerSessions["youtube"]?.isGuest == true
     val viewingLocalLibrary: Boolean
-        get() = !isRemoteMode || (mainSection == MainSection.Library && showLocalInRemote)
+        get() = !isRemoteMode || (mainSection == MainSection.Library && (showLocalInRemote || isYoutubeGuest))
 
     val showingOnlineLibrary: Boolean get() = isRemoteMode && canUseNetwork
     val showingRemoteOffline: Boolean get() = isRemoteMode && !canUseNetwork
@@ -546,6 +562,7 @@ internal class SonoraAppState(
                 }
             }
             showingRemoteOffline -> downloadedForProvider
+            isYoutubeGuest && !isRemoteSearchActive -> downloadedForProvider
             isRemoteSearchActive -> remoteSearchResults.tracks
             else -> remoteLibraryTracks
         }
