@@ -743,6 +743,9 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                                         state.openRemoteAlbum(album.title, album.artist, album.provider.ifBlank { state.activeProvider.slug })
                                     }
                                 },
+                                onOpenRemoteArtist = { ar -> state.detailStack = listOf(LibraryDetail.RemoteArtist(ar)) },
+                                onRemoteTrackMenu = { track -> state.remoteTrackForMenu = track },
+                                onLocalTrackMenu = { track -> state.trackForPlaylistDialog = track },
                                 onOpenLocalPlaylist = { pl -> state.detailStack = listOf(LibraryDetail.Playlist(pl.id)) },
                                 onOpenRemotePlaylist = { pl -> state.detailStack = listOf(LibraryDetail.RemotePlaylist(pl)) },
                                 onUnpinRemotePlaylist = { pl -> state.togglePinRemotePlaylist(pl) },

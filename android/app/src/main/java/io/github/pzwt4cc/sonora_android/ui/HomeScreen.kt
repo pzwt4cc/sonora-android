@@ -13,7 +13,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -205,6 +207,9 @@ internal fun HomeScreenContent(
     onPlayRemoteQueue: (List<RemoteTrack>, Int) -> Unit,
     onOpenAlbum: (LibraryAlbum) -> Unit,
     onOpenRemoteAlbum: (RemoteAlbum) -> Unit = {},
+    onOpenRemoteArtist: (RemoteArtist) -> Unit = {},
+    onRemoteTrackMenu: (RemoteTrack) -> Unit = {},
+    onLocalTrackMenu: (LocalTrack) -> Unit = {},
     onOpenLocalPlaylist: (PlaylistRecord) -> Unit,
     onOpenRemotePlaylist: (RemotePlaylist) -> Unit,
     onUnpinRemotePlaylist: (RemotePlaylist) -> Unit = {},
@@ -375,6 +380,7 @@ internal fun HomeScreenContent(
                         onShuffleClick = { pickSeed++ },
                         onSeeAllClick = { onOpenLibraryTab(LibraryTab.Tracks) },
                         onItemClick = { idx -> onPlayRemoteQueue(quickPicks, idx) },
+                        onItemMenuClick = { idx -> quickPicks.getOrNull(idx)?.let(onRemoteTrackMenu) },
                     )
                 }
             }
@@ -504,6 +510,7 @@ internal fun HomeScreenContent(
                     onShuffleClick = { pickSeed++ },
                     onSeeAllClick = { onOpenLibraryTab(LibraryTab.Tracks) },
                     onItemClick = { idx -> onPlayLocalQueue(quickPicks, idx) },
+                    onItemMenuClick = { idx -> quickPicks.getOrNull(idx)?.let(onLocalTrackMenu) },
                 )
             }
         }
@@ -565,6 +572,7 @@ internal fun HomeScreenContent(
                     onShuffleClick = null,
                     onSeeAllClick = onOpenDownloadsManager,
                     onItemClick = { idx -> onPlayRemoteQueue(downloadedRemoteTracks, idx) },
+                    onItemMenuClick = { idx -> downloadedRemoteTracks.getOrNull(idx)?.let(onRemoteTrackMenu) },
                 )
             }
         }
@@ -995,6 +1003,7 @@ private fun ShelfSquareCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun QuickPicksSection(
     items: List<HomePickItem>,
@@ -1005,6 +1014,7 @@ private fun QuickPicksSection(
     onSeeAllClick: (() -> Unit)?,
     onItemClick: (Int) -> Unit,
     title: String? = null,
+    onItemMenuClick: ((Int) -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     val visibleItems = remember(items) { items.take(6) }
@@ -1013,7 +1023,7 @@ private fun QuickPicksSection(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        HomeSectionHeader(
+        if (title != "") HomeSectionHeader(
             title = title ?: strings.quickPicksTitle,
             actionLabel = if (onSeeAllClick != null) strings.seeAllAction else null,
             onActionClick = onSeeAllClick,
@@ -1053,7 +1063,10 @@ private fun QuickPicksSection(
                             .fillMaxWidth()
                             .heightIn(min = 56.dp)
                             .background(if (isCurrent) SonoraTableActive else Color.Transparent)
-                            .clickable { onItemClick(index) }
+                            .combinedClickable(
+                                onClick = { onItemClick(index) },
+                                onLongClick = onItemMenuClick?.let { fn -> { fn(index) } },
+                            )
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1098,6 +1111,19 @@ private fun QuickPicksSection(
                                     .clip(CircleShape)
                                     .background(SonoraPrimary),
                             )
+                        }
+                        if (onItemMenuClick != null) {
+                            IconButton(
+                                onClick = { onItemMenuClick(index) },
+                                modifier = Modifier.size(30.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_sonora_ellipsis),
+                                    contentDescription = strings.trackActionsTitle,
+                                    tint = SonoraTextMuted,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
                         }
                     }
                     if (index < visibleItems.lastIndex) {
