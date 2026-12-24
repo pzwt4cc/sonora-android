@@ -2533,6 +2533,7 @@ internal fun CreatePlaylistDialog(
     val valid = name.trim().isNotEmpty()
 
     AlertDialog(
+        modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
         titleContentColor = SonoraTextPrimary,
@@ -2624,6 +2625,7 @@ internal fun AddToPlaylistDialog(
     val trackIdStr = track.id.toString()
 
     AlertDialog(
+        modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
         titleContentColor = SonoraTextPrimary,

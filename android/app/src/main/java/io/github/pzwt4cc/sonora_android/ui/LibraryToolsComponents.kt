@@ -527,6 +527,8 @@ internal fun PlayHistoryScreen(
 
     if (confirmClear) {
         AlertDialog(
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
             onDismissRequest = { confirmClear = false },
             containerColor = SonoraPopover,
             title = {
@@ -622,6 +624,7 @@ internal fun AudioTagEditorDialog(
     )
 
     AlertDialog(
+        modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
         titleContentColor = SonoraTextPrimary,
@@ -822,6 +825,7 @@ internal fun SmartPlaylistEditorDialog(
     val valid = name.trim().isNotEmpty()
 
     AlertDialog(
+        modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
         titleContentColor = SonoraTextPrimary,

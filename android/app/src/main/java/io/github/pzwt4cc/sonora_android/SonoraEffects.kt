@@ -301,6 +301,31 @@ internal fun SonoraAppEffects(
         delay(4_500L)
         if (state.likeToast?.id == current.id) {
             state.likeToast = null
+        state.infoToast = null
+        }
+    }
+
+    LaunchedEffect(state.infoToast?.id) {
+        val current = state.infoToast ?: return@LaunchedEffect
+        delay(3_500L)
+        if (state.infoToast?.id == current.id) {
+            state.infoToast = null
+        }
+    }
+
+    LaunchedEffect(state.isYoutubeGuest, state.mainSection) {
+        if (!state.isYoutubeGuest) {
+            state.youtubeGuestLibraryNoticeShown = false
+            state.showYoutubeGuestLibraryModal = false
+        } else if (state.mainSection == MainSection.Library) {
+            if (!SonoraPrefs.isYoutubeGuestModalShown(context)) {
+                SonoraPrefs.setYoutubeGuestModalShown(context, true)
+                state.youtubeGuestLibraryNoticeShown = true
+                state.showYoutubeGuestLibraryModal = true
+            } else if (!state.youtubeGuestLibraryNoticeShown) {
+                state.youtubeGuestLibraryNoticeShown = true
+                state.showInfoToast(state.s5.youtubeGuestLibraryNotice)
+            }
         }
     }
 
@@ -316,6 +341,7 @@ internal fun SonoraAppEffects(
         state.remoteLibraryTracks = emptyList()
         state.remotePlaylists = emptyList()
         state.remoteGenres = emptyList()
+        state.remoteHomeSections = emptyList()
         state.serverSmartPlaylists = emptyList()
         state.serverSmartSupported = false
         state.remoteSearchResults = RemoteSearchResults(emptyList(), emptyList(), emptyList(), emptyList())

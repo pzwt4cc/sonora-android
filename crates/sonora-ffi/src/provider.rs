@@ -1457,9 +1457,13 @@ fn check_youtube_response_error(
                 reason: format!("YouTube Music returned {code}: {msg}"),
             });
         }
-        return Err(SonoraError::Network {
-            reason: format!("YouTube Music returned {code}: {msg}"),
-        });
+        let reason = if code == 400 || err_status == "INVALID_ARGUMENT" {
+            "YouTube Music rejected this request (HTTP 400)".to_string()
+        } else {
+            format!("YouTube Music returned HTTP {code}")
+        };
+        let _ = msg;
+        return Err(SonoraError::Network { reason });
     }
     if status_code == 401 || status_code == 403 {
         return Err(SonoraError::AuthExpired {
@@ -1545,11 +1549,21 @@ fn youtube_post_with(
         .json(&payload)
         .send()
         .map_err(|e| SonoraError::Network {
-            reason: format!("YouTube Music request failed: {e}"),
+            reason: if e.is_timeout() {
+                "YouTube Music request timed out".to_string()
+            } else if e.is_connect() {
+                "Cannot reach YouTube Music".to_string()
+            } else {
+                "YouTube Music request failed".to_string()
+            },
         })?;
     let status = resp.status();
     let bytes = resp.bytes().map_err(|e| SonoraError::Network {
-        reason: format!("YouTube Music response read failed: {e}"),
+        reason: if e.is_timeout() {
+            "YouTube Music response timed out".to_string()
+        } else {
+            "YouTube Music response interrupted".to_string()
+        },
     })?;
     let text_preview = String::from_utf8_lossy(&bytes[..bytes.len().min(512)]);
     if text_preview.contains("<title>Sorry...</title>") || text_preview.contains("/sorry/") {

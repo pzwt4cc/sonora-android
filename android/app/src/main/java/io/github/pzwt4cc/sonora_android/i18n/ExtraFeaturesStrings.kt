@@ -108,6 +108,12 @@ internal data class Stage5Strings(
     val youtubeGuestHint: String,
     val guestBadge: String,
     val onDeviceTab: String,
+    val youtubeGuestLibraryNotice: String,
+    val errorTimeout: String,
+    val errorConnection: String,
+    val errorBadRequest: String,
+    val errorRateLimited: String,
+    val errorServerUnavailable: String,
 )
 
 private val Stage5En = Stage5Strings(
@@ -132,7 +138,7 @@ private val Stage5En = Stage5Strings(
     aboutArtist = "About the artist",
     readMore = "Read more",
     closeAction = "Close",
-    trackDetails = "Track details",
+    trackDetails = "View details",
     audioInfoSection = "Audio & file",
     creditsSection = "Tags & credits",
     lyricsSection = "Lyrics",
@@ -218,6 +224,12 @@ private val Stage5En = Stage5Strings(
     youtubeGuestHint = "Browse, search, and play without signing in. Likes and library changes require an account.",
     guestBadge = "Guest",
     onDeviceTab = "On device",
+    youtubeGuestLibraryNotice = "YouTube Music library is only available after signing in. Your local library is shown here instead.",
+    errorTimeout = "Request timed out. Check your connection and try again.",
+    errorConnection = "Connection error. Check your internet and try again.",
+    errorBadRequest = "Service rejected the request. Please try again.",
+    errorRateLimited = "Too many requests. Wait a moment and try again.",
+    errorServerUnavailable = "Service is temporarily unavailable. Try again later.",
 )
 
 private val Stage5Ru = Stage5Strings(
@@ -242,7 +254,7 @@ private val Stage5Ru = Stage5Strings(
     aboutArtist = "Об исполнителе",
     readMore = "Читать полностью",
     closeAction = "Закрыть",
-    trackDetails = "О треке",
+    trackDetails = "Подробнее",
     audioInfoSection = "Аудио и файл",
     creditsSection = "Теги и авторы",
     lyricsSection = "Текст песни",
@@ -328,6 +340,12 @@ private val Stage5Ru = Stage5Strings(
     youtubeGuestHint = "Поиск и прослушивание без входа. Лайки и изменения медиатеки требуют аккаунт.",
     guestBadge = "Гость",
     onDeviceTab = "На устройстве",
+    youtubeGuestLibraryNotice = "Медиатека YouTube Music доступна только после входа в аккаунт. Сейчас открыта локальная медиатека.",
+    errorTimeout = "Превышено время ожидания. Проверьте интернет и попробуйте снова.",
+    errorConnection = "Ошибка соединения. Проверьте интернет и попробуйте снова.",
+    errorBadRequest = "Сервис отклонил запрос. Попробуйте ещё раз.",
+    errorRateLimited = "Слишком много запросов. Подождите немного и попробуйте снова.",
+    errorServerUnavailable = "Сервис временно недоступен. Попробуйте позже.",
 )
 
 internal fun stage5StringsFor(localeTag: String): Stage5Strings =

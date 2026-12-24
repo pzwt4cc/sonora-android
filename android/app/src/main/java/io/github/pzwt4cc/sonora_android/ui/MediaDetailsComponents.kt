@@ -364,6 +364,8 @@ internal fun AboutArtistDialog(
     val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
 
     AlertDialog(
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
         title = {
@@ -413,7 +415,7 @@ internal fun AboutArtistDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
                 Text(s5.closeAction, color = SonoraPrimary)
             }
         },
@@ -463,6 +465,8 @@ internal fun PlaylistEditorDialog(
     val previewFile = remember(coverPath) { playlistCoverFile(coverPath) }
 
     AlertDialog(
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
         title = {
@@ -584,12 +588,13 @@ internal fun PlaylistEditorDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
                 Text(strings.cancelAction, color = SonoraTextSecondary)
             }
         },
         confirmButton = {
             TextButton(
+                shape = SonoraButtonShape,
                 enabled = name.trim().isNotEmpty() && !copyingCover,
                 onClick = { onSave(name.trim(), description.trim(), coverPath) },
             ) {
@@ -1269,6 +1274,8 @@ internal fun BatchAddToPlaylistDialog(
     val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
 
     AlertDialog(
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
         title = {
@@ -1344,7 +1351,7 @@ internal fun BatchAddToPlaylistDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
                 Text(strings.cancelAction, color = SonoraTextSecondary)
             }
         },

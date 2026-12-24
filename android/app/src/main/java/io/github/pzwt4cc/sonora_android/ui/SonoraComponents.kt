@@ -150,6 +150,7 @@ internal val SonoraPopover: Color get() = SonoraThemeState.palette.popover
 internal val SonoraSurface: Color get() = SonoraThemeState.palette.surface
 internal val SonoraMuted: Color get() = SonoraThemeState.palette.muted
 internal val SonoraBorder: Color get() = SonoraThemeState.palette.border
+internal val SonoraPopupBorderColor: Color get() = SonoraTextMuted.copy(alpha = 0.30f)
 internal val SonoraRowDivider: Color get() = SonoraThemeState.palette.rowDivider
 internal val SonoraTextPrimary: Color get() = SonoraThemeState.palette.textPrimary
 internal val SonoraTextSecondary: Color get() = SonoraThemeState.palette.textSecondary
@@ -175,13 +176,32 @@ internal data class RecentlyPlayedCardItem(
     val artworkUri: Uri?,
 )
 
+private val URL_NOISE_REGEX = Regex("""\s*\(?(?:for url\s+)?https?://[^\s)]+\)?""")
+private val HTTP_5XX_REGEX = Regex("""\b50[0-9]\b|\b51[0-1]\b""")
+
+private fun sanitizeErrorMessage(raw: String, strings: AppStrings): String {
+    val s5 = stage5StringsFor(strings.localeTag)
+    val lower = raw.lowercase()
+    return when {
+        "timed out" in lower || "timeout" in lower -> s5.errorTimeout
+        "429" in lower || "too many requests" in lower || "rate limit" in lower -> s5.errorRateLimited
+        "400" in lower || "bad request" in lower || "invalid_argument" in lower || "rejected this request" in lower -> s5.errorBadRequest
+        HTTP_5XX_REGEX.containsMatchIn(lower) || "unavailable" in lower -> s5.errorServerUnavailable
+        "cannot reach" in lower || "connection" in lower || "dns" in lower ||
+            "failed to lookup" in lower || "network" in lower || "socket" in lower ||
+            "eof" in lower || "broken pipe" in lower || "reset by peer" in lower ||
+            "error sending request" in lower -> s5.errorConnection
+        else -> raw.replace(URL_NOISE_REGEX, "").trim().ifBlank { s5.errorConnection }
+    }
+}
+
 internal fun formatSonoraError(err: Throwable, strings: AppStrings): String = when (err) {
     is SonoraException.AuthExpired -> strings.remoteAuthExpired
-    is SonoraException.Network -> err.reason
-    is SonoraException.Parse -> err.reason
+    is SonoraException.Network -> sanitizeErrorMessage(err.reason, strings)
+    is SonoraException.Parse -> sanitizeErrorMessage(err.reason, strings)
     is SonoraException.NotSignedIn -> strings.providerSignedOutStatus
     is SonoraException.UnsupportedProvider -> err.provider
-    else -> err.message ?: err.javaClass.simpleName
+    else -> sanitizeErrorMessage(err.message ?: err.javaClass.simpleName, strings)
 }
 
 internal fun formatDuration(durationMs: Long): String {
@@ -2214,7 +2234,7 @@ internal fun FavoriteUndoToast(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
         color = SonoraPopover,
-        border = BorderStroke(1.dp, SonoraBorder),
+        border = BorderStroke(1.dp, SonoraPopupBorderColor),
         shadowElevation = 6.dp,
     ) {
         Row(
@@ -2268,7 +2288,7 @@ internal fun LikeAddedToast(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
         color = SonoraPopover,
-        border = BorderStroke(1.dp, SonoraBorder),
+        border = BorderStroke(1.dp, SonoraPopupBorderColor),
         shadowElevation = 6.dp,
     ) {
         Row(
@@ -2305,6 +2325,33 @@ internal fun LikeAddedToast(
 }
 
 @Composable
+internal fun SonoraInfoToast(
+    message: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onDismiss),
+        shape = RoundedCornerShape(10.dp),
+        color = SonoraPopover,
+        border = BorderStroke(1.dp, SonoraPopupBorderColor),
+        shadowElevation = 6.dp,
+    ) {
+        Text(
+            text = message,
+            fontSize = 13.sp,
+            color = SonoraTextPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+        )
+    }
+}
+
+@Composable
 internal fun LikeDestinationDialog(
     playlists: List<RemotePlaylist>,
     selectedPlaylistId: String?,
@@ -2319,6 +2366,7 @@ internal fun LikeDestinationDialog(
         }
     }
     AlertDialog(
+        modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
         titleContentColor = SonoraTextPrimary,

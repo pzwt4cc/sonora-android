@@ -493,6 +493,7 @@ internal fun RemoteTrackActionsDialog(
     val s2 = remember(strings.localeTag) { stage2StringsFor(strings.localeTag) }
     val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
     AlertDialog(
+        modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
         titleContentColor = SonoraTextPrimary,
@@ -662,6 +663,7 @@ internal fun SleepTimerDialog(
         }
     }
     AlertDialog(
+        modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
         titleContentColor = SonoraTextPrimary,
@@ -742,6 +744,7 @@ internal fun AudioOutputDialog(
         AudioRouteMonitor.refreshDevices()
     }
     AlertDialog(
+        modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
         titleContentColor = SonoraTextPrimary,
