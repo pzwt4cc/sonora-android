@@ -187,6 +187,7 @@ internal class SonoraAppState(
     var serverSmartRefreshNonce by mutableIntStateOf(0)
     var radioStations by mutableStateOf<List<RadioStationItem>>(emptyList())
     var remoteGenres by mutableStateOf<List<RemoteGenre>>(emptyList())
+    var remoteHomeSections by mutableStateOf<List<RemoteGenreSection>>(emptyList())
     var serverSmartPlaylists by mutableStateOf<List<ServerSmartPlaylist>>(emptyList())
     var serverSmartSupported by mutableStateOf(false)
     var editingServerSmartPlaylist by mutableStateOf<ServerSmartPlaylist?>(null)

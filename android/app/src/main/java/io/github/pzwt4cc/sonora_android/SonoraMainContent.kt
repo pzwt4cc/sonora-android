@@ -582,6 +582,9 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                                     },
                                     onRemoveQuery = state::removeSearchHistoryItem,
                                     onClearAll = state::clearSearchHistory,
+                                    genres = if (state.showingOnlineLibrary) state.remoteGenres else emptyList(),
+                                    genresTitle = s5.genresAndMoodsTitle,
+                                    onOpenGenre = { genre -> state.detailStack = state.detailStack + LibraryDetail.RemoteGenre(genre) },
                                     topPadding = topBarHeightDp,
                                     bottomPadding = listBottomPadding,
                                 )
@@ -767,6 +770,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                                 onPlayRadioStation = state::playRadioStation,
                                 onOpenRadioManager = { state.showRadioOverlay = true },
                                 remoteGenres = if (state.showingOnlineLibrary) state.remoteGenres else emptyList(),
+                                remoteHomeSections = if (state.showingOnlineLibrary) state.remoteHomeSections else emptyList(),
                                 onOpenGenre = { genre -> state.detailStack = listOf(LibraryDetail.RemoteGenre(genre)) },
                                 serverSmartPlaylists = if (state.showingOnlineLibrary && state.activeProvider == MusicProviderOption.Subsonic) {
                                     state.serverSmartPlaylists

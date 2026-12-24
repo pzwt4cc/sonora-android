@@ -15,6 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -86,6 +87,7 @@ import uniffi.sonora_ffi.AudioFileInfo
 import uniffi.sonora_ffi.LyricsData
 import uniffi.sonora_ffi.LyricsQueryRequest
 import uniffi.sonora_ffi.PlaylistRecord
+import uniffi.sonora_ffi.RemoteGenre
 import uniffi.sonora_ffi.RemoteTrack
 import uniffi.sonora_ffi.fetchLyrics
 import uniffi.sonora_ffi.readAudioFileInfoFd
@@ -200,13 +202,16 @@ internal fun SearchHistoryView(
     onSelectQuery: (String) -> Unit,
     onRemoveQuery: (String) -> Unit,
     onClearAll: () -> Unit,
+    genres: List<RemoteGenre> = emptyList(),
+    genresTitle: String = "",
+    onOpenGenre: (RemoteGenre) -> Unit = {},
     topPadding: Dp = 0.dp,
     bottomPadding: Dp = 0.dp,
 ) {
     val strings = LocalAppStrings.current
     val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
 
-    if (queries.isEmpty()) {
+    if (queries.isEmpty() && genres.isEmpty()) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -237,7 +242,7 @@ internal fun SearchHistoryView(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = topPadding + 8.dp, bottom = bottomPadding),
     ) {
-        item(key = "history_header") {
+        if (queries.isNotEmpty()) item(key = "history_header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -303,6 +308,16 @@ internal fun SearchHistoryView(
                 thickness = 0.5.dp,
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
+        }
+        if (genres.isNotEmpty()) {
+            item(key = "search_genres_shelf") {
+                Spacer(Modifier.height(if (queries.isNotEmpty()) 18.dp else 4.dp))
+                GenresAndMoodsShelf(
+                    title = genresTitle.ifBlank { s5.genresAndMoodsTitle },
+                    genres = genres,
+                    onOpenGenre = onOpenGenre,
+                )
+            }
         }
     }
 }

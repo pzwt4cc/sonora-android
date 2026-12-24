@@ -56,11 +56,13 @@ import io.github.pzwt4cc.sonora_android.ui.lerpPalette
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.sonora_ffi.RemoteAlbum
+import uniffi.sonora_ffi.RemoteGenreSection
 import uniffi.sonora_ffi.RemotePlaylist
 import uniffi.sonora_ffi.RemoteSearchResults
 import uniffi.sonora_ffi.ScrobbleTrackInput
@@ -70,6 +72,7 @@ import uniffi.sonora_ffi.eqSetNormalisation
 import uniffi.sonora_ffi.eqSetTrackLoudness
 import uniffi.sonora_ffi.fetchProviderFavoriteIds
 import uniffi.sonora_ffi.fetchProviderGenres
+import uniffi.sonora_ffi.fetchProviderHome
 import uniffi.sonora_ffi.fetchProviderLibrary
 import uniffi.sonora_ffi.fetchProviderPlaylistTracks
 import uniffi.sonora_ffi.fetchProviderPlaylists
@@ -569,13 +572,28 @@ internal fun SonoraAppEffects(
 
     LaunchedEffect(dataDir, state.activeProvider.slug, state.showingOnlineLibrary, state.remoteRefreshNonce) {
         val slug = state.activeProvider.slug
-        if (!state.showingOnlineLibrary || slug !in setOf("tidal", "soundcloud")) {
+        if (!state.showingOnlineLibrary || slug !in setOf("tidal", "soundcloud", "youtube")) {
             state.remoteGenres = emptyList()
+            state.remoteHomeSections = emptyList()
             return@LaunchedEffect
         }
-        state.remoteGenres = withContext(Dispatchers.IO) {
-            runCatching { fetchProviderGenres(dataDir, slug) }.getOrDefault(emptyList())
+        val (genres, homeSections) = withContext(Dispatchers.IO) {
+            coroutineScope {
+                val genresDeferred = async {
+                    runCatching { fetchProviderGenres(dataDir, slug) }.getOrDefault(emptyList())
+                }
+                val homeDeferred = async {
+                    if (slug == "youtube") {
+                        runCatching { fetchProviderHome(dataDir, slug) }.getOrDefault(emptyList())
+                    } else {
+                        emptyList<RemoteGenreSection>()
+                    }
+                }
+                genresDeferred.await() to homeDeferred.await()
+            }
         }
+        state.remoteGenres = genres
+        state.remoteHomeSections = homeSections
     }
 
     LaunchedEffect(

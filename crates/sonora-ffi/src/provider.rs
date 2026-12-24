@@ -7563,6 +7563,19 @@ pub(crate) fn fetch_provider_genres_impl(
         ("soundcloud", StoredSession::SoundCloud { .. }) => {
             crate::soundcloud::soundcloud_genres(data_dir)
         }
+        (
+            "youtube",
+            StoredSession::Youtube {
+                cookies,
+                authuser,
+                page_id,
+                guest,
+                ..
+            },
+        ) => {
+            let c = if guest { "" } else { cookies.as_str() };
+            youtube_genres(client, c, authuser, page_id.as_deref())
+        }
         _ => Ok(Vec::new()),
     }
 }
@@ -7611,10 +7624,284 @@ pub(crate) fn fetch_provider_genre_detail_impl(
         ("soundcloud", StoredSession::SoundCloud { .. }) => {
             crate::soundcloud::soundcloud_genre_detail(data_dir, gid)
         }
+        (
+            "youtube",
+            StoredSession::Youtube {
+                cookies,
+                authuser,
+                page_id,
+                guest,
+                ..
+            },
+        ) => {
+            let c = if guest { "" } else { cookies.as_str() };
+            youtube_genre_detail(client, c, authuser, page_id.as_deref(), gid)
+        }
         _ => Err(SonoraError::UnsupportedProvider {
             provider: provider.to_string(),
         }),
     }
+}
+
+pub(crate) fn fetch_provider_home_impl(
+    data_dir: &str,
+    provider: &str,
+) -> Result<Vec<RemoteGenreSection>, SonoraError> {
+    let Some(session) = load_session(data_dir, provider) else {
+        return Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        });
+    };
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    match (provider, session) {
+        (
+            "youtube",
+            StoredSession::Youtube {
+                cookies,
+                authuser,
+                page_id,
+                guest,
+                ..
+            },
+        ) => {
+            let c = if guest { "" } else { cookies.as_str() };
+            youtube_home(client, c, authuser, page_id.as_deref())
+        }
+        _ => Ok(Vec::new()),
+    }
+}
+
+fn youtube_genres(
+    client: &reqwest::blocking::Client,
+    cookies: &str,
+    authuser: usize,
+    page_id: Option<&str>,
+) -> Result<Vec<RemoteGenre>, SonoraError> {
+    let body = youtube_post(
+        client,
+        YT_BROWSE_URL,
+        cookies,
+        authuser,
+        page_id,
+        json!({ "browseId": "FEmusic_moods_and_genres" }),
+    )?;
+    Ok(parse_yt_genres(&body))
+}
+
+fn youtube_genre_detail(
+    client: &reqwest::blocking::Client,
+    cookies: &str,
+    authuser: usize,
+    page_id: Option<&str>,
+    params: &str,
+) -> Result<RemoteGenreDetail, SonoraError> {
+    let body = youtube_post(
+        client,
+        YT_BROWSE_URL,
+        cookies,
+        authuser,
+        page_id,
+        json!({
+            "browseId": "FEmusic_moods_and_genres_category",
+            "params": params,
+        }),
+    )?;
+    let name = extract_runs_text(body.pointer("/header/musicHeaderRenderer/title/runs"));
+    let sections = parse_yt_shelves(&body, None);
+    Ok(RemoteGenreDetail {
+        id: params.to_string(),
+        name,
+        sections,
+    })
+}
+
+fn youtube_home(
+    client: &reqwest::blocking::Client,
+    cookies: &str,
+    authuser: usize,
+    page_id: Option<&str>,
+) -> Result<Vec<RemoteGenreSection>, SonoraError> {
+    let mut body = youtube_post(
+        client,
+        YT_BROWSE_URL,
+        cookies,
+        authuser,
+        page_id,
+        json!({ "browseId": "FEmusic_home" }),
+    )?;
+    let mut sections = Vec::new();
+    let mut seen_titles = std::collections::HashSet::new();
+    let mut append_unique = |batch: Vec<RemoteGenreSection>| {
+        for sec in batch {
+            let key = sec.title.trim().to_lowercase();
+            if !key.is_empty() && !seen_titles.insert(key) {
+                continue;
+            }
+            sections.push(sec);
+        }
+    };
+    append_unique(parse_yt_shelves(&body, Some("Music videos for you")));
+    for _ in 0..2 {
+        let Some(token) = youtube_next_continuation(&body) else {
+            break;
+        };
+        match youtube_post(
+            client,
+            YT_BROWSE_URL,
+            cookies,
+            authuser,
+            page_id,
+            json!({ "continuation": token }),
+        ) {
+            Ok(next) => {
+                append_unique(parse_yt_shelves(&next, Some("Music videos for you")));
+                body = next;
+            }
+            Err(_) => break,
+        }
+    }
+    Ok(sections)
+}
+
+fn youtube_next_continuation(root: &Value) -> Option<String> {
+    let mut nodes = Vec::new();
+    collect_objects_by_key(root, "nextContinuationData", &mut nodes);
+    nodes.into_iter().find_map(|n| {
+        n.get("continuation")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    })
+}
+
+fn parse_yt_genres(root: &Value) -> Vec<RemoteGenre> {
+    let mut buttons = Vec::new();
+    collect_objects_by_key(root, "musicNavigationButtonRenderer", &mut buttons);
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for btn in buttons {
+        let Some(id) = btn
+            .pointer("/clickCommand/browseEndpoint/params")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let name = extract_runs_text(btn.pointer("/buttonText/runs"));
+        if name.is_empty() || !seen.insert(id.to_string()) {
+            continue;
+        }
+        out.push(RemoteGenre {
+            id: id.to_string(),
+            name,
+            artwork_url: None,
+            provider: "youtube".to_string(),
+        });
+    }
+    out
+}
+
+fn parse_yt_two_row_artist(r: &Value) -> Option<RemoteArtist> {
+    let page_type = r
+        .pointer("/navigationEndpoint/browseEndpoint/browseEndpointContextSupportedConfigs/browseEndpointContextMusicConfig/pageType")
+        .and_then(Value::as_str);
+    if page_type != Some("MUSIC_PAGE_TYPE_ARTIST") {
+        return None;
+    }
+    let id = r
+        .pointer("/navigationEndpoint/browseEndpoint/browseId")
+        .and_then(Value::as_str)
+        .map(str::trim)?;
+    if !id.starts_with("UC") {
+        return None;
+    }
+    let name = extract_runs_text(r.pointer("/title/runs"));
+    if name.is_empty() {
+        return None;
+    }
+    let subtitle = extract_runs_text(r.pointer("/subtitle/runs"));
+    let artwork_url = youtube_last_thumbnail(
+        r,
+        "/thumbnailRenderer/musicThumbnailRenderer/thumbnail/thumbnails",
+    );
+    Some(RemoteArtist {
+        id: id.to_string(),
+        name,
+        subtitle,
+        artwork_url,
+        provider: "youtube".to_string(),
+    })
+}
+
+fn parse_yt_shelf_section(shelf: &Value) -> Option<RemoteGenreSection> {
+    let title = extract_runs_text(
+        shelf.pointer("/header/musicCarouselShelfBasicHeaderRenderer/title/runs"),
+    );
+    let contents = shelf.get("contents").and_then(Value::as_array)?;
+    let mut tracks = Vec::new();
+    let mut albums = Vec::new();
+    let mut playlists = Vec::new();
+    let mut artists = Vec::new();
+    let mut seen_tracks = std::collections::HashSet::new();
+    let mut seen_albums = std::collections::HashSet::new();
+    let mut seen_playlists = std::collections::HashSet::new();
+    let mut seen_artists = std::collections::HashSet::new();
+
+    for node in contents {
+        if let Some(r) = node.get("musicTwoRowItemRenderer") {
+            let page_type = r
+                .pointer("/navigationEndpoint/browseEndpoint/browseEndpointContextSupportedConfigs/browseEndpointContextMusicConfig/pageType")
+                .and_then(Value::as_str);
+            if let Some(pl) = parse_yt_two_row_playlist(r) {
+                if seen_playlists.insert(pl.id.clone()) {
+                    playlists.push(pl);
+                }
+            } else if let Some(al) = parse_yt_two_row_album(r, None) {
+                if seen_albums.insert(al.id.clone()) {
+                    albums.push(al);
+                }
+            } else if let Some(ar) = parse_yt_two_row_artist(r) {
+                if seen_artists.insert(ar.id.clone()) {
+                    artists.push(ar);
+                }
+            } else if !matches!(
+                page_type,
+                Some("MUSIC_PAGE_TYPE_ALBUM" | "MUSIC_PAGE_TYPE_PLAYLIST" | "MUSIC_PAGE_TYPE_ARTIST")
+            ) && let Some(tr) = parse_yt_two_row_track(r)
+                && seen_tracks.insert(tr.id.clone())
+            {
+                tracks.push(tr);
+            }
+        } else if let Some(r) = node.get("musicResponsiveListItemRenderer")
+            && let Some(tr) = parse_yt_renderer(r)
+            && seen_tracks.insert(tr.id.clone())
+        {
+            tracks.push(tr);
+        }
+    }
+
+    if tracks.is_empty() && albums.is_empty() && playlists.is_empty() && artists.is_empty() {
+        return None;
+    }
+    Some(RemoteGenreSection {
+        title,
+        tracks,
+        albums,
+        playlists,
+        artists,
+        genres: Vec::new(),
+    })
+}
+
+fn parse_yt_shelves(root: &Value, skip_title: Option<&str>) -> Vec<RemoteGenreSection> {
+    let mut raw = Vec::new();
+    collect_objects_by_key(root, "musicCarouselShelfRenderer", &mut raw);
+    raw.into_iter()
+        .filter_map(parse_yt_shelf_section)
+        .filter(|sec| skip_title.is_none_or(|skip| sec.title != skip))
+        .collect()
 }
 
 fn tidal_genre_image_url(uuid: Option<&str>) -> Option<String> {
@@ -9323,5 +9610,115 @@ mod tests {
         );
         assert_eq!(parse_navidrome_version("0.64.2-beta"), Some((0, 64)));
         assert_eq!(parse_navidrome_version("0.58.0"), Some((0, 58)));
+    }
+
+    #[test]
+    fn youtube_genres_and_shelves_parse_without_duplicates() {
+        let genres_json = json!({
+            "contents": [{
+                "gridRenderer": {
+                    "items": [
+                        {
+                            "musicNavigationButtonRenderer": {
+                                "buttonText": { "runs": [{ "text": "Rock" }] },
+                                "clickCommand": { "browseEndpoint": { "params": "ggMPOg1uX1lZ" } }
+                            }
+                        },
+                        {
+                            "musicNavigationButtonRenderer": {
+                                "buttonText": { "runs": [{ "text": "Rock dup" }] },
+                                "clickCommand": { "browseEndpoint": { "params": "ggMPOg1uX1lZ" } }
+                            }
+                        }
+                    ]
+                }
+            }]
+        });
+        let genres = parse_yt_genres(&genres_json);
+        assert_eq!(genres.len(), 1);
+        assert_eq!(genres[0].id, "ggMPOg1uX1lZ");
+        assert_eq!(genres[0].name, "Rock");
+
+        let home_json = json!({
+            "contents": [
+                {
+                    "musicCarouselShelfRenderer": {
+                        "header": { "musicCarouselShelfBasicHeaderRenderer": { "title": { "runs": [{ "text": "Music videos for you" }] } } },
+                        "contents": [{
+                            "musicTwoRowItemRenderer": {
+                                "title": { "runs": [{ "text": "Video" }] },
+                                "subtitle": { "runs": [{ "text": "Artist" }] },
+                                "navigationEndpoint": { "watchEndpoint": { "videoId": "vid1" } }
+                            }
+                        }]
+                    }
+                },
+                {
+                    "musicCarouselShelfRenderer": {
+                        "header": { "musicCarouselShelfBasicHeaderRenderer": { "title": { "runs": [{ "text": "Mixed shelf" }] } } },
+                        "contents": [
+                            {
+                                "musicTwoRowItemRenderer": {
+                                    "title": { "runs": [{ "text": "Chill Mix" }] },
+                                    "subtitle": { "runs": [{ "text": "Playlist • 20 songs" }] },
+                                    "navigationEndpoint": {
+                                        "browseEndpoint": {
+                                            "browseId": "VLPL123",
+                                            "browseEndpointContextSupportedConfigs": {
+                                                "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_PLAYLIST" }
+                                            }
+                                        }
+                                    },
+                                    "thumbnailOverlay": {
+                                        "musicItemThumbnailOverlayRenderer": {
+                                            "content": { "musicPlayButtonRenderer": { "playNavigationEndpoint": { "watchEndpoint": { "videoId": "should_not_dup" } } } }
+                                        }
+                                    }
+                                }
+                            },
+                            {
+                                "musicTwoRowItemRenderer": {
+                                    "title": { "runs": [{ "text": "Track A" }] },
+                                    "subtitle": { "runs": [{ "text": "Song • Band" }] },
+                                    "navigationEndpoint": { "watchEndpoint": { "videoId": "t1" } }
+                                }
+                            },
+                            {
+                                "musicTwoRowItemRenderer": {
+                                    "title": { "runs": [{ "text": "Artist X" }] },
+                                    "subtitle": { "runs": [{ "text": "1M subscribers" }] },
+                                    "navigationEndpoint": {
+                                        "browseEndpoint": {
+                                            "browseId": "UC12345",
+                                            "browseEndpointContextSupportedConfigs": {
+                                                "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_ARTIST" }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        ]
+                    }
+                }
+            ]
+        });
+        let shelves = parse_yt_shelves(&home_json, Some("Music videos for you"));
+        assert_eq!(shelves.len(), 1);
+        assert_eq!(shelves[0].title, "Mixed shelf");
+        assert_eq!(shelves[0].playlists.len(), 1);
+        assert_eq!(shelves[0].tracks.len(), 1);
+        assert_eq!(shelves[0].artists.len(), 1);
+    }
+
+    #[test]
+    fn youtube_error_response_formats_400_cleanly() {
+        let err = check_youtube_response_error(
+            400,
+            &json!({ "error": { "code": 400, "status": "INVALID_ARGUMENT", "message": "https://music.youtube.com/secret" } }),
+        )
+        .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("400"));
+        assert!(!msg.contains("https://"));
     }
 }
