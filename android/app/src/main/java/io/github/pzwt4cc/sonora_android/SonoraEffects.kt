@@ -503,13 +503,6 @@ internal fun SonoraAppEffects(
         }
         result.onSuccess { fetched ->
             state.remoteSearchResults = fetched
-            if (fetched.tracks.isNotEmpty() ||
-                fetched.albums.isNotEmpty() ||
-                fetched.artists.isNotEmpty() ||
-                fetched.playlists.isNotEmpty()
-            ) {
-                state.recordSearchQuery(trimmed)
-            }
         }.onFailure { err ->
             val msg = formatSonoraError(err, state.strings)
             state.remoteError = msg
