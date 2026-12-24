@@ -421,7 +421,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
             var topBarHeightPx by remember { mutableFloatStateOf(with(density) { 56.dp.toPx() }) }
             var tabStripHeightPx by remember { mutableFloatStateOf(with(density) { 68.dp.toPx() }) }
             val isSearchingView = state.searchExpanded || state.isSearchFiltering
-            val showSourceSwitch = state.isRemoteMode && state.mainSection == MainSection.Library && !isSearchingView
+            val showSourceSwitch = state.isRemoteMode && !state.isYoutubeGuest && state.mainSection == MainSection.Library && !isSearchingView
             val hasLibraryTabs = state.viewingLocalLibrary && state.mainSection == MainSection.Library && !isSearchingView
             val hasHeaderStrip = showSourceSwitch || hasLibraryTabs
             val totalHeaderHeightPx = topBarHeightPx + if (hasHeaderStrip) tabStripHeightPx else 0f
@@ -839,6 +839,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                                 isLoading = state.isRemoteBusy,
                                 isSearchActive = false,
                                 errorMessage = if (state.showingRemoteOffline) null else state.remoteError,
+                                emptyMessage = if (state.isYoutubeGuest && !state.showingRemoteOffline) s5.youtubeGuestHint else null,
                                 nowPlayingId = state.nowPlaying?.mediaId,
                                 isPlaying = state.isPlaying,
                                 resolvingTrackId = state.resolvingRemoteTrackId,

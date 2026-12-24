@@ -875,6 +875,7 @@ internal fun RemoteLibraryContent(
     isLoading: Boolean,
     isSearchActive: Boolean,
     errorMessage: String?,
+    emptyMessage: String? = null,
     nowPlayingId: String?,
     isPlaying: Boolean,
     resolvingTrackId: String?,
@@ -1194,9 +1195,11 @@ internal fun RemoteLibraryContent(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = strings.remoteEmptyLibrary,
+                        text = emptyMessage ?: strings.remoteEmptyLibrary,
                         style = MaterialTheme.typography.bodyMedium,
                         color = SonoraTextSecondary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 24.dp),
                     )
                 }
             }

@@ -357,7 +357,7 @@ internal class SonoraAppState(
         get() = activeProvider == MusicProviderOption.YouTubeMusic &&
             providerSessions["youtube"]?.isGuest == true
     val viewingLocalLibrary: Boolean
-        get() = !isRemoteMode || (mainSection == MainSection.Library && showLocalInRemote)
+        get() = !isRemoteMode || (mainSection == MainSection.Library && (showLocalInRemote || isYoutubeGuest))
 
     val showingOnlineLibrary: Boolean get() = isRemoteMode && canUseNetwork
     val showingRemoteOffline: Boolean get() = isRemoteMode && !canUseNetwork
@@ -561,6 +561,7 @@ internal class SonoraAppState(
                 }
             }
             showingRemoteOffline -> downloadedForProvider
+            isYoutubeGuest && !isRemoteSearchActive -> downloadedForProvider
             isRemoteSearchActive -> remoteSearchResults.tracks
             else -> remoteLibraryTracks
         }

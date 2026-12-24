@@ -53,6 +53,35 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
     val dataDir = state.dataDir
     val strings = state.strings
 
+    if (state.showYoutubeGuestLibraryModal) {
+        AlertDialog(
+            onDismissRequest = { state.showYoutubeGuestLibraryModal = false },
+            containerColor = SonoraPopover,
+            titleContentColor = SonoraTextPrimary,
+            textContentColor = SonoraTextSecondary,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
+            title = {
+                Text(
+                    text = MusicProviderOption.YouTubeMusic.label(strings),
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+            text = {
+                Text(
+                    text = state.s5.youtubeGuestLibraryNotice,
+                    fontSize = 13.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(shape = SonoraButtonShape, onClick = { state.showYoutubeGuestLibraryModal = false }) {
+                    Text(state.s5.closeAction, color = SonoraPrimary)
+                }
+            },
+        )
+    }
+
     if (state.showSleepTimerDialog) {
         SleepTimerDialog(
             mode = state.sleepTimerMode,
@@ -74,6 +103,9 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
                 scope.launch {
                     val result = withContext(Dispatchers.IO) { saveYoutubeGuestSession(dataDir) }
                     if (result.ok) {
+                        SonoraPrefs.setYoutubeGuestModalShown(context, false)
+                        state.youtubeGuestLibraryNoticeShown = false
+                        state.showYoutubeGuestLibraryModal = false
                         state.selectMusicProvider(MusicProviderOption.YouTubeMusic)
                         state.refreshSignedInProviders()
                         state.accountsRefreshNonce++

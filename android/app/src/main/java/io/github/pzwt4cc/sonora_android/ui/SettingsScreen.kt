@@ -539,6 +539,17 @@ internal object SonoraPrefs {
             .putBoolean(KEY_PERMISSIONS_PROMPTED, true)
             .apply()
     }
+
+    fun isYoutubeGuestModalShown(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean("youtube_guest_modal_shown", false)
+
+    fun setYoutubeGuestModalShown(context: Context, shown: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("youtube_guest_modal_shown", shown)
+            .apply()
+    }
 }
 
 private enum class SettingsTabItem {
