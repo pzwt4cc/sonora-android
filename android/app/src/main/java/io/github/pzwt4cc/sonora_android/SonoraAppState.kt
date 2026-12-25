@@ -313,6 +313,7 @@ internal class SonoraAppState(
 
     var controller by mutableStateOf<MediaController?>(null)
     var isPlaying by mutableStateOf(false)
+    var playWhenReady by mutableStateOf(false)
     var nowPlaying by mutableStateOf<NowPlayingState?>(null)
     val positionMsState = mutableLongStateOf(0L)
     var durationMs by mutableLongStateOf(0L)

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<resources>
+    <string name="widget_label">Sonora полоса (4×1)</string>
+    <string
+        name="widget_description"
+    >Компактная панель управления Sonora</string>
+    <string name="widget_square_label">Sonora квадрат (2×2)</string>
+    <string
+        name="widget_square_description"
+    >Квадратный плеер с обложкой</string>
+    <string name="widget_large_label">Sonora плеер (4×2)</string>
+    <string
+        name="widget_large_description"
+    >Расширенный плеер с перемешиванием и избранным</string>
+    <string name="widget_empty_subtitle">Нажмите, чтобы открыть плеер</string>
+    <string name="widget_prev">Предыдущий</string>
+    <string name="widget_play_pause">Пауза или воспроизведение</string>
+    <string name="widget_next">Следующий</string>
+    <string name="widget_favorite">Избранное</string>
+    <string name="widget_shuffle">Перемешать</string>
+    <string name="widget_repeat">Повтор</string>
+</resources>

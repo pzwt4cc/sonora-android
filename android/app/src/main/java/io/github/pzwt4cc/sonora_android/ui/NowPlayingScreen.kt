@@ -15,8 +15,11 @@ import android.net.Uri
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Animatable
@@ -425,6 +428,7 @@ private fun computeFfiWordCharCursor(
 internal fun NowPlayingScreen(
     state: NowPlayingState,
     isPlaying: Boolean,
+    isCoverExpanded: Boolean = isPlaying,
     positionMsProvider: () -> Long,
     durationMs: Long,
     shuffleEnabled: Boolean,
@@ -543,7 +547,7 @@ internal fun NowPlayingScreen(
     }
 
     val coverScale by animateFloatAsState(
-        targetValue = if (isPlaying) 1.0f else 0.94f,
+        targetValue = if (isCoverExpanded) 1.0f else 0.94f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMediumLow,
@@ -838,22 +842,36 @@ internal fun NowPlayingScreen(
                         .graphicsLayer { alpha = panelProgress },
                     contentAlignment = Alignment.CenterStart,
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Text(
-                            text = state.title,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = SonoraTextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = state.artist,
-                            fontSize = 12.sp,
-                            color = SonoraTextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    AnimatedContent(
+                        targetState = Triple(state.mediaId, state.title, state.artist),
+                        contentAlignment = Alignment.CenterStart,
+                        transitionSpec = {
+                            (fadeIn(tween(150, easing = FastOutSlowInEasing)) togetherWith
+                                fadeOut(tween(110, easing = FastOutSlowInEasing)))
+                                .using(SizeTransform(clip = false))
+                        },
+                        label = "nowPlayingHeaderText",
+                    ) { (_, animatedTitle, animatedArtist) ->
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                        ) {
+                            Text(
+                                text = animatedTitle,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SonoraTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = animatedArtist,
+                                fontSize = 12.sp,
+                                color = SonoraTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
 
@@ -1083,7 +1101,7 @@ internal fun NowPlayingScreen(
                                             cornerRadius = 0.dp,
                                             iconSize = 84.dp,
                                             isActive = true,
-                                            crossfade = false,
+                                            crossfade = true,
                                             imageSizePx = 1024,
                                             retainPreviousOnReload = true,
                                         )
@@ -1154,80 +1172,92 @@ internal fun NowPlayingScreen(
                     ) {
                         Spacer(modifier = Modifier.height(22.dp))
 
-                        Column(
+                        AnimatedContent(
+                            targetState = Triple(state.mediaId, state.title, state.artist),
                             modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Layout(
+                            contentAlignment = Alignment.Center,
+                            transitionSpec = {
+                                (fadeIn(tween(150, easing = FastOutSlowInEasing)) togetherWith
+                                    fadeOut(tween(110, easing = FastOutSlowInEasing)))
+                                    .using(SizeTransform(clip = false))
+                            },
+                            label = "nowPlayingTrackInfo",
+                        ) { (_, animatedTitle, animatedArtist) ->
+                            Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                content = {
-                                    Text(
-                                        text = state.title,
-                                        style = MaterialTheme.typography.titleLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = SonoraTextPrimary,
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (onToggleFavorite != null) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(28.dp)
-                                                .clickable(
-                                                    interactionSource = remember { MutableInteractionSource() },
-                                                    indication = null,
-                                                    onClick = onToggleFavorite,
-                                                ),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(
-                                                painter = painterResource(
-                                                    if (isFavorite) R.drawable.ic_sonora_heart_filled else R.drawable.ic_sonora_heart,
-                                                ),
-                                                contentDescription = if (isFavorite) {
-                                                    appStrings.removeFromFavoritesAction
-                                                } else {
-                                                    appStrings.addToFavoritesAction
-                                                },
-                                                tint = if (isFavorite) SonoraPrimary else SonoraTextSecondary,
-                                                modifier = Modifier.size(18.dp),
-                                            )
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Layout(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    content = {
+                                        Text(
+                                            text = animatedTitle,
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = SonoraTextPrimary,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (onToggleFavorite != null) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(28.dp)
+                                                    .clickable(
+                                                        interactionSource = remember { MutableInteractionSource() },
+                                                        indication = null,
+                                                        onClick = onToggleFavorite,
+                                                    ),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    painter = painterResource(
+                                                        if (isFavorite) R.drawable.ic_sonora_heart_filled else R.drawable.ic_sonora_heart,
+                                                    ),
+                                                    contentDescription = if (isFavorite) {
+                                                        appStrings.removeFromFavoritesAction
+                                                    } else {
+                                                        appStrings.addToFavoritesAction
+                                                    },
+                                                    tint = if (isFavorite) SonoraPrimary else SonoraTextSecondary,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
                                         }
+                                    },
+                                ) { measurables, constraints ->
+                                    val gapPx = 6.dp.roundToPx()
+                                    val heart = measurables.getOrNull(1)?.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                                    val sideReserve = if (heart != null) heart.width + gapPx else 0
+                                    val maxTitleWidth = (constraints.maxWidth - sideReserve * 2).coerceAtLeast(0)
+                                    val title = measurables[0].measure(constraints.copy(minWidth = 0, maxWidth = maxTitleWidth, minHeight = 0))
+                                    val height = maxOf(title.height, heart?.height ?: 0)
+                                    val titleX = (constraints.maxWidth - title.width) / 2
+                                    layout(constraints.maxWidth, height) {
+                                        title.placeRelative(titleX, (height - title.height) / 2)
+                                        heart?.placeRelative(titleX + title.width + gapPx, (height - heart.height) / 2)
                                     }
-                                },
-                            ) { measurables, constraints ->
-                                val gapPx = 6.dp.roundToPx()
-                                val heart = measurables.getOrNull(1)?.measure(constraints.copy(minWidth = 0, minHeight = 0))
-                                val sideReserve = if (heart != null) heart.width + gapPx else 0
-                                val maxTitleWidth = (constraints.maxWidth - sideReserve * 2).coerceAtLeast(0)
-                                val title = measurables[0].measure(constraints.copy(minWidth = 0, maxWidth = maxTitleWidth, minHeight = 0))
-                                val height = maxOf(title.height, heart?.height ?: 0)
-                                val titleX = (constraints.maxWidth - title.width) / 2
-                                layout(constraints.maxWidth, height) {
-                                    title.placeRelative(titleX, (height - title.height) / 2)
-                                    heart?.placeRelative(titleX + title.width + gapPx, (height - heart.height) / 2)
                                 }
+                                Text(
+                                    text = animatedArtist,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = SonoraTextSecondary,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .then(
+                                            if (onArtistClick != null) {
+                                                Modifier.clickable(onClick = onArtistClick)
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
+                                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                                )
                             }
-                            Text(
-                                text = state.artist,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = SonoraTextSecondary,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .then(
-                                        if (onArtistClick != null) {
-                                            Modifier.clickable(onClick = onArtistClick)
-                                        } else {
-                                            Modifier
-                                        },
-                                    )
-                                    .padding(horizontal = 6.dp, vertical = 1.dp),
-                            )
                         }
 
                         Spacer(modifier = Modifier.height(16.dp))
@@ -1343,9 +1373,9 @@ internal fun NowPlayingScreen(
                         ) {
                             Icon(
                                 painter = painterResource(
-                                    if (isPlaying) R.drawable.ic_sonora_pause_outline else R.drawable.ic_sonora_play_outline,
+                                    if (isCoverExpanded) R.drawable.ic_sonora_pause_outline else R.drawable.ic_sonora_play_outline,
                                 ),
-                                contentDescription = if (isPlaying) "Pause" else "Play",
+                                contentDescription = if (isCoverExpanded) "Pause" else "Play",
                                 tint = SonoraTextPrimary,
                                 modifier = Modifier.size(30.dp),
                             )

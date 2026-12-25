@@ -2249,7 +2249,7 @@ internal fun AlbumArt(
                     .apply {
                         if (placeholderKey != null) {
                             placeholderMemoryCacheKey(placeholderKey)
-                            crossfade(180)
+                            crossfade(120)
                         } else {
                             crossfade(crossfade)
                         }

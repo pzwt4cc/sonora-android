@@ -140,6 +140,48 @@
             </intent-filter>
         </service>
 
+        <receiver
+            android:name=".widget.SonoraWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_label"
+        >
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/sonora_widget_info"
+            />
+        </receiver>
+
+        <receiver
+            android:name=".widget.SonoraSquareWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_square_label"
+        >
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/sonora_widget_square_info"
+            />
+        </receiver>
+
+        <receiver
+            android:name=".widget.SonoraLargeWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_large_label"
+        >
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/sonora_widget_large_info"
+            />
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

@@ -110,6 +110,7 @@ internal fun rememberIsNetworkOnline(context: Context): Boolean {
 
 class MainActivity : ComponentActivity() {
     private var pendingIncomingLink by mutableStateOf<String?>(null)
+    private var openNowPlayingNonce by mutableStateOf(0)
 
     private fun extractIncomingLink(intent: Intent?): String? =
         if (intent?.action == Intent.ACTION_VIEW) {
@@ -118,9 +119,17 @@ class MainActivity : ComponentActivity() {
             null
         }
 
+    private fun handleIntent(intent: Intent?) {
+        extractIncomingLink(intent)?.let { pendingIncomingLink = it }
+        if (intent?.getBooleanExtra(EXTRA_OPEN_NOW_PLAYING, false) == true) {
+            openNowPlayingNonce++
+            intent.removeExtra(EXTRA_OPEN_NOW_PLAYING)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        extractIncomingLink(intent)?.let { pendingIncomingLink = it }
+        handleIntent(intent)
         LocalMusicScanner.ensureImageLoader(this)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -135,6 +144,7 @@ class MainActivity : ComponentActivity() {
                     SonoraLibraryScreen(
                         incomingLink = pendingIncomingLink,
                         onIncomingLinkConsumed = { pendingIncomingLink = null },
+                        openNowPlayingNonce = openNowPlayingNonce,
                         onSystemBarStyleChange = { isDark ->
                             val barStyle = if (isDark) {
                                 SystemBarStyle.dark(AndroidColor.TRANSPARENT)
@@ -155,7 +165,11 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        extractIncomingLink(intent)?.let { pendingIncomingLink = it }
+        handleIntent(intent)
+    }
+
+    companion object {
+        internal const val EXTRA_OPEN_NOW_PLAYING = "io.github.pzwt4cc.sonora_android.OPEN_NOW_PLAYING"
     }
 }
 
@@ -183,6 +197,7 @@ internal fun LocalTrack.toMediaItem(): MediaItem =
                 .setArtist(artist)
                 .setAlbumTitle(album)
                 .setArtworkUri(albumArtUri)
+                .setDurationMs(durationMs.takeIf { it > 0L })
                 .build(),
         )
         .build()
@@ -200,15 +215,24 @@ internal fun MediaItem.toNowPlaying(): NowPlayingState =
 private fun SonoraLibraryScreen(
     incomingLink: String? = null,
     onIncomingLinkConsumed: () -> Unit = {},
+    openNowPlayingNonce: Int = 0,
     onSystemBarStyleChange: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val state = rememberSonoraAppState(context)
+    var handledNowPlayingNonce by remember { mutableStateOf(0) }
 
     LaunchedEffect(incomingLink) {
         if (!incomingLink.isNullOrBlank()) {
             state.incomingDeepLinkUrl = incomingLink
             onIncomingLinkConsumed()
+        }
+    }
+
+    LaunchedEffect(openNowPlayingNonce, state.nowPlaying != null) {
+        if (openNowPlayingNonce != handledNowPlayingNonce && state.nowPlaying != null) {
+            state.showNowPlaying = true
+            handledNowPlayingNonce = openNowPlayingNonce
         }
     }
 

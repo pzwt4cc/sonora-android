@@ -1,9 +1,12 @@
 package io.github.pzwt4cc.sonora_android.player
 
 import io.github.pzwt4cc.sonora_android.MainActivity
+import io.github.pzwt4cc.sonora_android.R
 import io.github.pzwt4cc.sonora_android.data.LOCAL_ARTWORK_SCHEME
 import io.github.pzwt4cc.sonora_android.data.LocalMusicScanner
 import io.github.pzwt4cc.sonora_android.ui.SonoraPrefs
+import io.github.pzwt4cc.sonora_android.widget.SonoraWidgetProvider
+import io.github.pzwt4cc.sonora_android.widget.WidgetSnapshot
 
 import android.app.PendingIntent
 import android.content.Context
@@ -15,16 +18,21 @@ import android.media.AudioMixerAttributes
 import android.media.AudioTrack
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.os.SystemClock
 import android.util.Log
+import android.view.KeyEvent
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters
@@ -45,11 +53,25 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioTrackProvider
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.core.app.NotificationCompat
+import androidx.media3.session.CommandButton
+import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.google.common.collect.ImmutableList
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
+import com.google.common.util.concurrent.FutureCallback
+import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.ListeningExecutorService
 import com.google.common.util.concurrent.MoreExecutors
+import android.graphics.drawable.BitmapDrawable
+import coil.Coil
+import coil.request.ImageRequest
+import coil.request.SuccessResult
+import kotlinx.coroutines.runBlocking
 import com.sun.jna.Native
 import com.sun.jna.Pointer
 import uniffi.sonora_ffi.deezerDecryptStripes
@@ -89,9 +111,12 @@ internal interface RemoteTransportDelegate {
     fun canSkipNext(): Boolean
     fun canSkipPrevious(): Boolean
     fun isRemoteShuffleEnabled(): Boolean
+    fun canToggleFavorite(): Boolean
+    fun isCurrentFavorite(): Boolean
     fun onSkipNext()
     fun onSkipPrevious()
     fun onToggleShuffle()
+    fun onToggleFavorite()
 }
 
 @OptIn(UnstableApi::class)
@@ -100,6 +125,9 @@ class PlaybackService : MediaSessionService() {
     private var sessionPlayer: SonoraSessionPlayer? = null
     private var mediaSession: MediaSession? = null
     private var bitmapLoader: SonoraBitmapLoader? = null
+    private var widgetArtworkKey: String? = null
+    private var widgetArtworkBitmap: Bitmap? = null
+    private var lastButtonSignature: String? = null
 
     private inner class SonoraSessionPlayer(delegate: Player) : ForwardingPlayer(delegate) {
         private val sessionListeners = CopyOnWriteArraySet<Player.Listener>()
@@ -241,12 +269,35 @@ class PlaybackService : MediaSessionService() {
         val sessionActivity = PendingIntent.getActivity(
             this,
             0,
-            Intent(this, MainActivity::class.java),
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(MainActivity.EXTRA_OPEN_NOW_PLAYING, true)
+            },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
         player.addListener(
             object : Player.Listener {
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    syncSystemSurfaces()
+                }
+
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    syncSystemSurfaces()
+                }
+
+                override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                    syncSystemSurfaces()
+                }
+
+                override fun onRepeatModeChanged(repeatMode: Int) {
+                    syncSystemSurfaces()
+                }
+
+                override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+                    syncSystemSurfaces()
+                }
+
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     if (playbackState == Player.STATE_ENDED &&
                         _sleepTimerMode.value == SleepTimerMode.EndOfTrack
@@ -255,6 +306,7 @@ class PlaybackService : MediaSessionService() {
                         cancelSleepTimer()
                         player.pause()
                     }
+                    syncSystemSurfaces()
                 }
 
                 override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -276,6 +328,7 @@ class PlaybackService : MediaSessionService() {
                         gaplessGapRunnable = resume
                         mainHandler.postDelayed(resume, 180L)
                     }
+                    syncSystemSurfaces()
                 }
 
                 override fun onPositionDiscontinuity(
@@ -293,16 +346,103 @@ class PlaybackService : MediaSessionService() {
             },
         )
 
+        setMediaNotificationProvider(
+            SonoraMediaNotificationProvider(this)
+                .apply { setSmallIcon(R.drawable.ic_sonora_notification) },
+        )
         val loader = SonoraBitmapLoader(this)
         bitmapLoader = loader
         exoPlayer = player
         val wrappedPlayer = SonoraSessionPlayer(player)
         sessionPlayer = wrappedPlayer
+        val sessionCallback = object : MediaSession.Callback {
+            override fun onConnect(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+            ): MediaSession.ConnectionResult {
+                val base = super.onConnect(session, controller)
+                val sessionCommands = base.availableSessionCommands.buildUpon()
+                    .add(COMMAND_TOGGLE_SHUFFLE)
+                    .add(COMMAND_CYCLE_REPEAT)
+                    .add(COMMAND_TOGGLE_FAVORITE)
+                    .build()
+                val buttons = buildMediaButtons()
+                return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                    .setAvailableSessionCommands(sessionCommands)
+                    .setAvailablePlayerCommands(base.availablePlayerCommands)
+                    .setCustomLayout(buttons)
+                    .setMediaButtonPreferences(buttons)
+                    .build()
+            }
+
+            override fun onMediaButtonEvent(
+                session: MediaSession,
+                controllerInfo: MediaSession.ControllerInfo,
+                intent: Intent,
+            ): Boolean {
+                val keyEvent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+                }
+                if (keyEvent != null &&
+                    keyEvent.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE &&
+                    keyEvent.action == KeyEvent.ACTION_DOWN &&
+                    keyEvent.repeatCount == 0
+                ) {
+                    val sp = sessionPlayer ?: return false
+                    // Bypass Media3's 300ms double-tap timeout on Play/Pause buttons.
+                    if (shouldShowPauseButton(sp)) sp.pause() else sp.play()
+                    syncSystemSurfaces()
+                    return true
+                }
+                return super.onMediaButtonEvent(session, controllerInfo, intent)
+            }
+
+            override fun onCustomCommand(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                customCommand: SessionCommand,
+                args: Bundle,
+            ): ListenableFuture<SessionResult> {
+                when (customCommand.customAction) {
+                    ACTION_TOGGLE_SHUFFLE -> {
+                        val sp = sessionPlayer
+                        if (sp != null) {
+                            sp.setShuffleModeEnabled(!sp.shuffleModeEnabled)
+                            syncSystemSurfaces()
+                        }
+                    }
+                    ACTION_CYCLE_REPEAT -> {
+                        val sp = sessionPlayer
+                        if (sp != null) {
+                            sp.repeatMode = when (sp.repeatMode) {
+                                Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                                Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                                else -> Player.REPEAT_MODE_OFF
+                            }
+                            syncSystemSurfaces()
+                        }
+                    }
+                    ACTION_TOGGLE_FAVORITE -> {
+                        remoteTransportDelegate?.takeIf { it.canToggleFavorite() }?.onToggleFavorite()
+                        syncSystemSurfaces()
+                    }
+                }
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+        }
+        val initialButtons = buildMediaButtons()
         mediaSession = MediaSession.Builder(this, wrappedPlayer)
             .setSessionActivity(sessionActivity)
             .setBitmapLoader(loader)
+            .setCallback(sessionCallback)
+            .setMediaButtonPreferences(initialButtons)
             .build()
+            .also { it.setCustomLayout(initialButtons) }
         activeInstance = this
+        syncSystemSurfaces()
         AudioRouteMonitor.onPreferredDeviceLost = {
             mainHandler.post {
                 activeInstance?.exoPlayer?.setPreferredAudioDevice(null)
@@ -315,6 +455,45 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val action = intent?.action
+        if (action != null && action in SonoraWidgetProvider.CONTROL_ACTIONS) {
+            if (exoPlayer?.currentMediaItem != null) {
+                handleWidgetControl(action)
+            } else {
+                // Satisfy startForegroundService contract if track vanished before tap landed.
+                runCatching {
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    if (nm?.getNotificationChannel(DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID) == null) {
+                        nm?.createNotificationChannel(
+                            NotificationChannel(
+                                DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID,
+                                getString(R.string.widget_label),
+                                NotificationManager.IMPORTANCE_LOW,
+                            ),
+                        )
+                    }
+                    startForeground(
+                        DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID,
+                        NotificationCompat.Builder(this, DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID)
+                            .setSmallIcon(R.drawable.ic_sonora_notification)
+                            .setContentTitle("Sonora")
+                            .build(),
+                    )
+                }
+                startActivity(
+                    Intent(this, MainActivity::class.java).apply {
+                        this.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    },
+                )
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+            return START_STICKY
+        }
+        return super.onStartCommand(intent, flags, startId)
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
         mediaSession
 
@@ -325,11 +504,212 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private fun currentButtonSignature(): String {
+        val shuffleEnabled = sessionPlayer?.shuffleModeEnabled == true
+        val repeatMode = sessionPlayer?.repeatMode ?: Player.REPEAT_MODE_OFF
+        val remote = remoteTransportDelegate
+        val canFav = remote?.canToggleFavorite() == true
+        val isFav = canFav && remote?.isCurrentFavorite() == true
+        return "$shuffleEnabled|$repeatMode|$canFav|$isFav"
+    }
+
+    private fun buildShuffleButton(): CommandButton {
+        val shuffleEnabled = sessionPlayer?.shuffleModeEnabled == true
+        return CommandButton.Builder(
+            if (shuffleEnabled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF,
+        )
+            .setCustomIconResId(
+                if (shuffleEnabled) R.drawable.ic_sonora_shuffle else R.drawable.ic_sonora_shuffle_off,
+            )
+            .setDisplayName(getString(R.string.widget_shuffle))
+            .setSessionCommand(COMMAND_TOGGLE_SHUFFLE)
+            .setEnabled(true)
+            .setSlots(CommandButton.SLOT_OVERFLOW)
+            .build()
+    }
+
+    private fun buildRepeatButton(): CommandButton {
+        val mode = sessionPlayer?.repeatMode ?: Player.REPEAT_MODE_OFF
+        val repeatIcon = when (mode) {
+            Player.REPEAT_MODE_ONE -> CommandButton.ICON_REPEAT_ONE
+            Player.REPEAT_MODE_ALL -> CommandButton.ICON_REPEAT_ALL
+            else -> CommandButton.ICON_REPEAT_OFF
+        }
+        val customIcon = when (mode) {
+            Player.REPEAT_MODE_ONE -> R.drawable.ic_sonora_repeat_one
+            Player.REPEAT_MODE_ALL -> R.drawable.ic_sonora_repeat
+            else -> R.drawable.ic_sonora_repeat_off
+        }
+        return CommandButton.Builder(repeatIcon)
+            .setCustomIconResId(customIcon)
+            .setDisplayName(getString(R.string.widget_repeat))
+            .setSessionCommand(COMMAND_CYCLE_REPEAT)
+            .setEnabled(true)
+            .setSlots(CommandButton.SLOT_OVERFLOW)
+            .build()
+    }
+
+    private fun buildMediaButtons(): List<CommandButton> =
+        listOf(buildShuffleButton(), buildRepeatButton())
+
+    internal fun buildNotificationButtons(showPauseButton: Boolean): List<CommandButton> =
+        listOf(
+            buildShuffleButton(),
+            CommandButton.Builder(CommandButton.ICON_PREVIOUS)
+                .setCustomIconResId(R.drawable.ic_sonora_prev)
+                .setDisplayName(getString(R.string.widget_prev))
+                .setPlayerCommand(Player.COMMAND_SEEK_TO_PREVIOUS)
+                .setEnabled(true)
+                .build(),
+            CommandButton.Builder(
+                if (showPauseButton) CommandButton.ICON_PAUSE else CommandButton.ICON_PLAY,
+            )
+                .setCustomIconResId(
+                    if (showPauseButton) R.drawable.ic_sonora_pause else R.drawable.ic_sonora_play,
+                )
+                .setDisplayName(getString(R.string.widget_play_pause))
+                .setPlayerCommand(Player.COMMAND_PLAY_PAUSE)
+                .setEnabled(true)
+                .build(),
+            CommandButton.Builder(CommandButton.ICON_NEXT)
+                .setCustomIconResId(R.drawable.ic_sonora_next)
+                .setDisplayName(getString(R.string.widget_next))
+                .setPlayerCommand(Player.COMMAND_SEEK_TO_NEXT)
+                .setEnabled(true)
+                .build(),
+            buildRepeatButton(),
+        )
+
+    private class SonoraMediaNotificationProvider(
+        private val service: PlaybackService,
+    ) : DefaultMediaNotificationProvider(service) {
+        override fun getMediaButtons(
+            session: MediaSession,
+            playerCommands: Player.Commands,
+            mediaButtonPreferences: ImmutableList<CommandButton>,
+            showPauseButton: Boolean,
+        ): ImmutableList<CommandButton> =
+            ImmutableList.copyOf(service.buildNotificationButtons(showPauseButton))
+
+        override fun addNotificationActions(
+            mediaSession: MediaSession,
+            mediaButtons: ImmutableList<CommandButton>,
+            builder: NotificationCompat.Builder,
+            actionFactory: MediaNotification.ActionFactory,
+        ): IntArray {
+            super.addNotificationActions(mediaSession, mediaButtons, builder, actionFactory)
+            // Keep compact view focused on [Prev, Play/Pause, Next].
+            return if (mediaButtons.size >= 5) intArrayOf(1, 2, 3) else intArrayOf(0, 1, 2)
+        }
+    }
+
+    private fun shouldShowPauseButton(player: Player?): Boolean =
+        player != null &&
+            player.playWhenReady &&
+            player.playbackState != Player.STATE_ENDED &&
+            player.playbackState != Player.STATE_IDLE
+
+    private fun buildWidgetSnapshot(): WidgetSnapshot {
+        val item = exoPlayer?.currentMediaItem ?: return WidgetSnapshot()
+        val meta = item.mediaMetadata
+        val remote = remoteTransportDelegate
+        val canFav = remote?.canToggleFavorite() == true
+        val isFav = canFav && remote?.isCurrentFavorite() == true
+        return WidgetSnapshot(
+            hasTrack = true,
+            title = meta.title?.toString().orEmpty(),
+            artist = meta.artist?.toString().orEmpty(),
+            isPlaying = shouldShowPauseButton(exoPlayer),
+            shuffleEnabled = sessionPlayer?.shuffleModeEnabled == true,
+            canToggleFavorite = canFav,
+            isFavorite = isFav,
+            artwork = widgetArtworkBitmap,
+        )
+    }
+
+    private fun syncSystemSurfaces() {
+        val signature = currentButtonSignature()
+        if (signature != lastButtonSignature) {
+            lastButtonSignature = signature
+            val buttons = buildMediaButtons()
+            mediaSession?.let { session ->
+                session.setCustomLayout(buttons)
+                session.setMediaButtonPreferences(buttons)
+            }
+        }
+        val artUri = exoPlayer?.currentMediaItem?.mediaMetadata?.artworkUri
+        val artKey = artUri?.toString()
+        if (artKey != widgetArtworkKey) {
+            widgetArtworkKey = artKey
+            widgetArtworkBitmap = null
+            if (artUri != null) {
+                val loader = bitmapLoader
+                if (loader != null) {
+                    val future = loader.loadBitmap(artUri)
+                    Futures.addCallback(
+                        future,
+                        object : FutureCallback<Bitmap> {
+                            override fun onSuccess(result: Bitmap) {
+                                val rounded = runCatching {
+                                    SonoraWidgetProvider.roundArtworkForWidget(result)
+                                }.getOrNull() ?: return
+                                mainHandler.post {
+                                    if (activeInstance === this@PlaybackService && widgetArtworkKey == artKey) {
+                                        widgetArtworkBitmap = rounded
+                                        val snap = buildWidgetSnapshot()
+                                        lastWidgetSnapshot = snap
+                                        SonoraWidgetProvider.updateAll(this@PlaybackService, snap)
+                                    }
+                                }
+                            }
+
+                            override fun onFailure(t: Throwable) {
+                                // Keep placeholder icon when artwork cannot be loaded.
+                            }
+                        },
+                        MoreExecutors.directExecutor(),
+                    )
+                }
+            }
+        }
+        val prev = lastWidgetSnapshot
+        val snap = buildWidgetSnapshot()
+        if (snap != prev) {
+            lastWidgetSnapshot = snap
+            val partial = prev.hasTrack == snap.hasTrack &&
+                prev.title == snap.title &&
+                prev.artist == snap.artist &&
+                prev.artwork === snap.artwork
+            SonoraWidgetProvider.updateAll(this, snap, partialControlsOnly = partial)
+        }
+    }
+
+    private fun handleWidgetControl(action: String) {
+        val sp = sessionPlayer ?: return
+        when (action) {
+            SonoraWidgetProvider.ACTION_PREV -> sp.seekToPrevious()
+            SonoraWidgetProvider.ACTION_NEXT -> sp.seekToNext()
+            SonoraWidgetProvider.ACTION_PLAY_PAUSE -> {
+                if (shouldShowPauseButton(sp)) sp.pause() else sp.play()
+            }
+            SonoraWidgetProvider.ACTION_TOGGLE_FAVORITE -> {
+                remoteTransportDelegate?.takeIf { it.canToggleFavorite() }?.onToggleFavorite()
+            }
+            SonoraWidgetProvider.ACTION_TOGGLE_SHUFFLE -> {
+                sp.setShuffleModeEnabled(!sp.shuffleModeEnabled)
+            }
+        }
+        syncSystemSurfaces()
+    }
+
     override fun onDestroy() {
         if (activeInstance === this) {
             activeInstance = null
             AudioRouteMonitor.onPreferredDeviceLost = null
         }
+        val idleSnapshot = lastWidgetSnapshot.copy(isPlaying = false)
+        lastWidgetSnapshot = idleSnapshot
+        SonoraWidgetProvider.updateAll(this, idleSnapshot)
         cancelGaplessGap()
         _audioSignalStatus.value = AudioSignalStatus()
         cancelSleepTimer()
@@ -340,6 +720,9 @@ class PlaybackService : MediaSessionService() {
         mediaSession = null
         sessionPlayer = null
         exoPlayer = null
+        widgetArtworkKey = null
+        widgetArtworkBitmap = null
+        lastButtonSignature = null
         bitmapLoader?.shutdown()
         bitmapLoader = null
         super.onDestroy()
@@ -365,8 +748,29 @@ class PlaybackService : MediaSessionService() {
         private var activeInstance: PlaybackService? = null
         @Volatile
         private var remoteTransportDelegate: RemoteTransportDelegate? = null
+        @Volatile
+        private var lastWidgetSnapshot: WidgetSnapshot = WidgetSnapshot()
+        private const val ACTION_TOGGLE_SHUFFLE = "io.github.pzwt4cc.sonora_android.action.TOGGLE_SHUFFLE"
+        private const val ACTION_CYCLE_REPEAT = "io.github.pzwt4cc.sonora_android.action.CYCLE_REPEAT"
+        private const val ACTION_TOGGLE_FAVORITE = "io.github.pzwt4cc.sonora_android.action.TOGGLE_FAVORITE"
+        private val COMMAND_TOGGLE_SHUFFLE = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)
+        private val COMMAND_CYCLE_REPEAT = SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY)
+        private val COMMAND_TOGGLE_FAVORITE = SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY)
         private var sleepRunnable: Runnable? = null
         private var gaplessGapRunnable: Runnable? = null
+
+        internal fun currentWidgetSnapshot(): WidgetSnapshot = lastWidgetSnapshot
+
+        internal fun handleWidgetAction(action: String): Boolean {
+            val svc = activeInstance ?: return false
+            if (svc.exoPlayer?.currentMediaItem == null) return false
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                svc.handleWidgetControl(action)
+            } else {
+                mainHandler.post { svc.handleWidgetControl(action) }
+            }
+            return true
+        }
 
         internal fun updateAudioSignalStatus(transform: (AudioSignalStatus) -> AudioSignalStatus) {
             _audioSignalStatus.value = transform(_audioSignalStatus.value)
@@ -389,7 +793,9 @@ class PlaybackService : MediaSessionService() {
 
         fun notifyRemoteTransportChanged() {
             mainHandler.post {
-                activeInstance?.sessionPlayer?.notifyRemoteStateChanged()
+                val svc = activeInstance ?: return@post
+                svc.sessionPlayer?.notifyRemoteStateChanged()
+                svc.syncSystemSurfaces()
             }
         }
 
@@ -780,17 +1186,27 @@ private class SonoraBitmapLoader(
     override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> =
         delegate.decodeBitmap(data)
 
-    override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
-        if (uri.scheme == LOCAL_ARTWORK_SCHEME) {
-            return executor.submit(
-                Callable {
+    override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> =
+        executor.submit(
+            Callable {
+                val request = ImageRequest.Builder(context)
+                    .data(uri)
+                    .size(512)
+                    .allowHardware(false)
+                    .build()
+                val result = runBlocking { Coil.imageLoader(context).execute(request) }
+                val bmp = (result as? SuccessResult)?.drawable.let { it as? BitmapDrawable }?.bitmap
+                if (bmp != null) {
+                    return@Callable bmp
+                }
+                if (uri.scheme == LOCAL_ARTWORK_SCHEME) {
                     LocalMusicScanner.loadLocalArtworkBitmap(context, uri, maxEdgePx = 512)
                         ?: throw IllegalStateException("No local artwork for $uri")
-                },
-            )
-        }
-        return delegate.loadBitmap(uri)
-    }
+                } else {
+                    throw IllegalStateException("Failed to load artwork for $uri")
+                }
+            },
+        )
 
     fun shutdown() {
         executor.shutdown()
