@@ -539,6 +539,11 @@ pub fn eq_delete_profile(data_dir: String, index: u32) -> EqStateSnapshot {
 }
 
 #[uniffi::export]
+pub fn eq_set_limiter(data_dir: String, enabled: bool) -> EqStateSnapshot {
+    eq_ffi::eq_set_limiter_impl(&data_dir, enabled)
+}
+
+#[uniffi::export]
 pub fn eq_set_preamp(
     data_dir: String,
     auto: bool,
@@ -779,6 +784,16 @@ pub fn add_track_to_remote_playlist(
     track_id: String,
 ) -> Result<(), SonoraError> {
     provider::add_track_to_remote_playlist_impl(&data_dir, &provider, &playlist_id, &track_id)
+}
+
+#[uniffi::export]
+pub fn remove_track_from_remote_playlist(
+    data_dir: String,
+    provider: String,
+    playlist_id: String,
+    track_id: String,
+) -> Result<(), SonoraError> {
+    provider::remove_track_from_remote_playlist_impl(&data_dir, &provider, &playlist_id, &track_id)
 }
 
 #[uniffi::export]

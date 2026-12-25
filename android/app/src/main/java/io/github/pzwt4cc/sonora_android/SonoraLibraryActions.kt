@@ -55,6 +55,7 @@ import uniffi.sonora_ffi.fetchProviderPlaylistTracks
 import uniffi.sonora_ffi.getPlaylists
 import uniffi.sonora_ffi.getSignedInProviders
 import uniffi.sonora_ffi.removeProviderAccount
+import uniffi.sonora_ffi.removeTrackFromRemotePlaylist
 import uniffi.sonora_ffi.saveServerSmartPlaylist
 import uniffi.sonora_ffi.searchProvider
 import uniffi.sonora_ffi.setProviderTrackFavorite
@@ -218,22 +219,6 @@ internal suspend fun SonoraAppState.commitFavoriteRemoval(
     }
 }
 
-internal fun SonoraAppState.showLikeBanner(
-    track: RemoteTrack,
-    destinationName: String,
-    addedToStandardLikes: Boolean,
-    alreadyPresent: Boolean = false,
-) {
-    likeToastSeq += 1L
-    likeToast = LikeToastState(
-        id = likeToastSeq,
-        track = track,
-        destinationName = destinationName,
-        addedToStandardLikes = addedToStandardLikes,
-        alreadyPresent = alreadyPresent,
-    )
-}
-
 internal fun SonoraAppState.undoPendingFavoriteRemoval() {
     val current = pendingFavoriteRemoval ?: return
     pendingFavoriteRemoval = null
@@ -250,148 +235,50 @@ internal fun SonoraAppState.undoPendingFavoriteRemoval() {
     }
 }
 
-internal fun SonoraAppState.applyDefaultLikeDestination(
-    track: RemoteTrack,
-    wasAddedToStandardLikes: Boolean,
-    chosen: RemotePlaylist?,
-) {
-    val slug = activeProvider.slug
-    val nextDest = chosen?.let { it.id to it.title }
-    defaultLikePlaylist = nextDest
-    SonoraPrefs.setDefaultLikePlaylist(context, slug, chosen?.id, chosen?.title)
-    likeDestDialogTrack = null
-    val key = favoriteTrackKey(track.provider, track.id)
-    scope.launch {
-        val res = withContext(Dispatchers.IO) {
-            runCatching {
-                if (chosen != null) {
-                    addTrackToRemotePlaylist(dataDir, track.provider, chosen.id, track.id)
-                    if (wasAddedToStandardLikes) {
-                        runCatching { setProviderTrackFavorite(dataDir, track.provider, track.id, false) }
-                    }
-                    runCatching { fetchProviderPlaylistTracks(dataDir, track.provider, chosen.id).map { it.id } }
-                        .getOrNull()
-                } else {
-                    if (!wasAddedToStandardLikes) {
-                        setProviderTrackFavorite(dataDir, track.provider, track.id, true)
-                    }
-                    runCatching { fetchProviderFavoriteIds(dataDir, track.provider) }.getOrNull()
-                }
-            }
-        }
-        res.onSuccess { updatedIds ->
-            if (chosen != null && wasAddedToStandardLikes &&
-                (track.provider in LIBRARY_IS_FAVORITES_PROVIDERS || track.provider == "youtube") &&
-                activeProvider.slug == track.provider
-            ) {
-                remoteLibraryTracks = remoteLibraryTracks.filterNot {
-                    it.id == track.id && it.provider == track.provider
-                }
-            } else if (chosen == null && !wasAddedToStandardLikes &&
-                (track.provider in LIBRARY_IS_FAVORITES_PROVIDERS || track.provider == "youtube") &&
-                activeProvider.slug == track.provider &&
-                remoteLibraryTracks.none { it.id == track.id && it.provider == track.provider }
-            ) {
-                remoteLibraryTracks = listOf(track) + remoteLibraryTracks
-            }
-            if (updatedIds != null) {
-                favoriteTrackKeys = updatedIds.mapTo(HashSet()) { favoriteTrackKey(track.provider, it) } + key
-            } else {
-                favoriteTrackKeys = favoriteTrackKeys + key
-            }
-            showLikeBanner(
-                track = track,
-                destinationName = chosen?.title ?: s2.likedSongsDefault,
-                addedToStandardLikes = chosen == null,
-            )
-        }.onFailure { err ->
-            Toast.makeText(context, formatSonoraError(err, strings), Toast.LENGTH_SHORT).show()
-        }
-    }
-}
-
 internal fun SonoraAppState.toggleRemoteFavorite(track: RemoteTrack) {
     if (track.provider !in FAVORITE_PROVIDERS) return
     if (track.provider == "youtube" && providerSessions["youtube"]?.isGuest == true) return
     val key = favoriteTrackKey(track.provider, track.id)
     val wasLiked = key in favoriteTrackKeys
-    val activeDest = defaultLikePlaylist?.takeIf { activeProvider.slug == track.provider }
     if (!wasLiked) {
-        if (activeDest == null &&
-            pendingFavoriteRemoval?.track?.let { it.provider == track.provider && it.id == track.id } == true
+        if (pendingFavoriteRemoval?.let {
+                it.track.provider == track.provider && it.track.id == track.id
+            } == true
         ) {
             undoPendingFavoriteRemoval()
-            showLikeBanner(
-                track = track,
-                destinationName = s2.likedSongsDefault,
-                addedToStandardLikes = true,
-            )
+            showInfoToast(strings.addedToToast(s2.likedSongsDefault))
             return
         }
         favoriteTrackKeys = favoriteTrackKeys + key
-        if (activeDest == null) {
-            val addedToLibrary = (track.provider in LIBRARY_IS_FAVORITES_PROVIDERS || track.provider == "youtube") &&
-                activeProvider.slug == track.provider &&
-                remoteLibraryTracks.none { it.id == track.id && it.provider == track.provider }
-            if (addedToLibrary) {
-                remoteLibraryTracks = listOf(track) + remoteLibraryTracks
-            }
-            showLikeBanner(
-                track = track,
-                destinationName = s2.likedSongsDefault,
-                addedToStandardLikes = true,
-            )
-            scope.launch {
-                val res = withContext(Dispatchers.IO) {
-                    runCatching {
-                        setProviderTrackFavorite(dataDir, track.provider, track.id, true)
-                    }
-                }
-                res.onFailure { err ->
-                    favoriteTrackKeys = favoriteTrackKeys - key
-                    if (likeToast?.track?.id == track.id && likeToast?.track?.provider == track.provider) {
-                        likeToast = null
-                    }
-                    if (addedToLibrary) {
-                        remoteLibraryTracks = remoteLibraryTracks.filterNot {
-                            it.id == track.id && it.provider == track.provider
-                        }
-                    }
-                    Toast.makeText(context, formatSonoraError(err, strings), Toast.LENGTH_SHORT).show()
+        val addedToLibrary = (track.provider in LIBRARY_IS_FAVORITES_PROVIDERS || track.provider == "youtube") &&
+            activeProvider.slug == track.provider &&
+            remoteLibraryTracks.none { it.id == track.id && it.provider == track.provider }
+        if (addedToLibrary) {
+            remoteLibraryTracks = listOf(track) + remoteLibraryTracks
+        }
+        showInfoToast(strings.addedToToast(s2.likedSongsDefault))
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    setProviderTrackFavorite(dataDir, track.provider, track.id, true)
                 }
             }
-        } else {
-            showLikeBanner(
-                track = track,
-                destinationName = activeDest.second,
-                addedToStandardLikes = false,
-            )
-            scope.launch {
-                val res = withContext(Dispatchers.IO) {
-                    runCatching {
-                        addTrackToRemotePlaylist(dataDir, track.provider, activeDest.first, track.id)
+            res.onFailure { err ->
+                favoriteTrackKeys = favoriteTrackKeys - key
+                if (addedToLibrary) {
+                    remoteLibraryTracks = remoteLibraryTracks.filterNot {
+                        it.id == track.id && it.provider == track.provider
                     }
                 }
-                res.onFailure { err ->
-                    favoriteTrackKeys = favoriteTrackKeys - key
-                    if (likeToast?.track?.id == track.id && likeToast?.track?.provider == track.provider) {
-                        likeToast = null
-                    }
-                    Toast.makeText(context, formatSonoraError(err, strings), Toast.LENGTH_SHORT).show()
-                }
+                Toast.makeText(context, formatSonoraError(err, strings), Toast.LENGTH_SHORT).show()
             }
         }
-    } else if (activeDest != null) {
-        showLikeBanner(
-            track = track,
-            destinationName = activeDest.second,
-            addedToStandardLikes = false,
-            alreadyPresent = true,
-        )
     } else {
-        likeToast = null
         favoriteTrackKeys = favoriteTrackKeys - key
-        val idx = if ((track.provider in LIBRARY_IS_FAVORITES_PROVIDERS || track.provider == "youtube") && activeProvider.slug == track.provider) {
+        val idx = if (
+            (track.provider in LIBRARY_IS_FAVORITES_PROVIDERS || track.provider == "youtube") &&
+            activeProvider.slug == track.provider
+        ) {
             remoteLibraryTracks.indexOfFirst { it.id == track.id && it.provider == track.provider }
         } else {
             -1
@@ -411,6 +298,53 @@ internal fun SonoraAppState.toggleRemoteFavorite(track: RemoteTrack) {
             track = track,
             libraryIndex = idx,
         )
+    }
+}
+
+internal fun SonoraAppState.addRemoteTrackToPlaylist(
+    playlist: RemotePlaylist,
+    track: RemoteTrack,
+) {
+    val hiddenKey = "${playlist.id}:${track.id}"
+    val wasHidden = hiddenKey in hiddenPlaylistTrackKeys
+    if (wasHidden) {
+        hiddenPlaylistTrackKeys = hiddenPlaylistTrackKeys - hiddenKey
+    }
+    scope.launch {
+        val res = withContext(Dispatchers.IO) {
+            runCatching {
+                addTrackToRemotePlaylist(dataDir, track.provider, playlist.id, track.id)
+            }
+        }
+        res.onSuccess {
+            Toast.makeText(context, strings.addedToToast(playlist.title), Toast.LENGTH_SHORT).show()
+        }.onFailure { err ->
+            if (wasHidden) {
+                hiddenPlaylistTrackKeys = hiddenPlaylistTrackKeys + hiddenKey
+            }
+            Toast.makeText(context, formatSonoraError(err, strings), Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+
+internal fun SonoraAppState.removeRemoteTrackFromPlaylist(
+    playlist: RemotePlaylist,
+    track: RemoteTrack,
+) {
+    val hiddenKey = "${playlist.id}:${track.id}"
+    hiddenPlaylistTrackKeys = hiddenPlaylistTrackKeys + hiddenKey
+    scope.launch {
+        val res = withContext(Dispatchers.IO) {
+            runCatching {
+                removeTrackFromRemotePlaylist(dataDir, track.provider, playlist.id, track.id)
+            }
+        }
+        res.onSuccess {
+            showInfoToast(strings.favoriteRemovedToast(track.title))
+        }.onFailure { err ->
+            hiddenPlaylistTrackKeys = hiddenPlaylistTrackKeys - hiddenKey
+            Toast.makeText(context, formatSonoraError(err, strings), Toast.LENGTH_SHORT).show()
+        }
     }
 }
 

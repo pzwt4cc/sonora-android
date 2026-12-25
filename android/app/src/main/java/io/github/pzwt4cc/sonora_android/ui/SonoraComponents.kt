@@ -40,6 +40,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -47,6 +49,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -61,6 +64,7 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -94,6 +98,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
@@ -132,6 +137,7 @@ import coil.compose.AsyncImage
 import coil.memory.MemoryCache
 import coil.request.ImageRequest
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.isActive
@@ -330,6 +336,7 @@ internal fun LibraryTopBar(
     searchExpanded: Boolean,
     onExpandSearch: () -> Unit,
     onCollapseSearch: () -> Unit,
+    onHideSearchInput: (() -> Unit)? = null,
     onSearchQueryChange: (String) -> Unit,
     onSearchSubmit: ((String) -> Unit)? = null,
     searchPlaceholder: String,
@@ -418,6 +425,8 @@ internal fun LibraryTopBar(
                             onExpandSearch()
                         } else if (searchQuery.isEmpty()) {
                             onCollapseSearch()
+                        } else {
+                            onHideSearchInput?.invoke()
                         }
                     },
                     modifier = Modifier.size(36.dp),
@@ -469,16 +478,35 @@ internal fun LibraryTopBar(
 
         AnimatedVisibility(
             visible = searchExpanded,
-            enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
-            exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+            enter = expandVertically(
+                expandFrom = Alignment.Top,
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            ) + fadeIn(animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)),
+            exit = shrinkVertically(
+                shrinkTowards = Alignment.Top,
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            ) + fadeOut(animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing)),
         ) {
             val focusRequester = remember { FocusRequester() }
             val keyboardController = LocalSoftwareKeyboardController.current
             val focusManager = LocalFocusManager.current
+            val density = LocalDensity.current
+            val imeBottom = WindowInsets.ime.getBottom(density)
+            var imeWasVisible by remember { mutableStateOf(false) }
 
             LaunchedEffect(Unit) {
+                delay(120L)
                 focusRequester.requestFocus()
                 keyboardController?.show()
+            }
+            LaunchedEffect(imeBottom) {
+                if (imeBottom > 0) {
+                    imeWasVisible = true
+                } else if (imeWasVisible) {
+                    imeWasVisible = false
+                    focusManager.clearFocus()
+                    onHideSearchInput?.invoke()
+                }
             }
 
             Surface(
@@ -788,15 +816,14 @@ private fun RemoteSearchFilterStrip(
     pageProgressProvider: (() -> Float)? = null,
 ) {
     val strings = LocalAppStrings.current
-    val currentProgress by if (pageProgressProvider != null) {
-        rememberUpdatedState(pageProgressProvider)
-    } else {
-        val animatedIndex by animateFloatAsState(
-            targetValue = selectedTab.ordinal.toFloat(),
-            animationSpec = SonoraTabSpring,
-            label = "remote_search_tab_indicator",
-        )
-        rememberUpdatedState { animatedIndex }
+    val fallbackIndexState = animateFloatAsState(
+        targetValue = selectedTab.ordinal.toFloat(),
+        animationSpec = SonoraTabSpring,
+        label = "remote_search_tab_indicator",
+    )
+    val latestPageProvider by rememberUpdatedState(pageProgressProvider)
+    val currentProgress: () -> Float = remember {
+        { latestPageProvider?.invoke() ?: fallbackIndexState.value }
     }
 
     Surface(
@@ -897,8 +924,17 @@ internal fun RemoteLibraryContent(
     selectedTrackKeys: Set<String> = emptySet(),
     onToggleSelectTrack: ((RemoteTrack) -> Unit)? = null,
     topPadding: Dp = 0.dp,
+    headerTranslationY: (() -> Float)? = null,
+    onHeaderSwipeProgress: ((Float?) -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
+    val density = LocalDensity.current
+    var filterBarHeightPx by remember { mutableFloatStateOf(with(density) { 52.dp.toPx() }) }
+    val contentTopPadding = if (isSearchActive) {
+        topPadding + with(density) { filterBarHeightPx.toDp() }
+    } else {
+        topPadding
+    }
     val allEmpty = tracks.isEmpty() && (!isSearchActive || (albums.isEmpty() && artists.isEmpty() && playlists.isEmpty()))
     val pagerAttached = isSearchActive && !(isLoading && allEmpty) && !(errorMessage != null && allEmpty)
     val pagerState = rememberPagerState(
@@ -913,112 +949,123 @@ internal fun RemoteLibraryContent(
             RemoteSearchTab.entries.getOrNull(idx)?.let(onSelectSearchTab)
         },
     )
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        if (isSearchActive) {
-            RemoteSearchFilterStrip(
-                selectedTab = selectedSearchTab,
-                onSelectTab = onSelectSearchTab,
-                pageProgressProvider = if (pagerAttached) pagerSync.progressProvider else null,
-                modifier = Modifier.padding(top = topPadding),
+    LaunchedEffect(pagerState, pagerAttached, onHeaderSwipeProgress) {
+        if (!pagerAttached || onHeaderSwipeProgress == null) return@LaunchedEffect
+        var startPage: Float? = null
+        snapshotFlow {
+            Triple(
+                pagerState.isScrollInProgress,
+                pagerState.currentPage,
+                pagerState.currentPageOffsetFraction,
             )
-            HorizontalDivider(color = SonoraRowDivider, thickness = 0.5.dp)
+        }.collect { (scrolling, page, fraction) ->
+            if (!scrolling) {
+                startPage = null
+                onHeaderSwipeProgress(null)
+                return@collect
+            }
+            val pos = page + fraction
+            val origin = startPage ?: pos.also { startPage = it }
+            onHeaderSwipeProgress(abs(pos - origin).coerceIn(0f, 1f))
         }
+    }
 
-        if (isLoading && !allEmpty) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = if (isSearchActive) 0.dp else topPadding)
-                    .height(2.dp),
-                color = SonoraPrimary,
-                trackColor = Color.Transparent,
-            )
-        }
-
-        when {
-            isLoading && allEmpty -> {
-                Box(
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (!isSearchActive && isLoading && !allEmpty) {
+                LinearProgressIndicator(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = if (isSearchActive) 0.dp else topPadding, bottom = bottomPadding),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            strokeWidth = 2.dp,
-                            color = SonoraPrimary,
-                        )
-                        Text(
-                            text = if (isSearchActive) strings.remoteSearching else strings.remoteLoading,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = SonoraTextSecondary,
-                        )
-                    }
-                }
+                        .fillMaxWidth()
+                        .padding(top = topPadding)
+                        .height(2.dp),
+                    color = SonoraPrimary,
+                    trackColor = Color.Transparent,
+                )
             }
 
-            errorMessage != null && allEmpty -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 24.dp, vertical = 16.dp)
-                        .padding(top = if (isSearchActive) 0.dp else topPadding, bottom = bottomPadding),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+            when {
+                isLoading && allEmpty -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = contentTopPadding, bottom = bottomPadding),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = errorMessage,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = SonoraTextSecondary,
-                            textAlign = TextAlign.Center,
-                        )
-                        OutlinedButton(
-                            shape = SonoraButtonShape,
-                            onClick = onRetry,
-                            border = BorderStroke(1.dp, SonoraBorder),
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Text(strings.retryAction, color = SonoraTextPrimary)
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.dp,
+                                color = SonoraPrimary,
+                            )
+                            Text(
+                                text = if (isSearchActive) strings.remoteSearching else strings.remoteLoading,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = SonoraTextSecondary,
+                            )
                         }
                     }
                 }
-            }
 
-            isSearchActive -> {
-                HorizontalPager(
-                    state = pagerState,
-                    beyondViewportPageCount = 1,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(pagerSync.contentModifier),
-                ) { page ->
-                    when (RemoteSearchTab.entries[page]) {
-                        RemoteSearchTab.Tracks -> {
-                            if (tracks.isEmpty()) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(bottom = bottomPadding),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = strings.remoteNoSearchResults,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = SonoraTextSecondary,
-                                    )
-                                }
-                            } else {
-                                LazyColumn(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(bottom = bottomPadding),
-                                ) {
+                errorMessage != null && allEmpty -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 24.dp, vertical = 16.dp)
+                            .padding(top = contentTopPadding, bottom = bottomPadding),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = errorMessage,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = SonoraTextSecondary,
+                                textAlign = TextAlign.Center,
+                            )
+                            OutlinedButton(
+                                shape = SonoraButtonShape,
+                                onClick = onRetry,
+                                border = BorderStroke(1.dp, SonoraBorder),
+                            ) {
+                                Text(strings.retryAction, color = SonoraTextPrimary)
+                            }
+                        }
+                    }
+                }
+
+                isSearchActive -> {
+                    HorizontalPager(
+                        state = pagerState,
+                        beyondViewportPageCount = 1,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(pagerSync.contentModifier),
+                    ) { page ->
+                        when (RemoteSearchTab.entries[page]) {
+                            RemoteSearchTab.Tracks -> {
+                                if (tracks.isEmpty()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(top = contentTopPadding, bottom = bottomPadding),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = strings.remoteNoSearchResults,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = SonoraTextSecondary,
+                                        )
+                                    }
+                                } else {
+                                    LazyColumn(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentPadding = PaddingValues(top = contentTopPadding, bottom = bottomPadding),
+                                    ) {
                                     itemsIndexed(
                                         tracks,
                                         key = { index, track -> "${track.provider}:${track.id}:$index" },
@@ -1070,7 +1117,7 @@ internal fun RemoteLibraryContent(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .padding(bottom = bottomPadding),
+                                        .padding(top = contentTopPadding, bottom = bottomPadding),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
@@ -1086,7 +1133,7 @@ internal fun RemoteLibraryContent(
                                     contentPadding = PaddingValues(
                                         start = 14.dp,
                                         end = 14.dp,
-                                        top = 14.dp,
+                                        top = contentTopPadding + 14.dp,
                                         bottom = bottomPadding,
                                     ),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1109,7 +1156,7 @@ internal fun RemoteLibraryContent(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .padding(bottom = bottomPadding),
+                                        .padding(top = contentTopPadding, bottom = bottomPadding),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
@@ -1121,7 +1168,7 @@ internal fun RemoteLibraryContent(
                             } else {
                                 LazyColumn(
                                     modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(bottom = bottomPadding),
+                                    contentPadding = PaddingValues(top = contentTopPadding, bottom = bottomPadding),
                                 ) {
                                     itemsIndexed(
                                         artists,
@@ -1148,7 +1195,7 @@ internal fun RemoteLibraryContent(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .padding(bottom = bottomPadding),
+                                        .padding(top = contentTopPadding, bottom = bottomPadding),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
@@ -1160,7 +1207,7 @@ internal fun RemoteLibraryContent(
                             } else {
                                 LazyColumn(
                                     modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(bottom = bottomPadding),
+                                    contentPadding = PaddingValues(top = contentTopPadding, bottom = bottomPadding),
                                 ) {
                                     itemsIndexed(
                                         playlists,
@@ -1266,6 +1313,42 @@ internal fun RemoteLibraryContent(
                             )
                         }
                     }
+                }
+            }
+        }
+        }
+
+        if (isSearchActive) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        translationY = headerTranslationY?.invoke() ?: 0f
+                    }
+                    .background(SonoraBg)
+                    .padding(top = topPadding),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onSizeChanged { if (it.height > 0) filterBarHeightPx = it.height.toFloat() },
+                ) {
+                    RemoteSearchFilterStrip(
+                        selectedTab = selectedSearchTab,
+                        onSelectTab = onSelectSearchTab,
+                        pageProgressProvider = if (pagerAttached) pagerSync.progressProvider else null,
+                    )
+                    HorizontalDivider(color = SonoraRowDivider, thickness = 0.5.dp)
+                }
+                if (isLoading && !allEmpty) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp),
+                        color = SonoraPrimary,
+                        trackColor = Color.Transparent,
+                    )
                 }
             }
         }
@@ -1582,7 +1665,7 @@ internal fun RemoteTrackRow(
         } else if (showIndex) {
             if (isCurrent && isPlaying) {
                 Box(
-                    modifier = Modifier.width(24.dp),
+                    modifier = Modifier.width(34.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(
@@ -1601,8 +1684,10 @@ internal fun RemoteTrackRow(
                     ),
                     color = if (isCurrent) SonoraPrimary else SonoraTextMuted,
                     textAlign = TextAlign.End,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier
-                        .width(24.dp)
+                        .width(34.dp)
                         .padding(end = 6.dp),
                 )
             }
@@ -1700,7 +1785,7 @@ internal fun RemoteTrackRow(
                     } else {
                         LocalAppStrings.current.addToFavoritesAction
                     },
-                    tint = if (isFavorite) SonoraDanger else SonoraTextMuted,
+                    tint = if (isFavorite) SonoraPrimary else SonoraTextMuted,
                     modifier = Modifier.size(16.dp),
                 )
             }
@@ -1782,7 +1867,7 @@ internal fun TrackRow(
         } else if (showIndex) {
             if (isCurrent && isPlaying) {
                 Box(
-                    modifier = Modifier.width(24.dp),
+                    modifier = Modifier.width(34.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(
@@ -1801,8 +1886,10 @@ internal fun TrackRow(
                     ),
                     color = if (isCurrent) SonoraPrimary else SonoraTextMuted,
                     textAlign = TextAlign.End,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier
-                        .width(24.dp)
+                        .width(34.dp)
                         .padding(end = 6.dp),
                 )
             }
@@ -1884,6 +1971,8 @@ internal fun MiniPlayer(
     progressProvider: () -> Float,
     artworkAlphaProvider: () -> Float = { 1f },
     onArtworkBoundsChanged: ((Rect) -> Unit)? = null,
+    isIsland: Boolean = false,
+    bottomNavInset: Boolean = false,
     isFavorite: Boolean = false,
     onToggleFavorite: (() -> Unit)? = null,
     onOpenNowPlaying: () -> Unit,
@@ -1980,12 +2069,16 @@ internal fun MiniPlayer(
             .graphicsLayer {
                 alpha = (1f - (currentOffsetY / (dismissDistancePx * 2f))).coerceIn(0.25f, 1f)
             },
-        shape = RoundedCornerShape(12.dp),
+        shape = if (isIsland) RoundedCornerShape(12.dp) else RectangleShape,
         color = SonoraPopover,
-        border = BorderStroke(1.dp, SonoraBorder),
-        shadowElevation = 14.dp,
+        border = if (isIsland) BorderStroke(1.dp, SonoraBorder) else null,
+        shadowElevation = if (isIsland) 14.dp else 0.dp,
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (bottomNavInset) Modifier.navigationBarsPadding() else Modifier),
+        ) {
             val trackBgColor = SonoraMuted
             val trackFillColor = SonoraProgressBar
             Canvas(
@@ -2067,7 +2160,7 @@ internal fun MiniPlayer(
                             } else {
                                 LocalAppStrings.current.addToFavoritesAction
                             },
-                            tint = if (isFavorite) SonoraDanger else SonoraTextMuted,
+                            tint = if (isFavorite) SonoraPrimary else SonoraTextMuted,
                             modifier = Modifier.size(16.dp),
                         )
                     }
@@ -2481,6 +2574,82 @@ private fun LikeDestinationOptionRow(
     }
 }
 
+
+@Composable
+internal fun AddRemoteTrackToPlaylistDialog(
+    track: RemoteTrack,
+    playlists: List<RemotePlaylist>,
+    onSelect: (RemotePlaylist) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    val filtered = remember(playlists) {
+        playlists.filterNot {
+            it.id == "VLLM" || it.id == "LM" || it.id == "FEmusic_liked_videos"
+        }
+    }
+    AlertDialog(
+        modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
+        onDismissRequest = onDismiss,
+        containerColor = SonoraPopover,
+        titleContentColor = SonoraTextPrimary,
+        textContentColor = SonoraTextSecondary,
+        shape = RoundedCornerShape(12.dp),
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = strings.addToPlaylistTitle,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "${track.title} — ${track.artist}",
+                    fontSize = 12.sp,
+                    color = SonoraTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (filtered.isEmpty()) {
+                    Text(
+                        text = strings.noPlaylistsYet,
+                        fontSize = 13.sp,
+                        color = SonoraTextSecondary,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
+                } else {
+                    filtered.forEach { playlist ->
+                        val countText = if (playlist.trackCount > 0u) {
+                            strings.formatTracksCount(playlist.trackCount.toInt())
+                        } else {
+                            playlist.subtitle.takeIf { it.isNotBlank() }
+                        }
+                        LikeDestinationOptionRow(
+                            title = playlist.title,
+                            subtitle = countText,
+                            selected = false,
+                            onClick = { onSelect(playlist) },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
+                Text(strings.closeAction, color = SonoraTextSecondary)
+            }
+        },
+    )
+}
 
 private val PROFILE_SPLIT_REGEX = Regex("\\s+")
 

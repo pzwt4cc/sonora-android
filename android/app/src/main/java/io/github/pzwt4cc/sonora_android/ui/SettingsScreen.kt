@@ -145,10 +145,11 @@ private const val KEY_TRACK_NUMBERS = "show_track_numbers"
 private const val KEY_COMPACT_LIST = "compact_track_list"
 private const val KEY_SHOW_LIST_COVERS = "show_list_covers"
 private const val KEY_SETTINGS_SCHEMA_VERSION = "settings_schema_version"
-private const val CURRENT_SETTINGS_SCHEMA_VERSION = 3
+private const val CURRENT_SETTINGS_SCHEMA_VERSION = 4
 private const val KEY_AMBIENT_BACKDROP = "ambient_backdrop"
 private const val KEY_DYNAMIC_ACCENT = "dynamic_accent"
 private const val KEY_SHOW_TIME_LEFT = "show_time_left"
+private const val KEY_PLAYER_BAR_ISLAND = "player_bar_island"
 private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
 private const val KEY_PAUSE_ON_NOISY = "pause_on_noisy"
 private const val KEY_GAPLESS_PLAYBACK = "gapless_playback"
@@ -201,6 +202,7 @@ internal val DEFAULT_LYRICS_PROVIDERS: List<String> = listOf(
     "LrcLib",
     "Kugou",
     "NetEase",
+    "Genius",
 )
 
 internal val DEFAULT_ROMANIZATION_SCRIPTS: Set<String> = setOf(
@@ -256,6 +258,7 @@ internal fun lyricsProviderLabel(provider: String, s3: Stage3Strings): String = 
     "LrcLib" -> s3.providerLrclib
     "Kugou" -> s3.providerKugou
     "NetEase" -> s3.providerNetease
+    "Genius" -> "Genius"
     else -> provider
 }
 
@@ -332,6 +335,7 @@ internal data class SonoraSettingsState(
     val ambientBackdrop: Boolean = true,
     val dynamicAccent: Boolean = true,
     val showTimeLeft: Boolean = false,
+    val playerBarIsland: Boolean = false,
     val keepScreenOn: Boolean = false,
     val pauseOnNoisy: Boolean = true,
     val gaplessPlayback: Boolean = true,
@@ -389,20 +393,25 @@ internal object SonoraPrefs {
         val schemaVersion = prefs.getInt(KEY_SETTINGS_SCHEMA_VERSION, 1)
         val upgradeV2 = schemaVersion < 2
         val upgradeV3 = schemaVersion < 3
+        val upgradeV4 = schemaVersion < 4
         val ambientBackdrop = if (upgradeV2) true else prefs.getBoolean(KEY_AMBIENT_BACKDROP, true)
         val dynamicAccent = if (upgradeV2) true else prefs.getBoolean(KEY_DYNAMIC_ACCENT, true)
         val rawEnabledLyrics = prefs.getStringSet(KEY_ENABLED_LYRICS_PROVIDERS, null)
-        val migratedEnabledLyrics = if (upgradeV3 && rawEnabledLyrics != null) {
-            normalizeEnabledProviders(rawEnabledLyrics + "Unison")
+        val migratedEnabledLyrics = if (rawEnabledLyrics != null && (upgradeV3 || upgradeV4)) {
+            val additions = buildSet {
+                if (upgradeV3) add("Unison")
+                if (upgradeV4) add("Genius")
+            }
+            normalizeEnabledProviders(rawEnabledLyrics + additions)
         } else {
             normalizeEnabledProviders(rawEnabledLyrics)
         }
-        if (hasExistingPrefs && (upgradeV2 || upgradeV3)) {
+        if (hasExistingPrefs && (upgradeV2 || upgradeV3 || upgradeV4)) {
             val editor = prefs.edit()
                 .putInt(KEY_SETTINGS_SCHEMA_VERSION, CURRENT_SETTINGS_SCHEMA_VERSION)
                 .putBoolean(KEY_AMBIENT_BACKDROP, ambientBackdrop)
                 .putBoolean(KEY_DYNAMIC_ACCENT, dynamicAccent)
-            if (upgradeV3 && rawEnabledLyrics != null) {
+            if (rawEnabledLyrics != null && (upgradeV3 || upgradeV4)) {
                 editor.putStringSet(KEY_ENABLED_LYRICS_PROVIDERS, migratedEnabledLyrics)
             }
             editor.apply()
@@ -415,6 +424,7 @@ internal object SonoraPrefs {
             ambientBackdrop = ambientBackdrop,
             dynamicAccent = dynamicAccent,
             showTimeLeft = prefs.getBoolean(KEY_SHOW_TIME_LEFT, false),
+            playerBarIsland = prefs.getBoolean(KEY_PLAYER_BAR_ISLAND, false),
             keepScreenOn = prefs.getBoolean(KEY_KEEP_SCREEN_ON, false),
             pauseOnNoisy = prefs.getBoolean(KEY_PAUSE_ON_NOISY, true),
             gaplessPlayback = prefs.getBoolean(KEY_GAPLESS_PLAYBACK, true),
@@ -468,6 +478,7 @@ internal object SonoraPrefs {
             .putBoolean(KEY_AMBIENT_BACKDROP, state.ambientBackdrop)
             .putBoolean(KEY_DYNAMIC_ACCENT, state.dynamicAccent)
             .putBoolean(KEY_SHOW_TIME_LEFT, state.showTimeLeft)
+            .putBoolean(KEY_PLAYER_BAR_ISLAND, state.playerBarIsland)
             .putBoolean(KEY_KEEP_SCREEN_ON, state.keepScreenOn)
             .putBoolean(KEY_PAUSE_ON_NOISY, state.pauseOnNoisy)
             .putBoolean(KEY_GAPLESS_PLAYBACK, state.gaplessPlayback)
@@ -1273,6 +1284,14 @@ internal fun SettingsScreen(
                         }
                         item(key = "player_bar") {
                         SettingsGroup(title = strings.playerBarGroup) {
+                            SettingsSwitchRow(
+                                title = strings.playerBarIsland,
+                                subtitle = strings.playerBarIslandSub,
+                                checked = settings.playerBarIsland,
+                                onCheckedChange = {
+                                    onSettingsChange(settings.copy(playerBarIsland = it))
+                                },
+                            )
                             SettingsSwitchRow(
                                 title = strings.showRemainingTime,
                                 subtitle = strings.showRemainingTimeSub,

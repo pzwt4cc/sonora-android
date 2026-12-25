@@ -9,6 +9,9 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -59,14 +62,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -74,6 +82,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import coil.compose.AsyncImage
 import io.github.pzwt4cc.sonora_android.R
 import io.github.pzwt4cc.sonora_android.data.LocalTrack
@@ -110,16 +119,44 @@ internal fun playlistCoverFile(coverPath: String?): File? {
     return file.takeIf { it.exists() && it.length() > 0L }
 }
 
+internal val LocalCoverViewerOrigin = staticCompositionLocalOf<((Rect, Dp) -> Unit)?> { null }
+
+@Composable
+internal fun Modifier.coverViewerClickable(
+    cornerDp: Dp,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+): Modifier {
+    if (!enabled) return this
+    val reportOrigin = LocalCoverViewerOrigin.current
+    var bounds by remember { mutableStateOf<Rect?>(null) }
+    return this
+        .onGloballyPositioned { coords -> bounds = coords.boundsInRoot() }
+        .clickable {
+            bounds?.let { reportOrigin?.invoke(it, cornerDp) }
+            onClick()
+        }
+}
+
 @Composable
 internal fun CoverViewerOverlay(
     imageModel: Any,
+    originBounds: Rect? = null,
+    originCornerDp: Dp = 8.dp,
     onDismiss: () -> Unit,
 ) {
     val strings = LocalAppStrings.current
     val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val progress = remember(imageModel) { Animatable(0f) }
+    var closing by remember(imageModel) { mutableStateOf(false) }
+    var targetBounds by remember(imageModel) { mutableStateOf<Rect?>(null) }
     var scale by remember(imageModel) { mutableFloatStateOf(1f) }
     var offset by remember(imageModel) { mutableStateOf(Offset.Zero) }
+    val originCornerPx = with(density) { originCornerDp.toPx() }
     val transformState = rememberTransformableState { zoomChange, panChange, _ ->
+        if (closing) return@rememberTransformableState
         val nextScale = (scale * zoomChange).coerceIn(1f, 4f)
         scale = nextScale
         offset = if (nextScale <= 1.01f) {
@@ -132,18 +169,40 @@ internal fun CoverViewerOverlay(
         }
     }
 
-    BackHandler(onBack = onDismiss)
+    LaunchedEffect(imageModel) {
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+        )
+    }
+
+    fun triggerDismiss() {
+        if (closing) return
+        closing = true
+        scope.launch {
+            progress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            )
+            onDismiss()
+        }
+    }
+
+    BackHandler(onBack = ::triggerDismiss)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.94f))
+            .graphicsLayer {
+                alpha = 1f
+            }
             .pointerInput(imageModel) {
                 detectTapGestures(
                     onTap = {
-                        if (scale <= 1.05f) onDismiss()
+                        if (scale <= 1.05f) triggerDismiss()
                     },
                     onDoubleTap = {
+                        if (closing) return@detectTapGestures
                         if (scale > 1.2f) {
                             scale = 1f
                             offset = Offset.Zero
@@ -155,6 +214,13 @@ internal fun CoverViewerOverlay(
             },
         contentAlignment = Alignment.Center,
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = progress.value }
+                .background(Color.Black.copy(alpha = 0.94f)),
+        )
+
         AsyncImage(
             model = imageModel,
             contentDescription = null,
@@ -162,12 +228,44 @@ internal fun CoverViewerOverlay(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
+                .onGloballyPositioned { coords ->
+                    val rect = coords.boundsInRoot()
+                    if (rect.width > 0f && rect.height > 0f) {
+                        targetBounds = rect
+                    }
+                }
                 .transformable(state = transformState)
                 .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    translationX = offset.x
-                    translationY = offset.y
+                    val p = progress.value
+                    val origin = originBounds
+                    val target = targetBounds
+                    val activeScale = lerp(1f, scale, p)
+                    val activeOx = offset.x * p
+                    val activeOy = offset.y * p
+                    if (origin != null && target != null && target.width > 0f && target.height > 0f) {
+                        val startScale = maxOf(
+                            origin.width / target.width,
+                            origin.height / target.height,
+                        ).coerceIn(0.05f, 1.5f)
+                        val curScale = lerp(startScale, 1f, p)
+                        val tx = lerp(origin.center.x - target.center.x, 0f, p)
+                        val ty = lerp(origin.center.y - target.center.y, 0f, p)
+                        val renderedCorner = lerp(originCornerPx, 0f, p)
+                        scaleX = curScale * activeScale
+                        scaleY = curScale * activeScale
+                        translationX = tx + activeOx
+                        translationY = ty + activeOy
+                        clip = renderedCorner > 0.5f
+                        shape = RoundedCornerShape((renderedCorner / curScale.coerceAtLeast(0.05f)).coerceAtLeast(0f))
+                        alpha = (p / 0.12f).coerceIn(0f, 1f)
+                    } else {
+                        val curScale = lerp(0.86f, 1f, p)
+                        scaleX = curScale * activeScale
+                        scaleY = curScale * activeScale
+                        translationX = activeOx
+                        translationY = activeOy
+                        alpha = p
+                    }
                 },
         )
 
@@ -178,10 +276,11 @@ internal fun CoverViewerOverlay(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .statusBarsPadding()
-                .padding(14.dp),
+                .padding(14.dp)
+                .graphicsLayer { alpha = progress.value },
         ) {
             IconButton(
-                onClick = onDismiss,
+                onClick = ::triggerDismiss,
                 modifier = Modifier.size(40.dp),
             ) {
                 Icon(
@@ -741,7 +840,7 @@ internal fun SongDetailView(
                             if (isFavorite) R.drawable.ic_sonora_heart_filled else R.drawable.ic_sonora_heart,
                         ),
                         contentDescription = null,
-                        tint = if (isFavorite) Color(0xFFEF4444) else SonoraTextSecondary,
+                        tint = if (isFavorite) SonoraPrimary else SonoraTextSecondary,
                         modifier = Modifier.size(20.dp),
                     )
                 }
@@ -782,7 +881,7 @@ internal fun SongDetailView(
                             .background(SonoraSurface)
                             .then(
                                 if (coverModel != null) {
-                                    Modifier.clickable { onCoverClick(coverModel) }
+                                    Modifier.coverViewerClickable(cornerDp = 14.dp) { onCoverClick(coverModel) }
                                 } else {
                                     Modifier
                                 },

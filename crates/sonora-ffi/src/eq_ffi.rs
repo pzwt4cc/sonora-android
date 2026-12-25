@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::SonoraError;
 use crate::equalizer::{
     Curve, Edit, EqualizerWriter, FREQUENCY_RANGE, Filter, FilterStage, GAIN_RANGE, Kind,
-    MAX_FILTERS, PREAMP_RANGE, Preamp, Preset, Response, Tone, Width, apo,
+    Limiter, MAX_FILTERS, PREAMP_RANGE, Preamp, Preset, Response, Tone, Width, apo,
 };
 use crate::spectrum::{Analyzer, Listening, Probe, Spectrum, Tap, Watch};
 
@@ -124,6 +124,7 @@ pub struct EqLoudnessInfo {
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct EqStateSnapshot {
     pub enabled: bool,
+    pub limiter: bool,
     pub advanced: bool,
     pub bass: f64,
     pub treble: f64,
@@ -310,6 +311,7 @@ impl StoredDeviceRule {
 #[serde(default)]
 struct StoredEqState {
     enabled: bool,
+    limiter: bool,
     advanced: bool,
     bass: f64,
     treble: f64,
@@ -378,6 +380,7 @@ impl EqStore {
         stored.settle();
         let curve = stored.profiles[stored.active_profile].curve();
         let mut writer = EqualizerWriter::new(stored.enabled, curve);
+        writer.set_limiter(stored.limiter);
         writer.set_tone(Tone::new(stored.bass, stored.treble), Edit::Replace);
         Self {
             data_dir: data_dir.filter(|d| !d.is_empty()).map(PathBuf::from),
@@ -403,6 +406,7 @@ impl EqStore {
                 self.writer.set_curve(curve, Edit::Replace);
                 self.writer
                     .set_tone(Tone::new(stored.bass, stored.treble), Edit::Replace);
+                self.writer.set_limiter(stored.limiter);
                 self.writer.set_enabled(stored.enabled);
                 self.advanced = stored.advanced;
                 self.profiles = stored.profiles;
@@ -425,6 +429,7 @@ impl EqStore {
         };
         let state = StoredEqState {
             enabled: self.writer.enabled(),
+            limiter: self.writer.limiter(),
             advanced: self.advanced,
             bass: self.writer.tone().bass(),
             treble: self.writer.tone().treble(),
@@ -634,6 +639,12 @@ impl EqStore {
         {
             self.load_rule_sound(&rule, false);
         }
+        self.persist();
+        self.snapshot()
+    }
+
+    fn set_limiter(&mut self, enabled: bool) -> EqStateSnapshot {
+        self.writer.set_limiter(enabled);
         self.persist();
         self.snapshot()
     }
@@ -1054,6 +1065,7 @@ impl EqStore {
             .collect();
         EqStateSnapshot {
             enabled: self.writer.enabled(),
+            limiter: self.writer.limiter(),
             advanced: self.advanced,
             bass: tone.bass(),
             treble: tone.treble(),
@@ -1270,6 +1282,7 @@ fn record_meter(meter: &AtomicU32, sample: f32) {
 
 struct AudioPipeline {
     stage: FilterStage,
+    limiter: Limiter,
     probe: Probe,
     tap: Tap,
     meter: Arc<AtomicU32>,
@@ -1306,6 +1319,7 @@ struct AudioPipeline {
 impl AudioPipeline {
     fn configure(&mut self, sample_rate: u32, channels: u16) {
         self.stage.set_format(sample_rate, channels);
+        self.limiter.set_format(sample_rate, channels);
         self.probe.format(sample_rate, channels);
         self.tap.format(sample_rate, channels);
         if sample_rate > 0 {
@@ -1320,6 +1334,7 @@ impl AudioPipeline {
 
     fn reset(&mut self) {
         self.stage.reset();
+        self.limiter.reset();
         self.norm_current = self.norm_target;
         self.norm_frames_left = 0;
         self.vol_current = self.vol_target;
@@ -1402,6 +1417,7 @@ impl AudioPipeline {
         }
 
         self.stage.begin();
+        self.limiter.set(self.stage.limiting());
         self.sync_norm();
         if self.norm_frames_left > 0 {
             self.norm_current += self.norm_step;
@@ -1449,7 +1465,8 @@ impl AudioPipeline {
         if self.probing {
             self.probe.hear(ch, normalized);
         }
-        let out = self.stage.process(channel, normalized);
+        let equalized = self.stage.process(channel, normalized);
+        let out = self.limiter.process(channel, equalized);
         if self.metering {
             record_meter(&self.meter, out);
         }
@@ -1532,6 +1549,7 @@ fn runtime(data_dir: &str) -> &'static EqRuntime {
         let active_lock = Arc::new(Mutex::new(()));
         let pipeline = AudioPipeline {
             stage: FilterStage::new(reader),
+            limiter: Limiter::new(),
             probe: analyzer.probe(),
             tap: spectrum.attach(),
             meter: meter.clone(),
@@ -1952,6 +1970,19 @@ pub(crate) fn eq_delete_profile_impl(data_dir: &str, index: u32) -> EqStateSnaps
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         store.delete_profile(index as usize)
+    };
+    settle_monitor(rt);
+    snap
+}
+
+pub(crate) fn eq_set_limiter_impl(data_dir: &str, enabled: bool) -> EqStateSnapshot {
+    let rt = runtime(data_dir);
+    let snap = {
+        let mut store = rt
+            .store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        store.set_limiter(enabled)
     };
     settle_monitor(rt);
     snap
@@ -2503,6 +2534,7 @@ mod tests {
         let norm = loudness.gain();
         let mut pipeline = AudioPipeline {
             stage: FilterStage::new(store.writer.reader()),
+            limiter: Limiter::new(),
             probe: analyzer.probe(),
             tap: spectrum.attach(),
             meter,
@@ -2787,6 +2819,7 @@ mod tests {
         let meter = Arc::new(AtomicU32::new(0));
         let mut pipeline = AudioPipeline {
             stage: FilterStage::new(store.writer.reader()),
+            limiter: Limiter::new(),
             probe: analyzer.probe(),
             tap: spectrum.attach(),
             meter: meter.clone(),

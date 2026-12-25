@@ -388,6 +388,11 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                 } else {
                     null
                 },
+                onCoverLongClick = when {
+                    activeRemote != null -> ({ state.remoteTrackForMenu = activeRemote })
+                    localTrack != null -> ({ state.trackForPlaylistDialog = localTrack })
+                    else -> null
+                },
                 onArtistClick = if (!isRadio && current.artist.isNotBlank() && current.artist != "Unknown Artist") {
                     {
                         state.showNowPlaying = false
@@ -546,7 +551,12 @@ internal fun SonoraOverlays(state: SonoraAppState) {
     if (coverModel != null) {
         CoverViewerOverlay(
             imageModel = coverModel,
-            onDismiss = { state.coverViewerModel = null },
+            originBounds = state.coverViewerOriginBounds,
+            originCornerDp = state.coverViewerOriginCornerDp,
+            onDismiss = {
+                state.coverViewerModel = null
+                state.coverViewerOriginBounds = null
+            },
         )
     }
 }

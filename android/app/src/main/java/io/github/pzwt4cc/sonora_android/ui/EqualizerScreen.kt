@@ -144,6 +144,7 @@ import uniffi.sonora_ffi.eqSelectPreset
 import uniffi.sonora_ffi.eqSelectProfile
 import uniffi.sonora_ffi.eqSetAdvanced
 import uniffi.sonora_ffi.eqSetEnabled
+import uniffi.sonora_ffi.eqSetLimiter
 import uniffi.sonora_ffi.eqSetPreamp
 import uniffi.sonora_ffi.eqSetTone
 import uniffi.sonora_ffi.eqUndo
@@ -770,6 +771,9 @@ internal fun EqualizerScreen(
                             },
                             onEditManualNumber = {
                                 numberEditTarget = NumberEditTarget.Preamp(current.manualPreampDb)
+                            },
+                            onToggleLimiter = { enabled ->
+                                runAsync { eqSetLimiter(dataDir, enabled) }
                             },
                         )
 
@@ -1763,6 +1767,7 @@ private fun PreampSection(
     onSetAuto: (Boolean) -> Unit,
     onDragManual: (Double) -> Unit,
     onEditManualNumber: () -> Unit,
+    onToggleLimiter: (Boolean) -> Unit,
 ) {
     var localDb by remember { mutableFloatStateOf(state.manualPreampDb.toFloat()) }
     var dragging by remember { mutableStateOf(false) }
@@ -1872,6 +1877,34 @@ private fun PreampSection(
                         )
                     }
                 }
+            }
+
+            HorizontalDivider(color = SonoraRowDivider, thickness = 0.5.dp)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = eqStrings.limiter,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = SonoraTextPrimary,
+                    )
+                    Text(
+                        text = eqStrings.limiterDetail,
+                        fontSize = 12.sp,
+                        color = SonoraTextSecondary,
+                        lineHeight = 16.sp,
+                    )
+                }
+                Switch(
+                    checked = state.limiter,
+                    onCheckedChange = onToggleLimiter,
+                    colors = eqSwitchColors(),
+                )
             }
         }
     }

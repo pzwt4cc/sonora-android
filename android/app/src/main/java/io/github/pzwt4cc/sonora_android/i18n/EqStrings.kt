@@ -75,6 +75,8 @@ internal data class EqStrings(
     val normalisationTitle: String,
     val normalisationDetail: String,
     val notConnected: String,
+    val limiter: String = "Limiter",
+    val limiterDetail: String = "Turns peaks over full scale down instead of letting them clip, so a boost plays without lowering the preamp. Works while the equalizer is on.",
 ) {
     fun presetName(id: String): String = when (id) {
         "flat" -> presetFlat
@@ -1276,6 +1278,8 @@ private val eq_ru = EqStrings(
     normalisationTitle = "Нормализация громкости",
     normalisationDetail = "Держит треки на одинаковой громкости",
     notConnected = "Не подключено",
+    limiter = "Лимитер",
+    limiterDetail = "Приглушает пики выше полной шкалы вместо того, чтобы обрезать их, поэтому усиление звучит без понижения предусиления. Работает, пока эквалайзер включён.",
 )
 
 private val eq_sq = EqStrings(

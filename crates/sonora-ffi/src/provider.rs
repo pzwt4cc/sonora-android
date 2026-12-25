@@ -1388,6 +1388,292 @@ pub(crate) fn add_track_to_remote_playlist_impl(
     }
 }
 
+fn find_youtube_set_video_id(root: &Value, video_id: &str) -> Option<String> {
+    let mut renderers = Vec::new();
+    collect_objects_by_key(root, "musicResponsiveListItemRenderer", &mut renderers);
+    for renderer in renderers {
+        if renderer.pointer("/playlistItemData/videoId").and_then(Value::as_str) != Some(video_id) {
+            continue;
+        }
+        if let Some(id) = renderer
+            .pointer("/playlistItemData/playlistSetVideoId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(id.to_string());
+        }
+        let mut endpoints = Vec::new();
+        collect_objects_by_key(renderer, "playlistEditEndpoint", &mut endpoints);
+        for ep in endpoints {
+            if let Some(actions) = ep.get("actions").and_then(Value::as_array) {
+                for action in actions {
+                    if action.get("action").and_then(Value::as_str) == Some("ACTION_REMOVE_VIDEO")
+                        && action
+                            .get("removedVideoId")
+                            .and_then(Value::as_str)
+                            .is_none_or(|id| id == video_id)
+                        && let Some(set_id) = action
+                            .get("setVideoId")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty())
+                    {
+                        return Some(set_id.to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn youtube_find_playlist_set_video_id(
+    client: &reqwest::blocking::Client,
+    cookies: &str,
+    authuser: usize,
+    page_id: Option<&str>,
+    playlist_id: &str,
+    video_id: &str,
+) -> Result<Option<String>, SonoraError> {
+    let browse_id = if playlist_id.starts_with("VL")
+        || playlist_id.starts_with("FE")
+        || playlist_id.starts_with("MP")
+    {
+        playlist_id.to_string()
+    } else {
+        format!("VL{playlist_id}")
+    };
+    let mut body = youtube_post(
+        client,
+        YT_BROWSE_URL,
+        cookies,
+        authuser,
+        page_id,
+        json!({ "browseId": browse_id }),
+    )?;
+    for _ in 0..25 {
+        if let Some(set_id) = find_youtube_set_video_id(&body, video_id) {
+            return Ok(Some(set_id));
+        }
+        let Some(token) = find_youtube_continuation(&body) else {
+            break;
+        };
+        body = youtube_post(
+            client,
+            YT_BROWSE_URL,
+            cookies,
+            authuser,
+            page_id,
+            json!({ "continuation": token }),
+        )?;
+    }
+    Ok(None)
+}
+
+fn subsonic_matching_song_indices(entries: Option<&Value>, track_id: &str) -> Vec<usize> {
+    entries
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .enumerate()
+                .filter_map(|(idx, entry)| {
+                    (json_id(entry.get("id")?).as_deref() == Some(track_id)).then_some(idx)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn jellyfin_matching_entry_ids(items: Option<&Value>, track_id: &str) -> Vec<String> {
+    items
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    if item.get("Id").and_then(Value::as_str) != Some(track_id) {
+                        return None;
+                    }
+                    item.get("PlaylistItemId")
+                        .or_else(|| item.get("Id"))
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn plex_matching_playlist_item_ids(body: &Value, track_id: &str) -> Vec<String> {
+    body.pointer("/MediaContainer/Metadata")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    if json_id(item.get("ratingKey")?).as_deref() != Some(track_id) {
+                        return None;
+                    }
+                    json_id(item.get("playlistItemID")?)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub(crate) fn remove_track_from_remote_playlist_impl(
+    data_dir: &str,
+    provider: &str,
+    playlist_id: &str,
+    track_id: &str,
+) -> Result<(), SonoraError> {
+    let pid = playlist_id.trim();
+    let tid = track_id.trim();
+    if pid.is_empty() || tid.is_empty() {
+        return Err(SonoraError::Parse {
+            reason: "empty playlist or track id".to_string(),
+        });
+    }
+    let Some(session) = load_session(data_dir, provider) else {
+        return Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        });
+    };
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    match (provider, session) {
+        ("youtube", StoredSession::Youtube { guest: true, .. }) => Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        }),
+        ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
+            let clean_pid = pid.trim_start_matches("VL");
+            let Some(set_video_id) = youtube_find_playlist_set_video_id(
+                client,
+                &cookies,
+                authuser,
+                page_id.as_deref(),
+                clean_pid,
+                tid,
+            )?
+            else {
+                return Err(SonoraError::Network {
+                    reason: "YouTube Music track not found in playlist (missing setVideoId)".to_string(),
+                });
+            };
+            let body = youtube_post(
+                client,
+                YT_EDIT_PLAYLIST_URL,
+                &cookies,
+                authuser,
+                page_id.as_deref(),
+                json!({
+                    "playlistId": clean_pid,
+                    "actions": [{
+                        "action": "ACTION_REMOVE_VIDEO",
+                        "removedVideoId": tid,
+                        "setVideoId": set_video_id,
+                    }],
+                }),
+            )?;
+            check_youtube_edit_playlist_status(&body)
+        }
+        ("deezer", StoredSession::Deezer { arl }) => {
+            let gw = deezer_gw_session(client, &arl)?;
+            deezer_gw_call(
+                client,
+                &gw,
+                "playlist.deleteSongs",
+                json!({ "playlist_id": pid, "songs": [[tid, 0]] }),
+            )?;
+            Ok(())
+        }
+        (
+            "tidal",
+            StoredSession::Tidal {
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            },
+        ) => {
+            let (token, _, cc) = tidal_valid_token(
+                client,
+                data_dir,
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            )?;
+            tidal_remove_track_from_playlist(client, &token, &cc, pid, tid)
+        }
+        (
+            "subsonic",
+            StoredSession::Subsonic {
+                server,
+                username,
+                token,
+                salt,
+                ..
+            },
+        ) => {
+            let body = subsonic_get_json(
+                client,
+                &server,
+                "getPlaylist.view",
+                &username,
+                &token,
+                &salt,
+                &[("id", pid)],
+            )?;
+            let indices = subsonic_matching_song_indices(
+                body.pointer("/subsonic-response/playlist/entry"),
+                tid,
+            );
+            if indices.is_empty() {
+                return Ok(());
+            }
+            let idx_strings: Vec<String> = indices.into_iter().map(|i| i.to_string()).collect();
+            let mut query: Vec<(&str, &str)> = Vec::with_capacity(1 + idx_strings.len());
+            query.push(("playlistId", pid));
+            for s in &idx_strings {
+                query.push(("songIndexToRemove", s.as_str()));
+            }
+            let resp = subsonic_get_json(
+                client,
+                &server,
+                "updatePlaylist.view",
+                &username,
+                &token,
+                &salt,
+                &query,
+            )?;
+            check_subsonic_response(&resp)
+        }
+        (
+            "jellyfin",
+            StoredSession::Jellyfin {
+                server,
+                user_id,
+                token,
+                device_id,
+                ..
+            },
+        ) => jellyfin_remove_track_from_playlist(
+            client, &server, &user_id, &token, &device_id, pid, tid,
+        ),
+        ("plex", StoredSession::Plex { token, .. }) => {
+            plex_remove_track_from_playlist(client, data_dir, &token, pid, tid)
+        }
+        ("soundcloud", StoredSession::SoundCloud { .. }) => {
+            crate::soundcloud::soundcloud_remove_track_from_playlist(data_dir, pid, tid)
+        }
+        _ => Err(SonoraError::UnsupportedProvider {
+            provider: provider.to_string(),
+        }),
+    }
+}
+
 // ---------- YouTube Music ----------
 
 fn youtube_sapisid_hash_for_origin(cookies: &str, stamp: i64, origin: &str) -> Option<String> {
@@ -4689,6 +4975,104 @@ fn tidal_add_track_to_playlist(
     Ok(())
 }
 
+fn tidal_playlist_etag(
+    client: &reqwest::blocking::Client,
+    token: &str,
+    playlist_id: &str,
+) -> Result<Option<String>, SonoraError> {
+    let head_resp = client
+        .get(format!("{TIDAL_API}/playlists/{playlist_id}"))
+        .bearer_auth(token)
+        .send()
+        .map_err(|e| SonoraError::Network {
+            reason: format!("TIDAL playlist read failed: {e}"),
+        })?;
+    if head_resp.status().as_u16() == 401 {
+        return Err(SonoraError::AuthExpired {
+            reason: "TIDAL token unauthorized".to_string(),
+        });
+    }
+    Ok(head_resp
+        .headers()
+        .get(reqwest::header::ETAG)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string))
+}
+
+fn tidal_remove_track_from_playlist(
+    client: &reqwest::blocking::Client,
+    token: &str,
+    country_code: &str,
+    playlist_id: &str,
+    track_id: &str,
+) -> Result<(), SonoraError> {
+    let mut matching_indices = Vec::new();
+    let mut offset = 0usize;
+    loop {
+        let offset_str = offset.to_string();
+        let body = tidal_get_json(
+            client,
+            token,
+            &format!("/playlists/{playlist_id}/items"),
+            &[
+                ("countryCode", country_code),
+                ("limit", "100"),
+                ("offset", &offset_str),
+            ],
+        )?;
+        let Some(items) = body.get("items").and_then(Value::as_array) else {
+            break;
+        };
+        if items.is_empty() {
+            break;
+        }
+        for (idx, item) in items.iter().enumerate() {
+            let id = item
+                .get("item")
+                .and_then(|inner| inner.get("id"))
+                .or_else(|| item.get("id"))
+                .and_then(json_id);
+            if id.as_deref() == Some(track_id) {
+                matching_indices.push(offset + idx);
+            }
+        }
+        offset += items.len();
+        let total = body
+            .get("totalNumberOfItems")
+            .and_then(Value::as_u64)
+            .map(|n| n as usize);
+        if total.is_some_and(|t| offset >= t) || items.len() < 100 {
+            break;
+        }
+    }
+    // Remove highest index first so earlier positions stay valid.
+    matching_indices.sort_unstable_by(|a, b| b.cmp(a));
+    for idx in matching_indices {
+        let etag = tidal_playlist_etag(client, token, playlist_id)?;
+        let mut req = client
+            .delete(format!("{TIDAL_API}/playlists/{playlist_id}/items/{idx}"))
+            .bearer_auth(token);
+        if let Some(etag) = etag {
+            req = req.header("If-None-Match", etag);
+        }
+        let resp = req.send().map_err(|e| SonoraError::Network {
+            reason: format!("TIDAL playlist remove failed: {e}"),
+        })?;
+        let status = resp.status();
+        if status.as_u16() == 401 {
+            return Err(SonoraError::AuthExpired {
+                reason: "TIDAL token unauthorized".to_string(),
+            });
+        }
+        if !status.is_success() {
+            return Err(SonoraError::Network {
+                reason: format!("TIDAL returned {status}"),
+            });
+        }
+    }
+    Ok(())
+}
+
 fn tidal_get_json(
     client: &reqwest::blocking::Client,
     token: &str,
@@ -5839,6 +6223,52 @@ fn jellyfin_add_track_to_playlist(
     Ok(())
 }
 
+fn jellyfin_remove_track_from_playlist(
+    client: &reqwest::blocking::Client,
+    server: &str,
+    user_id: &str,
+    token: &str,
+    device_id: &str,
+    playlist_id: &str,
+    track_id: &str,
+) -> Result<(), SonoraError> {
+    let body = jellyfin_get_json(
+        client,
+        server,
+        &format!("/Playlists/{playlist_id}/Items"),
+        token,
+        device_id,
+        &[("UserId", user_id), ("Limit", "500")],
+    )?;
+    let entry_ids = jellyfin_matching_entry_ids(body.get("Items"), track_id);
+    if entry_ids.is_empty() {
+        return Ok(());
+    }
+    let auth_header = format!("{}, Token=\"{token}\"", jellyfin_auth_header(device_id));
+    let joined = entry_ids.join(",");
+    let resp = client
+        .delete(format!("{server}/Playlists/{playlist_id}/Items"))
+        .query(&[("entryIds", joined.as_str())])
+        .header("Authorization", &auth_header)
+        .header("X-Emby-Authorization", &auth_header)
+        .send()
+        .map_err(|e| SonoraError::Network {
+            reason: format!("Jellyfin playlist remove failed: {e}"),
+        })?;
+    let status = resp.status();
+    if status.as_u16() == 401 {
+        return Err(SonoraError::AuthExpired {
+            reason: "Jellyfin token unauthorized".to_string(),
+        });
+    }
+    if !status.is_success() {
+        return Err(SonoraError::Network {
+            reason: format!("Jellyfin returned {status}"),
+        });
+    }
+    Ok(())
+}
+
 fn jellyfin_favorite_ids(
     client: &reqwest::blocking::Client,
     server: &str,
@@ -6453,6 +6883,46 @@ fn plex_add_track_to_playlist(
         return Err(SonoraError::Network {
             reason: format!("Plex returned {status}"),
         });
+    }
+    Ok(())
+}
+
+fn plex_remove_track_from_playlist(
+    client: &reqwest::blocking::Client,
+    data_dir: &str,
+    token: &str,
+    playlist_id: &str,
+    track_id: &str,
+) -> Result<(), SonoraError> {
+    let (uri, srv_token, _) = plex_resolve_music_section(client, data_dir, token)?;
+    let body = plex_get_json(
+        client,
+        &uri,
+        &srv_token,
+        &format!("/playlists/{playlist_id}/items"),
+        &[],
+    )?;
+    let item_ids = plex_matching_playlist_item_ids(&body, track_id);
+    for item_id in item_ids {
+        let resp = client
+            .delete(format!("{uri}/playlists/{playlist_id}/items/{item_id}"))
+            .header("Accept", "application/json")
+            .header("X-Plex-Token", &srv_token)
+            .send()
+            .map_err(|e| SonoraError::Network {
+                reason: format!("Plex playlist remove failed: {e}"),
+            })?;
+        let status = resp.status();
+        if status.as_u16() == 401 {
+            return Err(SonoraError::AuthExpired {
+                reason: "Plex token unauthorized".to_string(),
+            });
+        }
+        if !status.is_success() {
+            return Err(SonoraError::Network {
+                reason: format!("Plex returned {status}"),
+            });
+        }
     }
     Ok(())
 }
@@ -8824,6 +9294,79 @@ pub(crate) fn delete_server_smart_playlist_impl(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_youtube_set_video_id_from_item_data_and_menu() {
+        let direct = json!({
+            "contents": [{
+                "musicResponsiveListItemRenderer": {
+                    "playlistItemData": {
+                        "videoId": "vid1",
+                        "playlistSetVideoId": "set1"
+                    }
+                }
+            }]
+        });
+        assert_eq!(find_youtube_set_video_id(&direct, "vid1").as_deref(), Some("set1"));
+        assert_eq!(find_youtube_set_video_id(&direct, "other"), None);
+
+        let fallback = json!({
+            "contents": [{
+                "musicResponsiveListItemRenderer": {
+                    "playlistItemData": { "videoId": "vid2" },
+                    "menu": {
+                        "menuRenderer": {
+                            "items": [{
+                                "menuServiceItemRenderer": {
+                                    "serviceEndpoint": {
+                                        "playlistEditEndpoint": {
+                                            "actions": [{
+                                                "action": "ACTION_REMOVE_VIDEO",
+                                                "removedVideoId": "vid2",
+                                                "setVideoId": "set2"
+                                            }]
+                                        }
+                                    }
+                                }
+                            }]
+                        }
+                    }
+                }
+            }]
+        });
+        assert_eq!(find_youtube_set_video_id(&fallback, "vid2").as_deref(), Some("set2"));
+    }
+
+    #[test]
+    fn matches_playlist_removal_ids_for_self_hosted_providers() {
+        let subsonic = json!([
+            { "id": "a" },
+            { "id": 42 },
+            { "id": "42" }
+        ]);
+        assert_eq!(subsonic_matching_song_indices(Some(&subsonic), "42"), vec![1, 2]);
+        assert!(subsonic_matching_song_indices(Some(&subsonic), "missing").is_empty());
+
+        let jellyfin = json!([
+            { "Id": "t1", "PlaylistItemId": "entry-1" },
+            { "Id": "t2" },
+            { "Id": "t1", "PlaylistItemId": "entry-2" }
+        ]);
+        assert_eq!(jellyfin_matching_entry_ids(Some(&jellyfin), "t1"), vec!["entry-1", "entry-2"]);
+        assert_eq!(jellyfin_matching_entry_ids(Some(&jellyfin), "t2"), vec!["t2"]);
+
+        let plex = json!({
+            "MediaContainer": {
+                "Metadata": [
+                    { "ratingKey": 100, "playlistItemID": 7 },
+                    { "ratingKey": "200", "playlistItemID": "8" }
+                ]
+            }
+        });
+        assert_eq!(plex_matching_playlist_item_ids(&plex, "100"), vec!["7"]);
+        assert_eq!(plex_matching_playlist_item_ids(&plex, "200"), vec!["8"]);
+        assert!(plex_matching_playlist_item_ids(&plex, "999").is_empty());
+    }
 
     #[test]
     fn youtube_sapisidhash_is_deterministic() {

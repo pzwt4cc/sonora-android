@@ -60,6 +60,16 @@ const NETEASE_SEARCH: &str = "https://music.163.com/api/search/get";
 const NETEASE_LYRIC: &str = "https://music.163.com/api/song/lyric/v1";
 const NETEASE_CANDIDATES: usize = 3;
 
+const GENIUS_NAME: &str = "Genius";
+const GENIUS_SEARCH: &str = "https://genius.com/api/search/song";
+const GENIUS_SITE: &str = "https://genius.com";
+const GENIUS_CANDIDATES: usize = 3;
+const GENIUS_PAGE_SIZE: &str = "8";
+const GENIUS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+const GENIUS_PAYLOAD: &str = "JSON.parse('";
+const GENIUS_BODY: &str = "class=\"rg_embed_body\"";
+const GENIUS_REFERENCE_REACH: usize = 32;
+
 const YT_SEARCH_URL: &str =
     "https://music.youtube.com/youtubei/v1/search?prettyPrint=false&alt=json";
 const YT_NEXT_URL: &str = "https://music.youtube.com/youtubei/v1/next?prettyPrint=false&alt=json";
@@ -103,6 +113,7 @@ const DEFAULT_PROVIDERS: &[&str] = &[
     "LrcLib",
     "Kugou",
     "NetEase",
+    "Genius",
 ];
 
 #[derive(uniffi::Record, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -525,6 +536,7 @@ fn fetch_provider(name: &'static str, query: &Query<'_>) -> Vec<Hit> {
         "LrcLib" => fetch_lrclib(query),
         "Kugou" => fetch_kugou(query),
         "NetEase" => fetch_netease(query),
+        "Genius" => fetch_genius(query),
         _ => Vec::new(),
     }
 }
@@ -1793,7 +1805,15 @@ fn query_lrcred_endpoint(
         return Vec::new();
     }
     resp.json::<LrcRedFound>()
-        .map(|f| f.results)
+        .map(|f| {
+            f.results
+                .into_iter()
+                .filter(|m| {
+                    let dur = (m.duration > 0).then_some(m.duration);
+                    matched_meta(query, &m.track_name, &m.artist_name, dur)
+                })
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -1812,6 +1832,340 @@ struct LrcLibItem {
     synced_lyrics: Option<String>,
     #[serde(default)]
     instrumental: bool,
+}
+
+
+#[derive(Deserialize)]
+struct GeniusSearchAnswer {
+    response: Option<GeniusSearchResult>,
+}
+
+#[derive(Deserialize)]
+struct GeniusSearchResult {
+    #[serde(default)]
+    sections: Vec<GeniusSection>,
+}
+
+#[derive(Deserialize)]
+struct GeniusSection {
+    #[serde(default)]
+    hits: Vec<GeniusHitItem>,
+}
+
+#[derive(Deserialize)]
+struct GeniusHitItem {
+    #[serde(default, rename = "type")]
+    kind: String,
+    result: Option<GeniusSong>,
+}
+
+#[derive(Deserialize)]
+struct GeniusSong {
+    #[serde(default)]
+    id: u64,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    primary_artist_names: String,
+    #[serde(default)]
+    artist_names: String,
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    instrumental: bool,
+}
+
+impl GeniusSong {
+    fn artist(&self) -> &str {
+        if self.primary_artist_names.is_empty() {
+            &self.artist_names
+        } else {
+            &self.primary_artist_names
+        }
+    }
+
+    fn matches(&self, query: &Query<'_>) -> bool {
+        self.path.starts_with('/')
+            && !self.path.starts_with("//")
+            && matched_meta(query, &self.title, self.artist(), None)
+    }
+}
+
+fn fetch_genius(query: &Query<'_>) -> Vec<Hit> {
+    let Some(client) = http_client() else {
+        return Vec::new();
+    };
+    let wanted = format!("{} {}", query.title, query.artist);
+    let Ok(resp) = client
+        .get(GENIUS_SEARCH)
+        .query(&[("q", wanted.as_str()), ("per_page", GENIUS_PAGE_SIZE)])
+        .header("User-Agent", USER_AGENT)
+        .header("Accept", "application/json")
+        .timeout(GENIUS_TIMEOUT)
+        .send()
+    else {
+        return Vec::new();
+    };
+    if !resp.status().is_success() {
+        return Vec::new();
+    }
+    let Ok(answer) = resp.json::<GeniusSearchAnswer>() else {
+        return Vec::new();
+    };
+    let songs = answer
+        .response
+        .map(|r| r.sections)
+        .unwrap_or_default()
+        .into_iter()
+        .flat_map(|s| s.hits)
+        .filter(|h| h.kind == "song")
+        .filter_map(|h| h.result);
+
+    let mut picked: Vec<GeniusSong> = Vec::new();
+    for song in songs.filter(|s| s.matches(query)) {
+        if picked.len() >= GENIUS_CANDIDATES || picked.iter().any(|o| o.path == song.path) {
+            continue;
+        }
+        picked.push(song);
+    }
+
+    let mut hits = Vec::new();
+    for song in picked {
+        if song.instrumental {
+            if let Some(hit) = genius_hit(&song, None) {
+                hits.push(hit);
+            }
+            continue;
+        }
+        if song.id == 0 {
+            continue;
+        }
+        let url = format!("{GENIUS_SITE}/songs/{}/embed.js", song.id);
+        let Ok(resp) = client
+            .get(&url)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "text/javascript")
+            .timeout(GENIUS_TIMEOUT)
+            .send()
+        else {
+            continue;
+        };
+        if !resp.status().is_success() {
+            continue;
+        }
+        let Ok(script) = resp.text() else {
+            continue;
+        };
+        if let Some(body) = genius_embed_lyrics(&script)
+            && let Some(hit) = genius_hit(&song, Some(&body))
+        {
+            hits.push(hit);
+        }
+    }
+    hits
+}
+
+fn genius_hit(song: &GeniusSong, text: Option<&str>) -> Option<Hit> {
+    let labelled = text.is_some_and(only_instrumental);
+    let quiet = song.instrumental || labelled;
+    let lines = if quiet {
+        Vec::new()
+    } else {
+        parse_plain(text?)
+    };
+    if lines.is_empty() && !quiet {
+        return None;
+    }
+    Some(Hit {
+        source: GENIUS_NAME,
+        trust: 0,
+        lines,
+        is_synced: false,
+        instrumental: quiet,
+        title: song.title.clone(),
+        artist: song.artist().to_owned(),
+        album: None,
+        duration_secs: None,
+        credit_name: Some(GENIUS_NAME.to_owned()),
+        credit_url: Some(format!("{GENIUS_SITE}{}", song.path)),
+    })
+}
+
+fn genius_embed_lyrics(script: &str) -> Option<String> {
+    let markup = genius_embed_markup(script)?;
+    let text = genius_html_text(genius_embed_body(&markup)?);
+    (!text.is_empty()).then_some(text)
+}
+
+fn genius_embed_markup(script: &str) -> Option<String> {
+    let start = script.find(GENIUS_PAYLOAD)? + GENIUS_PAYLOAD.len();
+    let mut json = String::new();
+    let mut chars = script[start..].chars();
+    loop {
+        match chars.next()? {
+            '\'' => break,
+            '\\' => json.push(match chars.next()? {
+                'n' => '\n',
+                'r' => '\r',
+                't' => '\t',
+                'b' => '\u{8}',
+                'f' => '\u{c}',
+                'v' => '\u{b}',
+                '0' => '\0',
+                'x' => genius_hex_char(&mut chars, 2)?,
+                'u' => genius_hex_char(&mut chars, 4)?,
+                other => other,
+            }),
+            letter => json.push(letter),
+        }
+    }
+    serde_json::from_str(&json).ok()
+}
+
+fn genius_embed_body(markup: &str) -> Option<&str> {
+    let class = markup.find(GENIUS_BODY)?;
+    let start = class + markup[class..].find('>')? + 1;
+    let mut depth = 1;
+    let mut at = start;
+    while let Some(offset) = markup[at..].find('<') {
+        let lt = at + offset;
+        let tag = &markup[lt + 1..];
+        if tag.starts_with("/div") {
+            depth -= 1;
+            if depth == 0 {
+                return Some(&markup[start..lt]);
+            }
+        } else if tag.starts_with("div") {
+            depth += 1;
+        }
+        at = lt + 1;
+    }
+    None
+}
+
+fn genius_html_text(body: &str) -> String {
+    let mut flat = String::with_capacity(body.len());
+    let mut rest = body;
+    while let Some(lt) = rest.find('<') {
+        genius_append_words(&mut flat, &rest[..lt]);
+        let Some(gt) = rest[lt..].find('>') else {
+            break;
+        };
+        let tag = rest[lt + 1..lt + gt].trim_start();
+        let closing = tag.starts_with('/');
+        let name = tag
+            .trim_start_matches('/')
+            .split(|c: char| c.is_ascii_whitespace() || c == '/')
+            .next()
+            .unwrap_or_default();
+        match (closing, name.to_ascii_lowercase().as_str()) {
+            (false, "br") => flat.push('\n'),
+            (true, "p") => flat.push_str("\n\n"),
+            _ => {}
+        }
+        rest = &rest[lt + gt + 1..];
+    }
+    genius_append_words(&mut flat, rest);
+
+    let mut sheet = String::with_capacity(flat.len());
+    let mut blank = true;
+    for line in flat.lines().map(str::trim) {
+        if line.is_empty() {
+            blank = true;
+            continue;
+        }
+        if !sheet.is_empty() {
+            sheet.push_str(if blank { "\n\n" } else { "\n" });
+        }
+        sheet.push_str(line);
+        blank = false;
+    }
+    sheet
+}
+
+fn genius_append_words(out: &mut String, raw: &str) {
+    let mut space = false;
+    let mut run = String::with_capacity(raw.len());
+    for letter in raw.chars() {
+        if letter.is_ascii_whitespace() {
+            space = true;
+        } else {
+            if space {
+                run.push(' ');
+                space = false;
+            }
+            run.push(letter);
+        }
+    }
+    if space {
+        run.push(' ');
+    }
+    out.push_str(&genius_decode_entities(&run));
+}
+
+fn genius_hex_char(chars: &mut std::str::Chars<'_>, digits: usize) -> Option<char> {
+    let code: String = chars.take(digits).collect();
+    char::from_u32(u32::from_str_radix(&code, 16).ok()?)
+}
+
+fn genius_decode_entities(text: &str) -> String {
+    if !text.contains('&') {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(pos) = rest.find('&') {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + 1..];
+        let end = after
+            .as_bytes()
+            .iter()
+            .take(GENIUS_REFERENCE_REACH)
+            .position(|b| *b == b';');
+        let Some(end) = end else {
+            out.push('&');
+            rest = after;
+            continue;
+        };
+        match genius_decode_reference(&after[..end]) {
+            Some(ch) => {
+                out.push(ch);
+                rest = &after[end + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn genius_decode_reference(entity: &str) -> Option<char> {
+    if let Some(number) = entity.strip_prefix('#') {
+        let code = match number.strip_prefix(['x', 'X']) {
+            Some(hex) => u32::from_str_radix(hex, 16).ok(),
+            None => number.parse::<u32>().ok(),
+        }?;
+        return char::from_u32(code);
+    }
+    Some(match entity {
+        "amp" => '&',
+        "lt" => '<',
+        "gt" => '>',
+        "quot" => '"',
+        "apos" => '\'',
+        "nbsp" => '\u{a0}',
+        "ndash" => '\u{2013}',
+        "mdash" => '\u{2014}',
+        "hellip" => '\u{2026}',
+        "lsquo" => '\u{2018}',
+        "rsquo" => '\u{2019}',
+        "ldquo" => '\u{201c}',
+        "rdquo" => '\u{201d}',
+        _ => return None,
+    })
 }
 
 fn fetch_lrclib(query: &Query<'_>) -> Vec<Hit> {
@@ -4521,5 +4875,57 @@ mod tests {
         assert!(only_instrumental("This song is instrumental"));
         assert!(only_instrumental("[ar:C418]\n纯音乐，请欣赏"));
         assert!(!only_instrumental("Hello world\nThis song is instrumental"));
+    }
+
+    #[test]
+    fn genius_embed_parses_plain_lyrics_and_entities() {
+        let script = r#"if (document.getElementById('rg_embed_link_1063')) {
+  document.write(JSON.parse('\"\\n  <div class=\\\"rg_embed music\\\" id=\\\"rg_embed_1063\\\">\\n    <div class=\\\"rg_embed_header\\\">Header<\/div>\\n    <div class=\\\"rg_embed_body\\\">\\n  <p><a href=\\\"https://genius.com/1\\\">[Intro]<\/a><br>\\nIs this the real life?<br>\\nDon\'t stop &amp; I&#39;m having   a <i>good<\/i> time<br>\\n<br>\\n[Outro]<br>\\nAny way the wind blows<\/p>\\n<\/div>\\n    <div class=\\\"rg_embed_footer\\\">Footer<\/div>\\n  <\/div>\"'))
+}"#;
+        assert_eq!(
+            genius_embed_lyrics(script).as_deref(),
+            Some("[Intro]\nIs this the real life?\nDon't stop & I'm having a good time\n\n[Outro]\nAny way the wind blows")
+        );
+        assert_eq!(
+            genius_decode_entities("caf&#233; &#0000065; &#x1F600; &bogus; &amp"),
+            "café A 😀 &bogus; &amp"
+        );
+        let song = GeniusSong {
+            id: 1063,
+            title: "Bohemian Rhapsody".to_owned(),
+            primary_artist_names: "Queen".to_owned(),
+            artist_names: "Queen".to_owned(),
+            path: "/Queen-bohemian-rhapsody-lyrics".to_owned(),
+            instrumental: false,
+        };
+        let q = Query {
+            title: "Bohemian Rhapsody",
+            artist: "Queen",
+            album: None,
+            duration_secs: 0,
+            track_id: None,
+            track_provider: None,
+            data_dir: None,
+        };
+        assert!(song.matches(&q));
+        let evil = GeniusSong {
+            path: "https://evil.example/x".to_owned(),
+            ..GeniusSong {
+                id: 1,
+                title: "Bohemian Rhapsody".to_owned(),
+                primary_artist_names: "Queen".to_owned(),
+                artist_names: "Queen".to_owned(),
+                path: String::new(),
+                instrumental: false,
+            }
+        };
+        assert!(!evil.matches(&q));
+        let hit = genius_hit(&song, Some("Is this the real life?")).unwrap();
+        assert!(!hit.is_synced);
+        assert_eq!(hit.credit_name.as_deref(), Some("Genius"));
+        assert_eq!(
+            hit.credit_url.as_deref(),
+            Some("https://genius.com/Queen-bohemian-rhapsody-lyrics")
+        );
     }
 }

@@ -38,6 +38,7 @@ import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
 import io.github.pzwt4cc.sonora_android.ui.NowPlayingState
 import io.github.pzwt4cc.sonora_android.ui.PROVIDER_OFFLINE
 import io.github.pzwt4cc.sonora_android.ui.SonoraBg
+import io.github.pzwt4cc.sonora_android.ui.LocalCoverViewerOrigin
 import io.github.pzwt4cc.sonora_android.ui.SonoraPrefs
 import io.github.pzwt4cc.sonora_android.ui.SonoraThemeState
 import io.github.pzwt4cc.sonora_android.ui.WelcomeScreen
@@ -218,14 +219,21 @@ private fun SonoraLibraryScreen(
                 },
             )
         } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(SonoraBg),
+            CompositionLocalProvider(
+                LocalCoverViewerOrigin provides { rect, cornerDp ->
+                    state.coverViewerOriginBounds = rect
+                    state.coverViewerOriginCornerDp = cornerDp
+                },
             ) {
-                SonoraMainContent(state)
-                SonoraOverlays(state)
-                SonoraDialogs(state)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(SonoraBg),
+                ) {
+                    SonoraMainContent(state)
+                    SonoraOverlays(state)
+                    SonoraDialogs(state)
+                }
             }
         }
     }

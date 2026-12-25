@@ -480,6 +480,8 @@ internal fun RemoteTrackActionsDialog(
     isDownloading: Boolean = false,
     onDismiss: () -> Unit,
     onToggleFavorite: (() -> Unit)? = null,
+    onAddToPlaylist: (() -> Unit)? = null,
+    onRemoveFromPlaylist: (() -> Unit)? = null,
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
     onDownload: (() -> Unit)? = null,
@@ -492,6 +494,9 @@ internal fun RemoteTrackActionsDialog(
     val strings = LocalAppStrings.current
     val s2 = remember(strings.localeTag) { stage2StringsFor(strings.localeTag) }
     val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
+    val showDownloadIcon = isDownloading || (isDownloaded && onRemoveDownload != null) || onDownload != null
+    val hasPlaylistSection = onAddToPlaylist != null || onRemoveFromPlaylist != null
+    val hasNavSection = onGoToAlbum != null || onGoToArtist != null || onStartRadio != null
     AlertDialog(
         modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
@@ -502,12 +507,14 @@ internal fun RemoteTrackActionsDialog(
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = strings.trackActionsTitle,
-                    fontSize = 17.sp,
+                    text = track.title,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "${track.title} — ${track.artist}",
+                    text = track.artist,
                     fontSize = 12.sp,
                     color = SonoraTextSecondary,
                     maxLines = 1,
@@ -519,10 +526,105 @@ internal fun RemoteTrackActionsDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 420.dp)
+                    .heightIn(max = 460.dp)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                if (onToggleFavorite != null || showDownloadIcon) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (onToggleFavorite != null) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = SonoraSurface,
+                                border = BorderStroke(1.dp, SonoraBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(40.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onToggleFavorite),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        painter = painterResource(
+                                            if (isFavorite) R.drawable.ic_sonora_heart_filled else R.drawable.ic_sonora_heart,
+                                        ),
+                                        contentDescription = if (isFavorite) {
+                                            strings.removeFromFavoritesAction
+                                        } else {
+                                            strings.addToFavoritesAction
+                                        },
+                                        tint = if (isFavorite) SonoraPrimary else SonoraTextPrimary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                        if (showDownloadIcon) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = SonoraSurface,
+                                border = BorderStroke(1.dp, SonoraBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(40.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(enabled = !isDownloading) {
+                                        if (isDownloaded && onRemoveDownload != null) {
+                                            onRemoveDownload()
+                                        } else {
+                                            onDownload?.invoke()
+                                        }
+                                    },
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (isDownloading) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 1.8.dp,
+                                            color = SonoraTextPrimary,
+                                        )
+                                    } else {
+                                        Icon(
+                                            painter = painterResource(
+                                                if (isDownloaded) R.drawable.ic_sonora_trash else R.drawable.ic_sonora_download,
+                                            ),
+                                            contentDescription = if (isDownloaded) s2.menuRemoveDownload else s2.menuDownload,
+                                            tint = SonoraTextPrimary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (hasPlaylistSection) {
+                    if (onAddToPlaylist != null) {
+                        DialogActionRow(
+                            iconRes = R.drawable.ic_sonora_playlists,
+                            label = strings.addToPlaylistTitle,
+                            trailingChevron = true,
+                            onClick = onAddToPlaylist,
+                        )
+                    }
+                    if (onRemoveFromPlaylist != null) {
+                        DialogActionRow(
+                            iconRes = R.drawable.ic_sonora_close,
+                            label = strings.removeFromPlaylistDesc,
+                            onClick = onRemoveFromPlaylist,
+                        )
+                    }
+                    HorizontalDivider(
+                        color = SonoraRowDivider,
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(vertical = 2.dp),
+                    )
+                }
                 DialogActionRow(
                     iconRes = R.drawable.ic_sonora_queue,
                     label = strings.playNextAction,
@@ -533,30 +635,189 @@ internal fun RemoteTrackActionsDialog(
                     label = strings.addToQueueAction,
                     onClick = onAddToQueue,
                 )
-                if (onToggleFavorite != null) {
+                if (hasNavSection) {
+                    HorizontalDivider(
+                        color = SonoraRowDivider,
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(vertical = 2.dp),
+                    )
+                    if (onGoToAlbum != null) {
+                        DialogActionRow(
+                            iconRes = R.drawable.ic_sonora_albums,
+                            label = strings.goToAlbumAction,
+                            onClick = onGoToAlbum,
+                        )
+                    }
+                    if (onGoToArtist != null) {
+                        DialogActionRow(
+                            iconRes = R.drawable.ic_sonora_artists,
+                            label = strings.goToArtistAction,
+                            trailingChevron = true,
+                            onClick = onGoToArtist,
+                        )
+                    }
+                    if (onStartRadio != null) {
+                        DialogActionRow(
+                            iconRes = R.drawable.ic_sonora_shuffle,
+                            label = strings.startRadioAction,
+                            onClick = onStartRadio,
+                        )
+                    }
+                }
+                if (onViewDetails != null) {
+                    HorizontalDivider(
+                        color = SonoraRowDivider,
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(vertical = 2.dp),
+                    )
                     DialogActionRow(
-                        iconRes = if (isFavorite) R.drawable.ic_sonora_heart_filled else R.drawable.ic_sonora_heart,
-                        label = if (isFavorite) strings.removeFromFavoritesAction else strings.addToFavoritesAction,
-                        onClick = onToggleFavorite,
+                        iconRes = R.drawable.ic_sonora_info,
+                        label = s5.trackDetails,
+                        onClick = onViewDetails,
                     )
                 }
-                if (isDownloading) {
-                    DialogActionRow(
-                        iconRes = R.drawable.ic_sonora_download,
-                        label = s2.downloadingLabel,
-                        onClick = {},
+            }
+        },
+        confirmButton = {
+            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
+                Text(strings.closeAction, color = SonoraTextSecondary)
+            }
+        },
+    )
+}
+
+@Composable
+internal fun RemoteCollectionActionsDialog(
+    title: String,
+    subtitle: String,
+    playLabel: String,
+    isPinned: Boolean,
+    allDownloaded: Boolean,
+    anyDownloading: Boolean,
+    onDismiss: () -> Unit,
+    onDownloadAll: (() -> Unit)? = null,
+    onTogglePin: (() -> Unit)? = null,
+    onPlay: (() -> Unit)? = null,
+    onStartRadio: (() -> Unit)? = null,
+    onPlayNext: (() -> Unit)? = null,
+    onAddToQueue: (() -> Unit)? = null,
+    favoritesOnly: Boolean = false,
+    onToggleFavoritesOnly: (() -> Unit)? = null,
+) {
+    val strings = LocalAppStrings.current
+    val s2 = remember(strings.localeTag) { stage2StringsFor(strings.localeTag) }
+    val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
+    val hasQueueSection = onStartRadio != null || onPlayNext != null || onAddToQueue != null
+    AlertDialog(
+        modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
+        onDismissRequest = onDismiss,
+        containerColor = SonoraPopover,
+        titleContentColor = SonoraTextPrimary,
+        textContentColor = SonoraTextSecondary,
+        shape = RoundedCornerShape(12.dp),
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        text = subtitle,
+                        fontSize = 12.sp,
+                        color = SonoraTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                } else if (isDownloaded && onRemoveDownload != null) {
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (onDownloadAll != null || onTogglePin != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (onDownloadAll != null) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = SonoraSurface,
+                                border = BorderStroke(1.dp, SonoraBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(40.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(enabled = !allDownloaded && !anyDownloading) {
+                                        onDownloadAll()
+                                    },
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (anyDownloading) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 1.8.dp,
+                                            color = SonoraTextPrimary,
+                                        )
+                                    } else {
+                                        Icon(
+                                            painter = painterResource(
+                                                if (allDownloaded) R.drawable.ic_sonora_check else R.drawable.ic_sonora_download,
+                                            ),
+                                            contentDescription = s2.menuDownload,
+                                            tint = SonoraTextPrimary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (onTogglePin != null) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (isPinned) SonoraPrimary.copy(alpha = 0.14f) else SonoraSurface,
+                                border = BorderStroke(1.dp, if (isPinned) SonoraPrimary.copy(alpha = 0.45f) else SonoraBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(40.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onTogglePin),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_sonora_pin),
+                                        contentDescription = if (isPinned) strings.unpinAction else strings.pinAction,
+                                        tint = if (isPinned) SonoraPrimary else SonoraTextPrimary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (onPlay != null) {
                     DialogActionRow(
-                        iconRes = R.drawable.ic_sonora_trash,
-                        label = s2.menuRemoveDownload,
-                        onClick = onRemoveDownload,
+                        iconRes = R.drawable.ic_sonora_play,
+                        label = playLabel,
+                        onClick = onPlay,
                     )
-                } else if (onDownload != null) {
-                    DialogActionRow(
-                        iconRes = R.drawable.ic_sonora_download,
-                        label = s2.menuDownload,
-                        onClick = onDownload,
+                }
+                if (onPlay != null && hasQueueSection) {
+                    HorizontalDivider(
+                        color = SonoraRowDivider,
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(vertical = 2.dp),
                     )
                 }
                 if (onStartRadio != null) {
@@ -566,26 +827,65 @@ internal fun RemoteTrackActionsDialog(
                         onClick = onStartRadio,
                     )
                 }
-                if (onViewDetails != null) {
+                if (onPlayNext != null) {
                     DialogActionRow(
-                        iconRes = R.drawable.ic_sonora_info,
-                        label = s5.trackDetails,
-                        onClick = onViewDetails,
+                        iconRes = R.drawable.ic_sonora_queue,
+                        label = strings.playNextAction,
+                        onClick = onPlayNext,
                     )
                 }
-                if (onGoToArtist != null) {
+                if (onAddToQueue != null) {
                     DialogActionRow(
-                        iconRes = R.drawable.ic_sonora_artists,
-                        label = strings.goToArtistAction,
-                        onClick = onGoToArtist,
+                        iconRes = R.drawable.ic_sonora_plus,
+                        label = strings.addToQueueAction,
+                        onClick = onAddToQueue,
                     )
                 }
-                if (onGoToAlbum != null) {
-                    DialogActionRow(
-                        iconRes = R.drawable.ic_sonora_albums,
-                        label = strings.goToAlbumAction,
-                        onClick = onGoToAlbum,
+                if (onToggleFavoritesOnly != null) {
+                    HorizontalDivider(
+                        color = SonoraRowDivider,
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(vertical = 2.dp),
                     )
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (favoritesOnly) SonoraPrimary.copy(alpha = 0.14f) else SonoraSurface,
+                        border = BorderStroke(1.dp, if (favoritesOnly) SonoraPrimary.copy(alpha = 0.45f) else SonoraBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onToggleFavoritesOnly),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(
+                                    if (favoritesOnly) R.drawable.ic_sonora_heart_filled else R.drawable.ic_sonora_heart,
+                                ),
+                                contentDescription = null,
+                                tint = if (favoritesOnly) SonoraPrimary else SonoraTextPrimary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = s5.favoritesOnly,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = SonoraTextPrimary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (favoritesOnly) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_sonora_check),
+                                    contentDescription = null,
+                                    tint = SonoraPrimary,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         },
@@ -601,6 +901,7 @@ internal fun RemoteTrackActionsDialog(
 internal fun DialogActionRow(
     iconRes: Int,
     label: String,
+    trailingChevron: Boolean = false,
     onClick: () -> Unit,
 ) {
     Surface(
@@ -628,7 +929,18 @@ internal fun DialogActionRow(
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 color = SonoraTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
+            if (trailingChevron) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_sonora_chevron_right),
+                    contentDescription = null,
+                    tint = SonoraTextMuted,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
         }
     }
 }
