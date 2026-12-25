@@ -2,6 +2,7 @@ package io.github.pzwt4cc.sonora_android
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.net.ConnectivityManager
 import android.net.Network
@@ -22,6 +23,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -107,8 +109,18 @@ internal fun rememberIsNetworkOnline(context: Context): Boolean {
 }
 
 class MainActivity : ComponentActivity() {
+    private var pendingIncomingLink by mutableStateOf<String?>(null)
+
+    private fun extractIncomingLink(intent: Intent?): String? =
+        if (intent?.action == Intent.ACTION_VIEW) {
+            intent.dataString?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        extractIncomingLink(intent)?.let { pendingIncomingLink = it }
         LocalMusicScanner.ensureImageLoader(this)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -121,6 +133,8 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background,
                 ) {
                     SonoraLibraryScreen(
+                        incomingLink = pendingIncomingLink,
+                        onIncomingLinkConsumed = { pendingIncomingLink = null },
                         onSystemBarStyleChange = { isDark ->
                             val barStyle = if (isDark) {
                                 SystemBarStyle.dark(AndroidColor.TRANSPARENT)
@@ -136,6 +150,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractIncomingLink(intent)?.let { pendingIncomingLink = it }
     }
 }
 
@@ -178,10 +198,19 @@ internal fun MediaItem.toNowPlaying(): NowPlayingState =
 
 @Composable
 private fun SonoraLibraryScreen(
+    incomingLink: String? = null,
+    onIncomingLinkConsumed: () -> Unit = {},
     onSystemBarStyleChange: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val state = rememberSonoraAppState(context)
+
+    LaunchedEffect(incomingLink) {
+        if (!incomingLink.isNullOrBlank()) {
+            state.incomingDeepLinkUrl = incomingLink
+            onIncomingLinkConsumed()
+        }
+    }
 
     SonoraAppEffects(
         state = state,

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -277,20 +278,25 @@ internal fun LibrarySortRow(
                     color = SonoraSurface,
                     border = BorderStroke(1.dp, SonoraBorder),
                     modifier = Modifier
+                        .widthIn(min = 122.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .clickable { expanded = true },
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .widthIn(min = 122.dp)
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
                             text = sortLabel,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
                             color = SonoraTextPrimary,
+                            maxLines = 1,
                         )
+                        Spacer(modifier = Modifier.width(6.dp))
                         Icon(
                             painter = painterResource(R.drawable.ic_sonora_chevron_down_sm),
                             contentDescription = null,
@@ -302,7 +308,9 @@ internal fun LibrarySortRow(
                 DropdownMenu(
                     expanded = expanded,
                     onDismissRequest = { expanded = false },
-                    modifier = Modifier.background(SonoraPopover),
+                    containerColor = SonoraPopover,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, SonoraPopupBorderColor),
                 ) {
                     options.forEach { (id, label) ->
                         val active = id == selectedId

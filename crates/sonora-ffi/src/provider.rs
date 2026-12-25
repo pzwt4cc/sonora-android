@@ -26,6 +26,9 @@ const YT_ACCOUNT_MENU_URL: &str = "https://music.youtube.com/youtubei/v1/account
 const YT_LIKE_URL: &str = "https://music.youtube.com/youtubei/v1/like/like?prettyPrint=false&alt=json";
 const YT_REMOVELIKE_URL: &str = "https://music.youtube.com/youtubei/v1/like/removelike?prettyPrint=false&alt=json";
 const YT_EDIT_PLAYLIST_URL: &str = "https://music.youtube.com/youtubei/v1/browse/edit_playlist?prettyPrint=false&alt=json";
+const YT_CREATE_PLAYLIST_URL: &str = "https://music.youtube.com/youtubei/v1/playlist/create?prettyPrint=false&alt=json";
+const YT_DELETE_PLAYLIST_URL: &str = "https://music.youtube.com/youtubei/v1/playlist/delete?prettyPrint=false&alt=json";
+const TIDAL_API_V2: &str = "https://api.tidal.com/v2";
 const YT_ACCOUNTS_LIST_URL: &str = "https://www.youtube.com/youtubei/v1/account/accounts_list?prettyPrint=false&alt=json";
 const YT_CLIENT_VERSION: &str = "1.20260707.12.00";
 const YT_WEB_VERSION: &str = "2.20260707.00.00";
@@ -1674,6 +1677,1341 @@ pub(crate) fn remove_track_from_remote_playlist_impl(
     }
 }
 
+pub(crate) fn add_tracks_to_remote_playlist_impl(
+    data_dir: &str,
+    provider: &str,
+    playlist_id: &str,
+    track_ids: &[String],
+) -> Result<(), SonoraError> {
+    let pid = playlist_id.trim();
+    let cleaned: Vec<String> = track_ids
+        .iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if pid.is_empty() || cleaned.is_empty() {
+        return Ok(());
+    }
+    let Some(session) = load_session(data_dir, provider) else {
+        return Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        });
+    };
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    match (provider, session) {
+        ("youtube", StoredSession::Youtube { guest: true, .. }) => Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        }),
+        ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
+            let clean_pid = pid.trim_start_matches("VL");
+            let actions: Vec<Value> = cleaned
+                .iter()
+                .map(|tid| {
+                    json!({
+                        "action": "ACTION_ADD_VIDEO",
+                        "addedVideoId": tid,
+                        "dedupeOption": "DEDUPE_OPTION_SKIP",
+                    })
+                })
+                .collect();
+            let body = youtube_post(
+                client,
+                YT_EDIT_PLAYLIST_URL,
+                &cookies,
+                authuser,
+                page_id.as_deref(),
+                json!({ "playlistId": clean_pid, "actions": actions }),
+            )?;
+            check_youtube_edit_playlist_status(&body)
+        }
+        ("deezer", StoredSession::Deezer { arl }) => {
+            let gw = deezer_gw_session(client, &arl)?;
+            let songs: Vec<Value> = cleaned.iter().map(|tid| json!([tid, 0])).collect();
+            deezer_gw_call(
+                client,
+                &gw,
+                "playlist.addSongs",
+                json!({ "playlist_id": pid, "songs": songs }),
+            )?;
+            Ok(())
+        }
+        ("soundcloud", StoredSession::SoundCloud { .. }) => {
+            crate::soundcloud::soundcloud_add_tracks_to_playlist(data_dir, pid, &cleaned)
+        }
+        _ => {
+            for tid in &cleaned {
+                add_track_to_remote_playlist_impl(data_dir, provider, pid, tid)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+pub(crate) fn create_remote_playlist_impl(
+    data_dir: &str,
+    provider: &str,
+    title: &str,
+) -> Result<String, SonoraError> {
+    let name = title.trim();
+    if name.is_empty() {
+        return Err(SonoraError::Parse {
+            reason: "empty playlist name".to_string(),
+        });
+    }
+    let Some(session) = load_session(data_dir, provider) else {
+        return Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        });
+    };
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    match (provider, session) {
+        ("youtube", StoredSession::Youtube { guest: true, .. }) => Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        }),
+        ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
+            let body = youtube_post(
+                client,
+                YT_CREATE_PLAYLIST_URL,
+                &cookies,
+                authuser,
+                page_id.as_deref(),
+                json!({ "title": name, "privacyStatus": "PRIVATE" }),
+            )?;
+            body.get("playlistId")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .ok_or_else(|| SonoraError::Parse {
+                    reason: "YouTube Music create playlist response missing playlistId".to_string(),
+                })
+        }
+        ("deezer", StoredSession::Deezer { arl }) => {
+            let gw = deezer_gw_session(client, &arl)?;
+            let body = deezer_gw_call(
+                client,
+                &gw,
+                "playlist.create",
+                json!({ "title": name, "status": 0, "description": "", "songs": [] }),
+            )?;
+            body.get("results")
+                .and_then(|r| {
+                    json_id(r).or_else(|| r.get("PLAYLIST_ID").and_then(json_id))
+                })
+                .ok_or_else(|| SonoraError::Parse {
+                    reason: "Deezer create playlist response missing id".to_string(),
+                })
+        }
+        (
+            "tidal",
+            StoredSession::Tidal {
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            },
+        ) => {
+            let (token, uid, _) = tidal_valid_token(
+                client,
+                data_dir,
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            )?;
+            let resp = client
+                .post(format!("{TIDAL_API}/users/{uid}/playlists"))
+                .bearer_auth(&token)
+                .form(&[("title", name), ("description", "")])
+                .send()
+                .map_err(|e| SonoraError::Network {
+                    reason: format!("TIDAL create playlist failed: {e}"),
+                })?;
+            let status = resp.status();
+            if status.as_u16() == 401 {
+                return Err(SonoraError::AuthExpired {
+                    reason: "TIDAL token unauthorized".to_string(),
+                });
+            }
+            if !status.is_success() {
+                return Err(SonoraError::Network {
+                    reason: format!("TIDAL returned {status}"),
+                });
+            }
+            let body: Value = resp.json().map_err(|e| SonoraError::Parse {
+                reason: format!("TIDAL JSON error: {e}"),
+            })?;
+            body.get("uuid")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .ok_or_else(|| SonoraError::Parse {
+                    reason: "TIDAL create playlist response missing uuid".to_string(),
+                })
+        }
+        (
+            "subsonic",
+            StoredSession::Subsonic {
+                server,
+                username,
+                token,
+                salt,
+                ..
+            },
+        ) => {
+            let body = subsonic_get_json(
+                client,
+                &server,
+                "createPlaylist.view",
+                &username,
+                &token,
+                &salt,
+                &[("name", name)],
+            )?;
+            check_subsonic_response(&body)?;
+            body.pointer("/subsonic-response/playlist/id")
+                .and_then(json_id)
+                .ok_or_else(|| SonoraError::Parse {
+                    reason: "Subsonic createPlaylist missing id".to_string(),
+                })
+        }
+        (
+            "jellyfin",
+            StoredSession::Jellyfin {
+                server,
+                user_id,
+                token,
+                device_id,
+                ..
+            },
+        ) => {
+            let auth_header = format!("{}, Token=\"{token}\"", jellyfin_auth_header(&device_id));
+            let resp = client
+                .post(format!("{server}/Playlists"))
+                .header("Authorization", &auth_header)
+                .header("X-Emby-Authorization", &auth_header)
+                .json(&json!({
+                    "Name": name,
+                    "UserId": user_id,
+                    "MediaType": "Audio",
+                    "IsPublic": false,
+                }))
+                .send()
+                .map_err(|e| SonoraError::Network {
+                    reason: format!("Jellyfin create playlist failed: {e}"),
+                })?;
+            let status = resp.status();
+            if status.as_u16() == 401 {
+                return Err(SonoraError::AuthExpired {
+                    reason: "Jellyfin token unauthorized".to_string(),
+                });
+            }
+            if !status.is_success() {
+                return Err(SonoraError::Network {
+                    reason: format!("Jellyfin returned {status}"),
+                });
+            }
+            let body: Value = resp.json().map_err(|e| SonoraError::Parse {
+                reason: format!("Jellyfin JSON error: {e}"),
+            })?;
+            body.get("Id")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .ok_or_else(|| SonoraError::Parse {
+                    reason: "Jellyfin create playlist missing Id".to_string(),
+                })
+        }
+        ("plex", StoredSession::Plex { token, .. }) => {
+            let (uri, srv_token, section_key) = plex_resolve_music_section(client, data_dir, &token)?;
+            let random = plex_get_json(
+                client,
+                &uri,
+                &srv_token,
+                &format!("/library/sections/{section_key}/all"),
+                &[("type", "10"), ("sort", "random"), ("X-Plex-Container-Size", "1")],
+            )?;
+            let seed_id = random
+                .pointer("/MediaContainer/Metadata/0/ratingKey")
+                .and_then(json_id)
+                .ok_or_else(|| SonoraError::Parse {
+                    reason: "Plex library has no track to seed playlist".to_string(),
+                })?;
+            let server_id = plex_server_machine_id(client, &uri, &srv_token)?;
+            let track_uri = format!("server://{server_id}/com.plexapp.plugins.library/library/metadata/{seed_id}");
+            let resp = client
+                .post(format!("{uri}/playlists"))
+                .query(&[
+                    ("type", "audio"),
+                    ("title", name),
+                    ("smart", "0"),
+                    ("uri", track_uri.as_str()),
+                ])
+                .header("Accept", "application/json")
+                .header("X-Plex-Token", &srv_token)
+                .send()
+                .map_err(|e| SonoraError::Network {
+                    reason: format!("Plex create playlist failed: {e}"),
+                })?;
+            let status = resp.status();
+            if status.as_u16() == 401 {
+                return Err(SonoraError::AuthExpired {
+                    reason: "Plex token unauthorized".to_string(),
+                });
+            }
+            if !status.is_success() {
+                return Err(SonoraError::Network {
+                    reason: format!("Plex returned {status}"),
+                });
+            }
+            let created: Value = resp.json().map_err(|e| SonoraError::Parse {
+                reason: format!("Plex JSON error: {e}"),
+            })?;
+            let id = created
+                .pointer("/MediaContainer/Metadata/0/ratingKey")
+                .and_then(json_id)
+                .ok_or_else(|| SonoraError::Parse {
+                    reason: "Plex create playlist missing ratingKey".to_string(),
+                })?;
+            // Empty the seeded track immediately.
+            let _ = client
+                .delete(format!("{uri}/playlists/{id}/items"))
+                .header("Accept", "application/json")
+                .header("X-Plex-Token", &srv_token)
+                .send();
+            Ok(id)
+        }
+        ("soundcloud", StoredSession::SoundCloud { .. }) => {
+            crate::soundcloud::soundcloud_create_playlist(data_dir, name)
+        }
+        _ => Err(SonoraError::UnsupportedProvider {
+            provider: provider.to_string(),
+        }),
+    }
+}
+
+pub(crate) fn rename_remote_playlist_impl(
+    data_dir: &str,
+    provider: &str,
+    playlist_id: &str,
+    title: &str,
+) -> Result<(), SonoraError> {
+    let pid = playlist_id.trim();
+    let name = title.trim();
+    if pid.is_empty() || name.is_empty() {
+        return Err(SonoraError::Parse {
+            reason: "empty playlist id or title".to_string(),
+        });
+    }
+    let Some(session) = load_session(data_dir, provider) else {
+        return Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        });
+    };
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    match (provider, session) {
+        ("youtube", StoredSession::Youtube { guest: true, .. }) => Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        }),
+        ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
+            let body = youtube_post(
+                client,
+                YT_EDIT_PLAYLIST_URL,
+                &cookies,
+                authuser,
+                page_id.as_deref(),
+                json!({
+                    "playlistId": pid.trim_start_matches("VL"),
+                    "actions": [{
+                        "action": "ACTION_SET_PLAYLIST_NAME",
+                        "playlistName": name,
+                    }],
+                }),
+            )?;
+            check_youtube_edit_playlist_status(&body)
+        }
+        ("deezer", StoredSession::Deezer { arl }) => {
+            let gw = deezer_gw_session(client, &arl)?;
+            deezer_gw_call(
+                client,
+                &gw,
+                "playlist.update",
+                json!({ "playlist_id": pid, "title": name }),
+            )?;
+            Ok(())
+        }
+        (
+            "tidal",
+            StoredSession::Tidal {
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            },
+        ) => {
+            let (token, _, cc) = tidal_valid_token(
+                client,
+                data_dir,
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            )?;
+            let etag = tidal_playlist_etag(client, &token, pid)?;
+            let meta = tidal_get_json(client, &token, &format!("/playlists/{pid}"), &[("countryCode", &cc)])?;
+            let description = meta.get("description").and_then(Value::as_str).unwrap_or("");
+            let mut req = client
+                .post(format!("{TIDAL_API}/playlists/{pid}"))
+                .bearer_auth(&token)
+                .form(&[("title", name), ("description", description)]);
+            if let Some(etag) = etag {
+                req = req.header("If-None-Match", etag);
+            }
+            let resp = req.send().map_err(|e| SonoraError::Network {
+                reason: format!("TIDAL rename playlist failed: {e}"),
+            })?;
+            let status = resp.status();
+            if status.as_u16() == 401 {
+                return Err(SonoraError::AuthExpired {
+                    reason: "TIDAL token unauthorized".to_string(),
+                });
+            }
+            if !status.is_success() {
+                return Err(SonoraError::Network {
+                    reason: format!("TIDAL returned {status}"),
+                });
+            }
+            Ok(())
+        }
+        (
+            "subsonic",
+            StoredSession::Subsonic {
+                server,
+                username,
+                token,
+                salt,
+                ..
+            },
+        ) => {
+            let body = subsonic_get_json(
+                client,
+                &server,
+                "updatePlaylist.view",
+                &username,
+                &token,
+                &salt,
+                &[("playlistId", pid), ("name", name)],
+            )?;
+            check_subsonic_response(&body)
+        }
+        (
+            "jellyfin",
+            StoredSession::Jellyfin {
+                server,
+                token,
+                device_id,
+                ..
+            },
+        ) => {
+            let auth_header = format!("{}, Token=\"{token}\"", jellyfin_auth_header(&device_id));
+            let resp = client
+                .post(format!("{server}/Playlists/{pid}"))
+                .header("Authorization", &auth_header)
+                .header("X-Emby-Authorization", &auth_header)
+                .json(&json!({ "Name": name }))
+                .send()
+                .map_err(|e| SonoraError::Network {
+                    reason: format!("Jellyfin rename playlist failed: {e}"),
+                })?;
+            let status = resp.status();
+            if status.as_u16() == 401 {
+                return Err(SonoraError::AuthExpired {
+                    reason: "Jellyfin token unauthorized".to_string(),
+                });
+            }
+            if !status.is_success() {
+                return Err(SonoraError::Network {
+                    reason: format!("Jellyfin returned {status}"),
+                });
+            }
+            Ok(())
+        }
+        ("plex", StoredSession::Plex { token, .. }) => {
+            let (uri, srv_token, _) = plex_resolve_music_section(client, data_dir, &token)?;
+            let resp = client
+                .put(format!("{uri}/playlists/{pid}"))
+                .query(&[("title", name)])
+                .header("Accept", "application/json")
+                .header("X-Plex-Token", &srv_token)
+                .send()
+                .map_err(|e| SonoraError::Network {
+                    reason: format!("Plex rename playlist failed: {e}"),
+                })?;
+            let status = resp.status();
+            if status.as_u16() == 401 {
+                return Err(SonoraError::AuthExpired {
+                    reason: "Plex token unauthorized".to_string(),
+                });
+            }
+            if !status.is_success() {
+                return Err(SonoraError::Network {
+                    reason: format!("Plex returned {status}"),
+                });
+            }
+            Ok(())
+        }
+        ("soundcloud", StoredSession::SoundCloud { .. }) => {
+            crate::soundcloud::soundcloud_rename_playlist(data_dir, pid, name)
+        }
+        _ => Err(SonoraError::UnsupportedProvider {
+            provider: provider.to_string(),
+        }),
+    }
+}
+
+pub(crate) fn delete_remote_playlist_impl(
+    data_dir: &str,
+    provider: &str,
+    playlist_id: &str,
+) -> Result<(), SonoraError> {
+    let pid = playlist_id.trim();
+    if pid.is_empty() {
+        return Err(SonoraError::Parse {
+            reason: "empty playlist id".to_string(),
+        });
+    }
+    let Some(session) = load_session(data_dir, provider) else {
+        return Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        });
+    };
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    match (provider, session) {
+        ("youtube", StoredSession::Youtube { guest: true, .. }) => Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        }),
+        ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
+            youtube_post(
+                client,
+                YT_DELETE_PLAYLIST_URL,
+                &cookies,
+                authuser,
+                page_id.as_deref(),
+                json!({ "playlistId": pid.trim_start_matches("VL") }),
+            )?;
+            Ok(())
+        }
+        ("deezer", StoredSession::Deezer { arl }) => {
+            let gw = deezer_gw_session(client, &arl)?;
+            deezer_gw_call(client, &gw, "playlist.delete", json!({ "playlist_id": pid }))?;
+            Ok(())
+        }
+        (
+            "tidal",
+            StoredSession::Tidal {
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            },
+        ) => {
+            let (token, _, _) = tidal_valid_token(
+                client,
+                data_dir,
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            )?;
+            let etag = tidal_playlist_etag(client, &token, pid)?;
+            let mut req = client
+                .delete(format!("{TIDAL_API}/playlists/{pid}"))
+                .bearer_auth(&token);
+            if let Some(etag) = etag {
+                req = req.header("If-None-Match", etag);
+            }
+            let resp = req.send().map_err(|e| SonoraError::Network {
+                reason: format!("TIDAL delete playlist failed: {e}"),
+            })?;
+            let status = resp.status();
+            if status.as_u16() == 401 {
+                return Err(SonoraError::AuthExpired {
+                    reason: "TIDAL token unauthorized".to_string(),
+                });
+            }
+            if !status.is_success() {
+                return Err(SonoraError::Network {
+                    reason: format!("TIDAL returned {status}"),
+                });
+            }
+            Ok(())
+        }
+        (
+            "subsonic",
+            StoredSession::Subsonic {
+                server,
+                username,
+                token,
+                salt,
+                ..
+            },
+        ) => {
+            let body = subsonic_get_json(
+                client,
+                &server,
+                "deletePlaylist.view",
+                &username,
+                &token,
+                &salt,
+                &[("id", pid)],
+            )?;
+            check_subsonic_response(&body)
+        }
+        (
+            "jellyfin",
+            StoredSession::Jellyfin {
+                server,
+                token,
+                device_id,
+                ..
+            },
+        ) => {
+            let auth_header = format!("{}, Token=\"{token}\"", jellyfin_auth_header(&device_id));
+            let resp = client
+                .delete(format!("{server}/Items/{pid}"))
+                .header("Authorization", &auth_header)
+                .header("X-Emby-Authorization", &auth_header)
+                .send()
+                .map_err(|e| SonoraError::Network {
+                    reason: format!("Jellyfin delete playlist failed: {e}"),
+                })?;
+            let status = resp.status();
+            if status.as_u16() == 401 {
+                return Err(SonoraError::AuthExpired {
+                    reason: "Jellyfin token unauthorized".to_string(),
+                });
+            }
+            if !status.is_success() {
+                return Err(SonoraError::Network {
+                    reason: format!("Jellyfin returned {status}"),
+                });
+            }
+            Ok(())
+        }
+        ("plex", StoredSession::Plex { token, .. }) => {
+            let (uri, srv_token, _) = plex_resolve_music_section(client, data_dir, &token)?;
+            let resp = client
+                .delete(format!("{uri}/playlists/{pid}"))
+                .header("Accept", "application/json")
+                .header("X-Plex-Token", &srv_token)
+                .send()
+                .map_err(|e| SonoraError::Network {
+                    reason: format!("Plex delete playlist failed: {e}"),
+                })?;
+            let status = resp.status();
+            if status.as_u16() == 401 {
+                return Err(SonoraError::AuthExpired {
+                    reason: "Plex token unauthorized".to_string(),
+                });
+            }
+            if !status.is_success() {
+                return Err(SonoraError::Network {
+                    reason: format!("Plex returned {status}"),
+                });
+            }
+            Ok(())
+        }
+        ("soundcloud", StoredSession::SoundCloud { .. }) => {
+            crate::soundcloud::soundcloud_delete_playlist(data_dir, pid)
+        }
+        _ => Err(SonoraError::UnsupportedProvider {
+            provider: provider.to_string(),
+        }),
+    }
+}
+
+pub(crate) fn set_remote_playlist_public_impl(
+    data_dir: &str,
+    provider: &str,
+    playlist_id: &str,
+    public: bool,
+) -> Result<(), SonoraError> {
+    let pid = playlist_id.trim();
+    if pid.is_empty() {
+        return Err(SonoraError::Parse {
+            reason: "empty playlist id".to_string(),
+        });
+    }
+    let Some(session) = load_session(data_dir, provider) else {
+        return Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        });
+    };
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    match (provider, session) {
+        ("youtube", StoredSession::Youtube { guest: true, .. }) => Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        }),
+        ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
+            let privacy = if public { "PUBLIC" } else { "PRIVATE" };
+            let body = youtube_post(
+                client,
+                YT_EDIT_PLAYLIST_URL,
+                &cookies,
+                authuser,
+                page_id.as_deref(),
+                json!({
+                    "playlistId": pid.trim_start_matches("VL"),
+                    "actions": [{
+                        "action": "ACTION_SET_PLAYLIST_PRIVACY",
+                        "playlistPrivacy": privacy,
+                    }],
+                }),
+            )?;
+            check_youtube_edit_playlist_status(&body)
+        }
+        (
+            "tidal",
+            StoredSession::Tidal {
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            },
+        ) => {
+            let (token, _, _) = tidal_valid_token(
+                client,
+                data_dir,
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            )?;
+            let action = if public { "set-public" } else { "set-private" };
+            let resp = client
+                .put(format!("{TIDAL_API_V2}/playlists/{pid}/{action}"))
+                .bearer_auth(&token)
+                .send()
+                .map_err(|e| SonoraError::Network {
+                    reason: format!("TIDAL playlist visibility failed: {e}"),
+                })?;
+            let status = resp.status();
+            if status.as_u16() == 401 {
+                return Err(SonoraError::AuthExpired {
+                    reason: "TIDAL token unauthorized".to_string(),
+                });
+            }
+            if !status.is_success() {
+                return Err(SonoraError::Network {
+                    reason: format!("TIDAL returned {status}"),
+                });
+            }
+            Ok(())
+        }
+        (
+            "subsonic",
+            StoredSession::Subsonic {
+                server,
+                username,
+                token,
+                salt,
+                ..
+            },
+        ) => {
+            let body = subsonic_get_json(
+                client,
+                &server,
+                "updatePlaylist.view",
+                &username,
+                &token,
+                &salt,
+                &[("playlistId", pid), ("public", if public { "true" } else { "false" })],
+            )?;
+            check_subsonic_response(&body)
+        }
+        (
+            "jellyfin",
+            StoredSession::Jellyfin {
+                server,
+                token,
+                device_id,
+                ..
+            },
+        ) => {
+            let auth_header = format!("{}, Token=\"{token}\"", jellyfin_auth_header(&device_id));
+            let resp = client
+                .post(format!("{server}/Playlists/{pid}"))
+                .header("Authorization", &auth_header)
+                .header("X-Emby-Authorization", &auth_header)
+                .json(&json!({ "IsPublic": public }))
+                .send()
+                .map_err(|e| SonoraError::Network {
+                    reason: format!("Jellyfin playlist visibility failed: {e}"),
+                })?;
+            let status = resp.status();
+            if status.as_u16() == 401 {
+                return Err(SonoraError::AuthExpired {
+                    reason: "Jellyfin token unauthorized".to_string(),
+                });
+            }
+            if !status.is_success() {
+                return Err(SonoraError::Network {
+                    reason: format!("Jellyfin returned {status}"),
+                });
+            }
+            Ok(())
+        }
+        ("soundcloud", StoredSession::SoundCloud { .. }) => {
+            crate::soundcloud::soundcloud_set_playlist_public(data_dir, pid, public)
+        }
+        _ => Err(SonoraError::UnsupportedProvider {
+            provider: provider.to_string(),
+        }),
+    }
+}
+
+pub(crate) fn fetch_remote_playlist_is_public_impl(
+    data_dir: &str,
+    provider: &str,
+    playlist_id: &str,
+) -> Option<bool> {
+    let pid = playlist_id.trim();
+    if pid.is_empty() {
+        return None;
+    }
+    let session = load_session(data_dir, provider)?;
+    let client = http_client().ok()?;
+    match (provider, session) {
+        ("youtube", StoredSession::Youtube { guest: false, cookies, authuser, page_id, .. }) => {
+            let browse_id = if pid.starts_with("VL") {
+                pid.to_string()
+            } else {
+                format!("VL{pid}")
+            };
+            let body = youtube_post(
+                client,
+                YT_BROWSE_URL,
+                &cookies,
+                authuser,
+                page_id.as_deref(),
+                json!({ "browseId": browse_id }),
+            )
+            .ok()?;
+            fn find_privacy(v: &Value) -> Option<bool> {
+                match v {
+                    Value::Object(map) => {
+                        if let Some(s) = map.get("privacy").and_then(Value::as_str) {
+                            return match s {
+                                "PUBLIC" => Some(true),
+                                "PRIVATE" | "UNLISTED" => Some(false),
+                                _ => None,
+                            };
+                        }
+                        map.values().find_map(find_privacy)
+                    }
+                    Value::Array(arr) => arr.iter().find_map(find_privacy),
+                    _ => None,
+                }
+            }
+            find_privacy(&body)
+        }
+        (
+            "tidal",
+            StoredSession::Tidal {
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            },
+        ) => {
+            let (token, _, cc) = tidal_valid_token(
+                client,
+                data_dir,
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            )
+            .ok()?;
+            let body = tidal_get_json(client, &token, &format!("/playlists/{pid}"), &[("countryCode", &cc)]).ok()?;
+            body.get("publicPlaylist").and_then(Value::as_bool)
+        }
+        (
+            "subsonic",
+            StoredSession::Subsonic {
+                server,
+                username,
+                token,
+                salt,
+                ..
+            },
+        ) => {
+            let body = subsonic_get_json(
+                client,
+                &server,
+                "getPlaylist.view",
+                &username,
+                &token,
+                &salt,
+                &[("id", pid)],
+            )
+            .ok()?;
+            body.pointer("/subsonic-response/playlist/public")
+                .and_then(Value::as_bool)
+        }
+        (
+            "jellyfin",
+            StoredSession::Jellyfin {
+                server,
+                token,
+                device_id,
+                ..
+            },
+        ) => {
+            let body = jellyfin_get_json(
+                client,
+                &server,
+                &format!("/Playlists/{pid}"),
+                &token,
+                &device_id,
+                &[],
+            )
+            .ok()?;
+            body.get("IsPublic").and_then(Value::as_bool)
+        }
+        ("soundcloud", StoredSession::SoundCloud { .. }) => {
+            crate::soundcloud::soundcloud_playlist_is_public(data_dir, pid)
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn fetch_provider_favorite_albums_impl(
+    data_dir: &str,
+    provider: &str,
+) -> Result<Vec<RemoteAlbum>, SonoraError> {
+    let Some(session) = load_session(data_dir, provider) else {
+        return Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        });
+    };
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    match (provider, session) {
+        ("youtube", StoredSession::Youtube { guest: true, .. }) => Ok(Vec::new()),
+        ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
+            let mut body = youtube_post(
+                client,
+                YT_BROWSE_URL,
+                &cookies,
+                authuser,
+                page_id.as_deref(),
+                json!({ "browseId": "FEmusic_liked_albums" }),
+            )?;
+            let mut albums = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+            let mut pages = 0usize;
+            loop {
+                for album in parse_youtube_albums(&body) {
+                    if seen.insert(album.id.clone()) {
+                        albums.push(album);
+                    }
+                }
+                pages += 1;
+                if pages >= 3 {
+                    break;
+                }
+                let Some(token) = find_youtube_continuation(&body) else {
+                    break;
+                };
+                body = youtube_post(
+                    client,
+                    YT_BROWSE_URL,
+                    &cookies,
+                    authuser,
+                    page_id.as_deref(),
+                    json!({ "continuation": token }),
+                )?;
+            }
+            Ok(albums)
+        }
+        ("deezer", StoredSession::Deezer { arl }) => {
+            let gw = deezer_gw_session(client, &arl)?;
+            let body = deezer_gw_call(
+                client,
+                &gw,
+                "deezer.pageProfile",
+                json!({ "user_id": gw.user_id, "tab": "albums", "nb": 500 }),
+            )?;
+            let mut albums = Vec::new();
+            if let Some(arr) = body
+                .pointer("/results/TAB/albums/data")
+                .and_then(Value::as_array)
+            {
+                for item in arr {
+                    let Some(id) = item.get("ALB_ID").and_then(json_id) else {
+                        continue;
+                    };
+                    let title = item
+                        .get("ALB_TITLE")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    if title.is_empty() {
+                        continue;
+                    }
+                    let artist = item
+                        .get("ART_NAME")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let year = item
+                        .get("DIGITAL_RELEASE_DATE")
+                        .or_else(|| item.get("PHYSICAL_RELEASE_DATE"))
+                        .and_then(Value::as_str)
+                        .and_then(|d| d.get(..4))
+                        .and_then(|y| y.parse::<u32>().ok());
+                    let artwork_url =
+                        deezer_cover_url("cover", item.get("ALB_PICTURE").and_then(Value::as_str), 500);
+                    albums.push(RemoteAlbum {
+                        id,
+                        title,
+                        artist,
+                        year,
+                        artwork_url,
+                        provider: "deezer".to_string(),
+                        release_type: "album".to_string(),
+                    });
+                }
+            }
+            Ok(albums)
+        }
+        (
+            "tidal",
+            StoredSession::Tidal {
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            },
+        ) => {
+            let (token, uid, cc) = tidal_valid_token(
+                client,
+                data_dir,
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            )?;
+            let body = tidal_get_json(
+                client,
+                &token,
+                &format!("/users/{uid}/favorites/albums"),
+                &[("countryCode", &cc), ("limit", "100")],
+            )?;
+            let raw_items: Vec<Value> = body
+                .get("items")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .map(|row| row.get("item").cloned().unwrap_or_else(|| row.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            Ok(parse_tidal_albums(Some(&Value::Array(raw_items))))
+        }
+        (
+            "subsonic",
+            StoredSession::Subsonic {
+                server,
+                username,
+                token,
+                salt,
+                ..
+            },
+        ) => {
+            let body = subsonic_get_json(client, &server, "getStarred2.view", &username, &token, &salt, &[])?;
+            check_subsonic_response(&body)?;
+            Ok(parse_subsonic_albums(
+                body.pointer("/subsonic-response/starred2/album"),
+                &server,
+                &username,
+                &token,
+                &salt,
+            ))
+        }
+        (
+            "jellyfin",
+            StoredSession::Jellyfin {
+                server,
+                user_id,
+                token,
+                device_id,
+                ..
+            },
+        ) => {
+            let body = jellyfin_get_json(
+                client,
+                &server,
+                &format!("/Users/{user_id}/Items"),
+                &token,
+                &device_id,
+                &[
+                    ("IncludeItemTypes", "MusicAlbum"),
+                    ("Recursive", "true"),
+                    ("IsFavorite", "true"),
+                    ("Limit", "500"),
+                ],
+            )?;
+            Ok(parse_jellyfin_albums(&server, body.get("Items")))
+        }
+        ("plex", StoredSession::Plex { token, .. }) => {
+            let (uri, srv_token, section_key) = plex_resolve_music_section(client, data_dir, &token)?;
+            let body = plex_get_json(
+                client,
+                &uri,
+                &srv_token,
+                &format!("/library/sections/{section_key}/all"),
+                &[("type", "9"), ("userRating", "10"), ("X-Plex-Container-Size", "500")],
+            )?;
+            Ok(parse_plex_albums(&uri, &srv_token, &body))
+        }
+        ("soundcloud", StoredSession::SoundCloud { .. }) => {
+            crate::soundcloud::soundcloud_favorite_albums(data_dir)
+        }
+        _ => Ok(Vec::new()),
+    }
+}
+
+fn extract_yt_album_playlist_id(browse: &Value) -> Option<String> {
+    fn pick_from(root: &Value) -> Option<String> {
+        let mut candidates = Vec::new();
+        for key in ["watchPlaylistEndpoint", "watchEndpoint"] {
+            let mut objects = Vec::new();
+            collect_objects_by_key(root, key, &mut objects);
+            for obj in objects {
+                if let Some(pid) = obj
+                    .get("playlistId")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    candidates.push(pid.to_string());
+                }
+            }
+        }
+        candidates
+            .iter()
+            .find(|id| id.starts_with("OLAK5uy_"))
+            .or_else(|| candidates.iter().find(|id| !id.starts_with("RDAMPL")))
+            .or_else(|| candidates.first())
+            .cloned()
+    }
+    // Search header before full browse tree because serde_json sorts keys and
+    // secondaryContents (related albums) precedes tabs (the actual album header).
+    let header = find_first_object(browse, "musicResponsiveHeaderRenderer")
+        .or_else(|| find_first_object(browse, "musicDetailHeaderRenderer"));
+    header.and_then(pick_from).or_else(|| pick_from(browse))
+}
+
+pub(crate) fn set_provider_album_favorite_impl(
+    data_dir: &str,
+    provider: &str,
+    album_id: &str,
+    liked: bool,
+) -> Result<(), SonoraError> {
+    let aid = album_id.trim();
+    if aid.is_empty() {
+        return Err(SonoraError::Parse {
+            reason: "empty album id".to_string(),
+        });
+    }
+    let Some(session) = load_session(data_dir, provider) else {
+        return Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        });
+    };
+    let client = http_client().map_err(|reason| SonoraError::Network { reason })?;
+    match (provider, session) {
+        ("youtube", StoredSession::Youtube { guest: true, .. }) => Err(SonoraError::NotSignedIn {
+            provider: provider.to_string(),
+        }),
+        ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
+            let browse = youtube_post(
+                client,
+                YT_BROWSE_URL,
+                &cookies,
+                authuser,
+                page_id.as_deref(),
+                json!({ "browseId": aid }),
+            )?;
+            let playlist_id = extract_yt_album_playlist_id(&browse).ok_or_else(|| {
+                SonoraError::Parse {
+                    reason: "YouTube Music album has no audio playlist id".to_string(),
+                }
+            })?;
+            let url = if liked { YT_LIKE_URL } else { YT_REMOVELIKE_URL };
+            youtube_post(
+                client,
+                url,
+                &cookies,
+                authuser,
+                page_id.as_deref(),
+                json!({ "target": { "playlistId": playlist_id } }),
+            )?;
+            Ok(())
+        }
+        ("deezer", StoredSession::Deezer { arl }) => {
+            let gw = deezer_gw_session(client, &arl)?;
+            let method = if liked {
+                "album.addFavorite"
+            } else {
+                "album.deleteFavorite"
+            };
+            deezer_gw_call(client, &gw, method, json!({ "ALB_ID": aid }))?;
+            Ok(())
+        }
+        (
+            "tidal",
+            StoredSession::Tidal {
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            },
+        ) => {
+            let (token, uid, cc) = tidal_valid_token(
+                client,
+                data_dir,
+                access_token,
+                refresh_token,
+                expires_at,
+                user_id,
+                country_code,
+                lane,
+            )?;
+            let resp = if liked {
+                client
+                    .post(format!("{TIDAL_API}/users/{uid}/favorites/albums"))
+                    .query(&[("countryCode", cc.as_str())])
+                    .bearer_auth(&token)
+                    .form(&[("albumIds", aid)])
+                    .send()
+            } else {
+                client
+                    .delete(format!("{TIDAL_API}/users/{uid}/favorites/albums/{aid}"))
+                    .query(&[("countryCode", cc.as_str())])
+                    .bearer_auth(&token)
+                    .send()
+            }
+            .map_err(|e| SonoraError::Network {
+                reason: format!("TIDAL album favorite failed: {e}"),
+            })?;
+            let status = resp.status();
+            if status.as_u16() == 401 {
+                return Err(SonoraError::AuthExpired {
+                    reason: "TIDAL token unauthorized".to_string(),
+                });
+            }
+            if !status.is_success() {
+                return Err(SonoraError::Network {
+                    reason: format!("TIDAL returned {status}"),
+                });
+            }
+            Ok(())
+        }
+        (
+            "subsonic",
+            StoredSession::Subsonic {
+                server,
+                username,
+                token,
+                salt,
+                ..
+            },
+        ) => {
+            let endpoint = if liked { "star.view" } else { "unstar.view" };
+            let body = subsonic_get_json(
+                client,
+                &server,
+                endpoint,
+                &username,
+                &token,
+                &salt,
+                &[("albumId", aid)],
+            )?;
+            check_subsonic_response(&body)
+        }
+        (
+            "jellyfin",
+            StoredSession::Jellyfin {
+                server,
+                user_id,
+                token,
+                device_id,
+                ..
+            },
+        ) => jellyfin_set_track_favorite(client, &server, &user_id, &token, &device_id, aid, liked),
+        ("plex", StoredSession::Plex { token, .. }) => {
+            plex_set_track_favorite(client, data_dir, &token, aid, liked)
+        }
+        ("soundcloud", StoredSession::SoundCloud { .. }) => {
+            crate::soundcloud::soundcloud_set_album_favorite(data_dir, aid, liked)
+        }
+        _ => Err(SonoraError::UnsupportedProvider {
+            provider: provider.to_string(),
+        }),
+    }
+}
+
+pub(crate) fn fetch_provider_share_url_impl(
+    data_dir: &str,
+    provider: &str,
+    kind: &str,
+    id: &str,
+) -> Option<String> {
+    if provider == "soundcloud" {
+        return crate::soundcloud::soundcloud_permalink_url(data_dir, kind, id);
+    }
+    crate::links::provider_share_url_impl(provider, kind, id)
+}
+
+fn plex_server_machine_id(
+    client: &reqwest::blocking::Client,
+    uri: &str,
+    srv_token: &str,
+) -> Result<String, SonoraError> {
+    let body = plex_get_json(client, uri, srv_token, "/", &[])?;
+    body.pointer("/MediaContainer/machineIdentifier")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| SonoraError::Parse {
+            reason: "Plex server missing machineIdentifier".to_string(),
+        })
+}
+
 // ---------- YouTube Music ----------
 
 fn youtube_sapisid_hash_for_origin(cookies: &str, stamp: i64, origin: &str) -> Option<String> {
@@ -2770,7 +4108,7 @@ fn parse_yt_two_row_album(r: &Value, default_artist: Option<&str>) -> Option<Rem
         .pointer("/navigationEndpoint/browseEndpoint/browseId")
         .and_then(Value::as_str)
         .map(str::trim)?;
-    if !browse_id.starts_with("MPR") {
+    if !browse_id.starts_with("MPR") && !browse_id.starts_with("FEmusic_library") {
         return None;
     }
     let title = extract_runs_text(r.pointer("/title/runs"));
@@ -10264,4 +11602,51 @@ mod tests {
         assert!(msg.contains("400"));
         assert!(!msg.contains("https://"));
     }
+    #[test]
+    fn yt_album_playlist_id_prefers_header_over_secondary_contents() {
+        let browse = json!({
+            "contents": {
+                "twoColumnBrowseResultsRenderer": {
+                    "secondaryContents": {
+                        "musicTwoRowItemRenderer": {
+                            "navigationEndpoint": {
+                                "watchPlaylistEndpoint": { "playlistId": "OLAK5uy_WRONG_CAROUSEL" }
+                            }
+                        }
+                    },
+                    "tabs": [{
+                        "musicResponsiveHeaderRenderer": {
+                            "buttons": [
+                                {
+                                    "musicPlayButtonRenderer": {
+                                        "playNavigationEndpoint": {
+                                            "watchPlaylistEndpoint": { "playlistId": "OLAK5uy_RIGHT_ALBUM" }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }]
+                }
+            }
+        });
+        assert_eq!(
+            extract_yt_album_playlist_id(&browse).as_deref(),
+            Some("OLAK5uy_RIGHT_ALBUM")
+        );
+    }
+
+    #[test]
+    fn yt_two_row_album_accepts_private_library_prefix() {
+        let renderer = json!({
+            "navigationEndpoint": {
+                "browseEndpoint": { "browseId": "FEmusic_library_privately_owned_release_detail_abc" }
+            },
+            "title": { "runs": [{ "text": "My Album" }] },
+            "subtitle": { "runs": [{ "text": "Artist" }] }
+        });
+        let parsed = parse_yt_two_row_album(&renderer, None).expect("album parsed");
+        assert_eq!(parsed.title, "My Album");
+    }
+
 }
