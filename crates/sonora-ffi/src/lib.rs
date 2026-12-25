@@ -787,6 +787,16 @@ pub fn add_track_to_remote_playlist(
 }
 
 #[uniffi::export]
+pub fn remove_track_from_remote_playlist(
+    data_dir: String,
+    provider: String,
+    playlist_id: String,
+    track_id: String,
+) -> Result<(), SonoraError> {
+    provider::remove_track_from_remote_playlist_impl(&data_dir, &provider, &playlist_id, &track_id)
+}
+
+#[uniffi::export]
 pub fn list_provider_accounts(data_dir: String, provider: String) -> Vec<ProviderAccountSummary> {
     auth::list_provider_accounts_impl(&data_dir, &provider)
 }

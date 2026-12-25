@@ -1264,6 +1264,35 @@ pub(crate) fn soundcloud_add_track_to_playlist(
     Ok(())
 }
 
+pub(crate) fn soundcloud_remove_track_from_playlist(
+    data_dir: &str,
+    playlist_id: &str,
+    track_id: &str,
+) -> Result<(), SonoraError> {
+    let target_id: u64 = track_id.parse().map_err(|_| SonoraError::Parse {
+        reason: "invalid SoundCloud track id".to_string(),
+    })?;
+    let url = format!("{SC_API}/playlists/{playlist_id}");
+    let existing = soundcloud_call_json(data_dir, Method::GET, &url, None)?;
+    let mut track_ids: Vec<u64> = existing
+        .get("tracks")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|t| t.get("id").and_then(Value::as_u64))
+                .collect()
+        })
+        .unwrap_or_default();
+    let prev_len = track_ids.len();
+    track_ids.retain(|id| *id != target_id);
+    if track_ids.len() == prev_len {
+        return Ok(());
+    }
+    let payload = json!({ "playlist": { "tracks": track_ids } });
+    soundcloud_call_json(data_dir, Method::PUT, &url, Some(&payload))?;
+    Ok(())
+}
+
 pub(crate) fn soundcloud_genres(data_dir: &str) -> Result<Vec<RemoteGenre>, SonoraError> {
     let url = format!("{SC_API}/mixed-selections?limit=20");
     let body = soundcloud_call_json(data_dir, Method::GET, &url, None)?;
