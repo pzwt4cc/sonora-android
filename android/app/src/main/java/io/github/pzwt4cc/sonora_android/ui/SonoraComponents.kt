@@ -2174,7 +2174,7 @@ internal fun MiniPlayer(
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_sonora_prev),
-                        contentDescription = "Previous track",
+                        contentDescription = LocalAppStrings.current.previousTrackDesc,
                         tint = SonoraTextPrimary,
                         modifier = Modifier.size(17.dp),
                     )
@@ -2186,7 +2186,7 @@ internal fun MiniPlayer(
                 ) {
                     Icon(
                         painter = painterResource(if (isPlaying) R.drawable.ic_sonora_pause else R.drawable.ic_sonora_play),
-                        contentDescription = if (isPlaying) "Pause" else "Play",
+                        contentDescription = if (isPlaying) LocalAppStrings.current.pauseAction else LocalAppStrings.current.playAction,
                         tint = SonoraTextPrimary,
                         modifier = Modifier.size(18.dp),
                     )
@@ -2198,7 +2198,7 @@ internal fun MiniPlayer(
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_sonora_next),
-                        contentDescription = "Next track",
+                        contentDescription = LocalAppStrings.current.nextTrackDesc,
                         tint = SonoraTextPrimary,
                         modifier = Modifier.size(17.dp),
                     )

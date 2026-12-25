@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<resources>
+    <string name="widget_label">Thanh Sonora (4×1)</string>
+    <string name="widget_description">Thanh phát nhạc nhỏ gọn cho Sonora</string>
+    <string name="widget_square_label">Ô vuông Sonora (2×2)</string>
+    <string name="widget_square_description">Trình phát ảnh bìa hình vuông nhỏ gọn</string>
+    <string name="widget_large_label">Trình phát Sonora (4×2)</string>
+    <string name="widget_large_description">Trình phát mở rộng có phát ngẫu nhiên và yêu thích</string>
+    <string name="widget_empty_subtitle">Chạm để mở trình phát</string>
+    <string name="widget_prev">Bài hát trước</string>
+    <string name="widget_play_pause">Phát hoặc tạm dừng</string>
+    <string name="widget_next">Bài hát tiếp theo</string>
+    <string name="widget_favorite">Yêu thích</string>
+    <string name="widget_shuffle">Phát ngẫu nhiên</string>
+    <string name="widget_repeat">Lặp lại</string>
+</resources>

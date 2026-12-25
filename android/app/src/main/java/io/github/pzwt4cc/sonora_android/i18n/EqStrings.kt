@@ -186,6 +186,8 @@ private val eq_ca = EqStrings(
     normalisationTitle = "Normalitza la sonoritat",
     normalisationDetail = "Manté un volum uniforme entre pistes",
     notConnected = "No connectat",
+    limiter = "Limitador",
+    limiterDetail = "Redueix els pics per sobre del màxim en lloc de deixar-los distorsionar, perquè un realç soni sense abaixar el preamplificador. Funciona mentre l'equalitzador és activat.",
 )
 
 private val eq_cs = EqStrings(
@@ -264,6 +266,8 @@ private val eq_cs = EqStrings(
     normalisationTitle = "Normalizovat hlasitost",
     normalisationDetail = "Drží skladby na stejné hlasitosti",
     notConnected = "Nepřipojeno",
+    limiter = "Limiter",
+    limiterDetail = "Stahuje špičky nad plnou škálou místo ořezu, takže zesílení hraje čistě bez snižování předzesilovače. Funguje, když je zapnutý ekvalizér.",
 )
 
 private val eq_de = EqStrings(
@@ -342,6 +346,8 @@ private val eq_de = EqStrings(
     normalisationTitle = "Lautstärke angleichen",
     normalisationDetail = "Hält Titel auf einer gleichmäßigen Lautstärke",
     notConnected = "Nicht verbunden",
+    limiter = "Limiter",
+    limiterDetail = "Regelt Spitzen oberhalb der Vollaussteuerung herunter, statt sie übersteuern zu lassen, sodass Anhebungen ohne Absenken des Vorverstärkers sauber klingen. Aktiv, solange der Equalizer eingeschaltet ist.",
 )
 
 private val eq_en_US = EqStrings(
@@ -420,6 +426,8 @@ private val eq_en_US = EqStrings(
     normalisationTitle = "Normalize loudness",
     normalisationDetail = "Keeps tracks at a consistent volume",
     notConnected = "Not connected",
+    limiter = "Limiter",
+    limiterDetail = "Turns peaks over full scale down instead of letting them clip, so a boost plays without lowering the preamp. Works while the equalizer is on.",
 )
 
 private val eq_es = EqStrings(
@@ -498,6 +506,8 @@ private val eq_es = EqStrings(
     normalisationTitle = "Normalizar el volumen",
     normalisationDetail = "Mantiene las pistas a un volumen constante",
     notConnected = "No conectado",
+    limiter = "Limitador",
+    limiterDetail = "Reduce los picos por encima del máximo en lugar de dejarlos distorsionar, para que un realce suene sin bajar el preamplificador. Funciona mientras el ecualizador está activado.",
 )
 
 private val eq_fa = EqStrings(
@@ -576,6 +586,8 @@ private val eq_fa = EqStrings(
     normalisationTitle = "یکسان‌سازی بلندی صدا",
     normalisationDetail = "بلندی صدای آهنگ‌ها را یکسان نگه می‌دارد",
     notConnected = "متصل نیست",
+    limiter = "محدودکننده",
+    limiterDetail = "به‌جای اعوجاج پیک‌های فراتر از حداکثر، سطح آن‌ها را پایین می‌آورد تا تقویت صدا بدون کاهش پیش‌تقویت‌کننده پخش شود. هنگام روشن بودن اکولایزر کار می‌کند.",
 )
 
 private val eq_fr = EqStrings(
@@ -654,6 +666,8 @@ private val eq_fr = EqStrings(
     normalisationTitle = "Normaliser le volume",
     normalisationDetail = "Maintient un volume constant entre les titres",
     notConnected = "Non connecté",
+    limiter = "Limiteur",
+    limiterDetail = "Atténue les crêtes au-delà du niveau maximal au lieu de les laisser saturer, afin de profiter d'un gain sans baisser le préampli. Actif lorsque l'égaliseur est activé.",
 )
 
 private val eq_id = EqStrings(
@@ -732,6 +746,8 @@ private val eq_id = EqStrings(
     normalisationTitle = "Normalisasi volume",
     normalisationDetail = "Menjaga volume suara trek tetap konsisten",
     notConnected = "Tidak terhubung",
+    limiter = "Limiter",
+    limiterDetail = "Menurunkan puncak sinyal di atas batas penuh agar tidak pecah, sehingga penguatan tetap jernih tanpa menurunkan preamp. Berfungsi saat equalizer aktif.",
 )
 
 private val eq_it = EqStrings(
@@ -810,6 +826,8 @@ private val eq_it = EqStrings(
     normalisationTitle = "Normalizza volume",
     normalisationDetail = "Mantiene le tracce a un volume uniforme",
     notConnected = "Non connesso",
+    limiter = "Limitatore",
+    limiterDetail = "Attenua i picchi oltre il fondo scala invece di lasciarli distorcere, così un boost suona senza abbassare il preamplificatore. Funziona mentre l'equalizzatore è attivo.",
 )
 
 private val eq_ja = EqStrings(
@@ -888,6 +906,8 @@ private val eq_ja = EqStrings(
     normalisationTitle = "音量を平準化",
     normalisationDetail = "曲ごとの音量を一定に保つ",
     notConnected = "未接続",
+    limiter = "リミッター",
+    limiterDetail = "フルスケールを超えるピークをクリップさせずに抑え、プリアンプを下げずにブーストを再生できるようにします。イコライザーがオンのときに機能します。",
 )
 
 private val eq_ko = EqStrings(
@@ -966,6 +986,8 @@ private val eq_ko = EqStrings(
     normalisationTitle = "음량 평준화",
     normalisationDetail = "모든 트랙의 볼륨을 일정하게 유지합니다.",
     notConnected = "연결되지 않음",
+    limiter = "리미터",
+    limiterDetail = "최대 레벨을 넘는 피크가 찢어지지 않도록 낮춰 프리앰프를 줄이지 않고도 부스트를 재생할 수 있습니다. 이퀄라이저가 켜져 있을 때 작동합니다.",
 )
 
 private val eq_pl = EqStrings(
@@ -1044,6 +1066,8 @@ private val eq_pl = EqStrings(
     normalisationTitle = "Normalizacja głośności",
     normalisationDetail = "Utrzymuje stałą głośność utworów",
     notConnected = "Niepodłączone",
+    limiter = "Limiter",
+    limiterDetail = "Obniża szczyty powyżej pełnej skali zamiast dopuszczać do przesterowania, dzięki czemu podbicie gra czysto bez obniżania przedwzmacniacza. Działa, gdy korektor jest włączony.",
 )
 
 private val eq_pt_BR = EqStrings(
@@ -1122,6 +1146,8 @@ private val eq_pt_BR = EqStrings(
     normalisationTitle = "Normalizar volume",
     normalisationDetail = "Mantém as faixas em um volume consistente",
     notConnected = "Não conectado",
+    limiter = "Limitador",
+    limiterDetail = "Reduz picos acima da escala máxima em vez de deixá-los distorcer, permitindo reforços sem baixar o pré-amplificador. Funciona com o equalizador ativado.",
 )
 
 private val eq_pt_PT = EqStrings(
@@ -1200,6 +1226,8 @@ private val eq_pt_PT = EqStrings(
     normalisationTitle = "Normalizar volume",
     normalisationDetail = "Manter as faixas num volume consistente",
     notConnected = "Não ligado",
+    limiter = "Limitador",
+    limiterDetail = "Reduz picos acima da escala máxima em vez de os deixar distorcer, permitindo reforços sem baixar o pré-amplificador. Funciona com o equalizador ativado.",
 )
 
 private val eq_ru = EqStrings(
@@ -1358,6 +1386,8 @@ private val eq_sq = EqStrings(
     normalisationTitle = "Normalizo volumin",
     normalisationDetail = "Mban këngët në një volum të qëndrueshëm",
     notConnected = "E palidhur",
+    limiter = "Kufizuesi",
+    limiterDetail = "Ul kulmet mbi shkallën maksimale në vend që t'i lërë të shtrembërohen, që ngritja e sinjalit të luhet pa ulur parampin. Punon kur ekualizuesi është aktiv.",
 )
 
 private val eq_tr = EqStrings(
@@ -1436,6 +1466,8 @@ private val eq_tr = EqStrings(
     normalisationTitle = "Ses düzeyini eşitle",
     normalisationDetail = "Parçaları tutarlı bir ses düzeyinde tutar",
     notConnected = "Bağlı değil",
+    limiter = "Sınırlayıcı",
+    limiterDetail = "Tam ölçeği aşan tepe noktalarını bozulmaya bırakmak yerine düşürür; böylece ön yükselticiyi kısmadan güçlendirme yapılabilir. Ekolayzır açıkken çalışır.",
 )
 
 private val eq_uk = EqStrings(
@@ -1514,6 +1546,8 @@ private val eq_uk = EqStrings(
     normalisationTitle = "Нормалізація гучності",
     normalisationDetail = "Тримає треки на однаковій гучності",
     notConnected = "Не підключено",
+    limiter = "Лімітер",
+    limiterDetail = "Приглушує піки вище повного рівня замість кліпінгу, тож підсилення звучить чисто без зниження передпідсилювача. Працює, коли еквалайзер увімкнено.",
 )
 
 private val eq_vi = EqStrings(
@@ -1592,6 +1626,8 @@ private val eq_vi = EqStrings(
     normalisationTitle = "Chuẩn hóa âm lượng",
     normalisationDetail = "Giữ các bài hát ở mức âm lượng đồng đều",
     notConnected = "Chưa kết nối",
+    limiter = "Bộ giới hạn",
+    limiterDetail = "Giảm các đỉnh vượt mức tối đa thay vì để méo tiếng, giúp tăng âm mà không cần giảm preamp. Hoạt động khi bộ cân bằng đang bật.",
 )
 
 private val eq_zh_CN = EqStrings(
@@ -1670,6 +1706,8 @@ private val eq_zh_CN = EqStrings(
     normalisationTitle = "音量标准化",
     normalisationDetail = "保持歌曲音量一致",
     notConnected = "未连接",
+    limiter = "限幅器",
+    limiterDetail = "在峰值超过满刻度时自动压低而不产生削波失真，使增益提升无需降低前置放大即可清晰播放。在均衡器开启时生效。",
 )
 
 internal fun eqStringsFor(localeTag: String): EqStrings = when (localeTag) {

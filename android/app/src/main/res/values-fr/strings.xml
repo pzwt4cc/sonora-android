@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<resources>
+    <string name="widget_label">Barre Sonora (4×1)</string>
+    <string name="widget_description">Barre de lecture compacte pour Sonora</string>
+    <string name="widget_square_label">Carré Sonora (2×2)</string>
+    <string name="widget_square_description">Lecteur carré compact avec pochette</string>
+    <string name="widget_large_label">Lecteur Sonora (4×2)</string>
+    <string name="widget_large_description">Lecteur étendu avec aléatoire et favoris</string>
+    <string name="widget_empty_subtitle">Appuyez pour ouvrir le lecteur</string>
+    <string name="widget_prev">Titre précédent</string>
+    <string name="widget_play_pause">Lecture ou pause</string>
+    <string name="widget_next">Titre suivant</string>
+    <string name="widget_favorite">Favoris</string>
+    <string name="widget_shuffle">Lecture aléatoire</string>
+    <string name="widget_repeat">Répéter</string>
+</resources>

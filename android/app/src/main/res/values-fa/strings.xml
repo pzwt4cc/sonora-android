@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<resources>
+    <string name="widget_label">نوار Sonora (۴×۱)</string>
+    <string name="widget_description">نوار پخش فشرده برای Sonora</string>
+    <string name="widget_square_label">مربع Sonora (۲×۲)</string>
+    <string name="widget_square_description">پخش‌کننده مربعی فشرده با کاور آلبوم</string>
+    <string name="widget_large_label">پخش‌کننده Sonora (۴×۲)</string>
+    <string name="widget_large_description">پخش‌کننده کامل با پخش تصادفی و علاقه‌مندی‌ها</string>
+    <string name="widget_empty_subtitle">برای باز کردن پخش‌کننده لمس کنید</string>
+    <string name="widget_prev">آهنگ قبلی</string>
+    <string name="widget_play_pause">پخش یا توقف</string>
+    <string name="widget_next">آهنگ بعدی</string>
+    <string name="widget_favorite">علاقه‌مندی‌ها</string>
+    <string name="widget_shuffle">پخش تصادفی</string>
+    <string name="widget_repeat">تکرار</string>
+</resources>

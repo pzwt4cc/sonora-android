@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<resources>
+    <string name="widget_label">Sonora 播放条 (4×1)</string>
+    <string name="widget_description">Sonora 紧凑播放控制条</string>
+    <string name="widget_square_label">Sonora 方形 (2×2)</string>
+    <string name="widget_square_description">紧凑的方形封面播放器</string>
+    <string name="widget_large_label">Sonora 播放器 (4×2)</string>
+    <string name="widget_large_description">带随机播放与收藏的扩展播放器</string>
+    <string name="widget_empty_subtitle">点击打开播放器</string>
+    <string name="widget_prev">上一首</string>
+    <string name="widget_play_pause">播放或暂停</string>
+    <string name="widget_next">下一首</string>
+    <string name="widget_favorite">收藏</string>
+    <string name="widget_shuffle">随机播放</string>
+    <string name="widget_repeat">循环</string>
+</resources>

@@ -2812,6 +2812,7 @@ private fun CompactCollectionTopBarContent(
 @Composable
 internal fun CollectionActionRow(
     onPlayClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
     onShuffleClick: (() -> Unit)? = null,
     isFavorite: Boolean = false,
     onFavoriteClick: (() -> Unit)? = null,
@@ -2820,7 +2821,6 @@ internal fun CollectionActionRow(
     onDownloadClick: (() -> Unit)? = null,
     menuActive: Boolean = false,
     onMenuClick: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
     val s2 = remember(strings.localeTag) { stage2StringsFor(strings.localeTag) }

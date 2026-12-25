@@ -3,6 +3,7 @@ package io.github.pzwt4cc.sonora_android.ui
 import io.github.pzwt4cc.sonora_android.R
 import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
 import io.github.pzwt4cc.sonora_android.i18n.Stage3Strings
+import io.github.pzwt4cc.sonora_android.i18n.eqStringsFor
 import io.github.pzwt4cc.sonora_android.i18n.stage3StringsFor
 import io.github.pzwt4cc.sonora_android.player.AudioRouteDevice
 import io.github.pzwt4cc.sonora_android.player.AudioRouteMonitor
@@ -488,6 +489,7 @@ internal fun NowPlayingScreen(
     val view = LocalView.current
     val appStrings = LocalAppStrings.current
     val s3 = remember(appStrings.localeTag) { stage3StringsFor(appStrings.localeTag) }
+    val eqStrings = remember(appStrings.localeTag) { eqStringsFor(appStrings.localeTag) }
     val resolvedDataDir = remember(dataDir, context) { dataDir.ifBlank { context.filesDir.absolutePath } }
     var isSeeking by remember { mutableStateOf(false) }
     var sliderFraction by remember { mutableFloatStateOf(0f) }
@@ -829,7 +831,7 @@ internal fun NowPlayingScreen(
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_sonora_chevron_down),
-                        contentDescription = "Collapse player",
+                        contentDescription = appStrings.collapsePlayerDesc,
                         tint = SonoraTextSecondary,
                         modifier = Modifier.size(24.dp),
                     )
@@ -968,7 +970,7 @@ internal fun NowPlayingScreen(
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_sonora_equalizer),
-                            contentDescription = "Equalizer",
+                            contentDescription = eqStrings.title,
                             tint = if (eqEnabled) accentColor else SonoraTextSecondary,
                             modifier = Modifier.size(19.dp),
                         )
@@ -1331,7 +1333,7 @@ internal fun NowPlayingScreen(
                             Box(modifier = Modifier.fillMaxSize()) {
                                 Icon(
                                     painter = painterResource(R.drawable.ic_sonora_shuffle),
-                                    contentDescription = "Shuffle",
+                                    contentDescription = appStrings.shuffleMixDesc,
                                     tint = shuffleTint,
                                     modifier = Modifier
                                         .align(Alignment.Center)
@@ -1361,7 +1363,7 @@ internal fun NowPlayingScreen(
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_sonora_prev),
-                                contentDescription = "Previous track",
+                                contentDescription = appStrings.previousTrackDesc,
                                 tint = SonoraTextPrimary,
                                 modifier = Modifier.size(28.dp),
                             )
@@ -1375,7 +1377,7 @@ internal fun NowPlayingScreen(
                                 painter = painterResource(
                                     if (isCoverExpanded) R.drawable.ic_sonora_pause_outline else R.drawable.ic_sonora_play_outline,
                                 ),
-                                contentDescription = if (isCoverExpanded) "Pause" else "Play",
+                                contentDescription = if (isCoverExpanded) appStrings.pauseAction else appStrings.playAction,
                                 tint = SonoraTextPrimary,
                                 modifier = Modifier.size(30.dp),
                             )
@@ -1387,7 +1389,7 @@ internal fun NowPlayingScreen(
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_sonora_next),
-                                contentDescription = "Next track",
+                                contentDescription = appStrings.nextTrackDesc,
                                 tint = SonoraTextPrimary,
                                 modifier = Modifier.size(28.dp),
                             )
@@ -1417,7 +1419,7 @@ internal fun NowPlayingScreen(
                                             R.drawable.ic_sonora_repeat
                                         },
                                     ),
-                                    contentDescription = "Repeat",
+                                    contentDescription = appStrings.repeatDesc,
                                     tint = repeatTint,
                                     modifier = Modifier
                                         .align(Alignment.Center)

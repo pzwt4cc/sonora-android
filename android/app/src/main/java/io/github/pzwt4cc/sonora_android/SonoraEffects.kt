@@ -144,6 +144,10 @@ internal fun SonoraAppEffects(
         PlaybackService.setGaplessPlayback(state.settings.gaplessPlayback)
     }
 
+    LaunchedEffect(state.settings.appLanguage) {
+        PlaybackService.notifyLanguageChanged(context)
+    }
+
     LaunchedEffect(context, state.searchHistoryScope) {
         val historyScope = state.searchHistoryScope
         val loaded = withContext(Dispatchers.IO) {

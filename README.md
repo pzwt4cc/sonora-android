@@ -50,6 +50,31 @@
   </p>
 </div>
 
+<details>
+  <summary>More screenshots</summary>
+  <br />
+  <div align="center">
+    <table align="center">
+      <tr>
+        <td align="center" width="33%">
+          <img src="./.github/screenshots/android/lyrics.png" width="245" alt="Word-by-word synced lyrics" />
+        </td>
+        <td align="center" width="33%">
+          <img src="./.github/screenshots/android/equalizer.png" width="245" alt="20-band equalizer with live spectrum analyzer and limiter" />
+        </td>
+        <td align="center" width="33%">
+          <img src="./.github/screenshots/android/album.png" width="245" alt="Album page with tracklist and mini-player" />
+        </td>
+      </tr>
+    </table>
+    <p align="center">
+      <sub>
+        Word-by-word synced lyrics, 20-band equalizer with live spectrum &amp; DSP readout, and album page.
+      </sub>
+    </p>
+  </div>
+</details>
+
 > [!IMPORTANT]
 > **Sonora is not a piracy tool.**
 >
@@ -61,10 +86,10 @@
 
 ## Features
 
-- **Local & Streaming Sources**: Play local audio (`MediaStore`) or connect **YouTube Music**, **TIDAL**, **Subsonic**, **Jellyfin**, and **Plex** via [`crates/sonora-ffi`](crates/sonora-ffi).
+- **Local & Streaming Sources**: Play local audio (`MediaStore`) or connect **YouTube Music**, **TIDAL**, **Deezer**, **Subsonic**, **Jellyfin**, and **Plex** via [`crates/sonora-ffi`](crates/sonora-ffi).
 - **Search & Pinning**: Filter by **Tracks**, **Albums**, **Artists**, and **Playlists**, open artist/album pages, and pin favorites to Home.
 - **Fullscreen Player & Lyrics**: Ambient cover backdrop, dynamic cover accents, smooth mini-player transitions (with swipe-down to close), queue controls, and synced LRCLIB lyrics.
-- **Native Playback**: Foreground `Media3` / `ExoPlayer` service, media notification controls, pause-on-disconnect, in-app GitHub updates, and 21 languages (including RTL).
+- **Native Playback**: Foreground `Media3` / `ExoPlayer` service, media notification controls, pause-on-disconnect, in-app GitHub updates, and 20 languages (including RTL).
 
 ## Download & Compatibility
 
@@ -93,6 +118,33 @@ source ./env.sh
 ```
 
 The generated APK will be at `android/app/build/outputs/apk/debug/app-debug.apk`.
+
+## Translations
+
+Core UI, streaming, appearance, scrobbling, equalizer, and widget strings (512 keys) are translated for all 20 shipped locales. Android-specific extra feature strings (`ExtraFeaturesStrings.kt`, 113 keys) are currently available in English and Russian only and fall back to English for other locales.
+
+| Language                       | Translated | Coverage |
+| ------------------------------ | ---------- | -------- |
+| English (`en-US`)              | 625/625    | 100%     |
+| Deutsch (`de`)                 | 512/625    | 82%      |
+| Español (`es`)                 | 512/625    | 82%      |
+| Català (`ca`)                  | 512/625    | 82%      |
+| Français (`fr`)                | 512/625    | 82%      |
+| Italiano (`it`)                | 512/625    | 82%      |
+| Bahasa Indonesia (`id`)        | 512/625    | 82%      |
+| 日本語 (`ja`)                  | 512/625    | 82%      |
+| 한국어 (`ko`)                  | 512/625    | 82%      |
+| Русский (`ru`)                 | 625/625    | 100%     |
+| Українська (`uk`)              | 512/625    | 82%      |
+| Polski (`pl`)                  | 512/625    | 82%      |
+| Čeština (`cs`)                 | 512/625    | 82%      |
+| Português (Brasil) (`pt-BR`)   | 512/625    | 82%      |
+| Português (Portugal) (`pt-PT`) | 512/625    | 82%      |
+| 简体中文 (`zh-CN`)             | 512/625    | 82%      |
+| Türkçe (`tr`)                  | 512/625    | 82%      |
+| Shqip (`sq`)                   | 512/625    | 82%      |
+| Tiếng Việt (`vi`)              | 512/625    | 82%      |
+| فارسی (`fa`)                   | 512/625    | 82%      |
 
 ## Upstream & Credits
 

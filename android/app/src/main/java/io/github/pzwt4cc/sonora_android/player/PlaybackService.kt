@@ -4,6 +4,7 @@ import io.github.pzwt4cc.sonora_android.MainActivity
 import io.github.pzwt4cc.sonora_android.R
 import io.github.pzwt4cc.sonora_android.data.LOCAL_ARTWORK_SCHEME
 import io.github.pzwt4cc.sonora_android.data.LocalMusicScanner
+import io.github.pzwt4cc.sonora_android.i18n.localizedContext
 import io.github.pzwt4cc.sonora_android.ui.SonoraPrefs
 import io.github.pzwt4cc.sonora_android.widget.SonoraWidgetProvider
 import io.github.pzwt4cc.sonora_android.widget.WidgetSnapshot
@@ -468,7 +469,7 @@ class PlaybackService : MediaSessionService() {
                         nm?.createNotificationChannel(
                             NotificationChannel(
                                 DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID,
-                                getString(R.string.widget_label),
+                                localizedContext(this).getString(R.string.widget_label),
                                 NotificationManager.IMPORTANCE_LOW,
                             ),
                         )
@@ -510,7 +511,8 @@ class PlaybackService : MediaSessionService() {
         val remote = remoteTransportDelegate
         val canFav = remote?.canToggleFavorite() == true
         val isFav = canFav && remote?.isCurrentFavorite() == true
-        return "$shuffleEnabled|$repeatMode|$canFav|$isFav"
+        val lang = SonoraPrefs.load(this).appLanguage
+        return "$shuffleEnabled|$repeatMode|$canFav|$isFav|$lang"
     }
 
     private fun buildShuffleButton(): CommandButton {
@@ -521,7 +523,7 @@ class PlaybackService : MediaSessionService() {
             .setCustomIconResId(
                 if (shuffleEnabled) R.drawable.ic_sonora_shuffle else R.drawable.ic_sonora_shuffle_off,
             )
-            .setDisplayName(getString(R.string.widget_shuffle))
+            .setDisplayName(localizedContext(this).getString(R.string.widget_shuffle))
             .setSessionCommand(COMMAND_TOGGLE_SHUFFLE)
             .setEnabled(true)
             .setSlots(CommandButton.SLOT_OVERFLOW)
@@ -542,7 +544,7 @@ class PlaybackService : MediaSessionService() {
         }
         return CommandButton.Builder(repeatIcon)
             .setCustomIconResId(customIcon)
-            .setDisplayName(getString(R.string.widget_repeat))
+            .setDisplayName(localizedContext(this).getString(R.string.widget_repeat))
             .setSessionCommand(COMMAND_CYCLE_REPEAT)
             .setEnabled(true)
             .setSlots(CommandButton.SLOT_OVERFLOW)
@@ -552,12 +554,13 @@ class PlaybackService : MediaSessionService() {
     private fun buildMediaButtons(): List<CommandButton> =
         listOf(buildShuffleButton(), buildRepeatButton())
 
-    internal fun buildNotificationButtons(showPauseButton: Boolean): List<CommandButton> =
-        listOf(
+    internal fun buildNotificationButtons(showPauseButton: Boolean): List<CommandButton> {
+        val res = localizedContext(this)
+        return listOf(
             buildShuffleButton(),
             CommandButton.Builder(CommandButton.ICON_PREVIOUS)
                 .setCustomIconResId(R.drawable.ic_sonora_prev)
-                .setDisplayName(getString(R.string.widget_prev))
+                .setDisplayName(res.getString(R.string.widget_prev))
                 .setPlayerCommand(Player.COMMAND_SEEK_TO_PREVIOUS)
                 .setEnabled(true)
                 .build(),
@@ -567,18 +570,19 @@ class PlaybackService : MediaSessionService() {
                 .setCustomIconResId(
                     if (showPauseButton) R.drawable.ic_sonora_pause else R.drawable.ic_sonora_play,
                 )
-                .setDisplayName(getString(R.string.widget_play_pause))
+                .setDisplayName(res.getString(R.string.widget_play_pause))
                 .setPlayerCommand(Player.COMMAND_PLAY_PAUSE)
                 .setEnabled(true)
                 .build(),
             CommandButton.Builder(CommandButton.ICON_NEXT)
                 .setCustomIconResId(R.drawable.ic_sonora_next)
-                .setDisplayName(getString(R.string.widget_next))
+                .setDisplayName(res.getString(R.string.widget_next))
                 .setPlayerCommand(Player.COMMAND_SEEK_TO_NEXT)
                 .setEnabled(true)
                 .build(),
             buildRepeatButton(),
         )
+    }
 
     private class SonoraMediaNotificationProvider(
         private val service: PlaybackService,
@@ -796,6 +800,22 @@ class PlaybackService : MediaSessionService() {
                 val svc = activeInstance ?: return@post
                 svc.sessionPlayer?.notifyRemoteStateChanged()
                 svc.syncSystemSurfaces()
+            }
+        }
+
+        fun notifyLanguageChanged(context: Context) {
+            val appContext = context.applicationContext
+            mainHandler.post {
+                val svc = activeInstance
+                if (svc != null) {
+                    svc.lastButtonSignature = null
+                    svc.syncSystemSurfaces()
+                }
+                SonoraWidgetProvider.updateAll(
+                    context = appContext,
+                    snapshot = currentWidgetSnapshot(),
+                    partialControlsOnly = false,
+                )
             }
         }
 

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<resources>
+    <string name="widget_label">Sonora Çubuğu (4×1)</string>
+    <string name="widget_description">Sonora için kompakt oynatma çubuğu</string>
+    <string name="widget_square_label">Sonora Kare (2×2)</string>
+    <string name="widget_square_description">Kapaklı kompakt kare oynatıcı</string>
+    <string name="widget_large_label">Sonora Oynatıcı (4×2)</string>
+    <string name="widget_large_description">Karıştırma ve favorili genişletilmiş oynatıcı</string>
+    <string name="widget_empty_subtitle">Oynatıcıyı açmak için dokun</string>
+    <string name="widget_prev">Önceki parça</string>
+    <string name="widget_play_pause">Oynat veya duraklat</string>
+    <string name="widget_next">Sonraki parça</string>
+    <string name="widget_favorite">Favoriler</string>
+    <string name="widget_shuffle">Karıştır</string>
+    <string name="widget_repeat">Tekrarla</string>
+</resources>
