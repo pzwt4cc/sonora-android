@@ -114,7 +114,24 @@ internal sealed interface PendingPlaylistDelete {
     data class ServerSmart(val playlist: ServerSmartPlaylist) : PendingPlaylistDelete {
         override val name: String get() = playlist.name
     }
+    data class Remote(val playlist: RemotePlaylist) : PendingPlaylistDelete {
+        override val name: String get() = playlist.title
+    }
 }
+
+internal data class RemotePlaylistAddTarget(
+    val provider: String,
+    val subtitle: String,
+    val trackIds: List<String>,
+)
+
+internal data class CopyLinkTarget(
+    val provider: String,
+    val kind: String,
+    val id: String,
+    val title: String,
+    val artist: String = "",
+)
 
 internal class ScrobbleRuntimeState {
     var key: String? = null
@@ -158,6 +175,7 @@ internal class SonoraAppState(
     var onLaunchPermissions: (Array<String>) -> Unit = {}
     var onLaunchWriteRequest: (IntentSenderRequest) -> Unit = {}
     var onLaunchImportPlaylist: () -> Unit = {}
+    var onLaunchPlaylistFromFolder: () -> Unit = {}
     var onLaunchExportPlaylist: (String) -> Unit = {}
 
     var settings by mutableStateOf(SonoraPrefs.load(context))
@@ -254,10 +272,19 @@ internal class SonoraAppState(
     var upNextSeedId by mutableStateOf<String?>(null)
     var upNextTracks by mutableStateOf<List<RemoteTrack>>(emptyList())
     var upNextLoading by mutableStateOf(false)
+    var providersLoaded by mutableStateOf(false)
     var remoteTrackForMenu by mutableStateOf<RemoteTrack?>(null)
-    var remoteTrackForPlaylistDialog by mutableStateOf<RemoteTrack?>(null)
+    var remotePlaylistAddTarget by mutableStateOf<RemotePlaylistAddTarget?>(null)
+    var showCreateRemotePlaylistDialog by mutableStateOf(false)
+    var pendingRemoteTrackIdsForNewPlaylist by mutableStateOf<Pair<String, List<String>>?>(null)
+    var editingRemotePlaylist by mutableStateOf<RemotePlaylist?>(null)
+    var remotePlaylistIsPublic by mutableStateOf<Map<String, Boolean>>(emptyMap())
+    var copyLinkTarget by mutableStateOf<CopyLinkTarget?>(null)
+    var incomingDeepLinkUrl by mutableStateOf<String?>(null)
     var hiddenPlaylistTrackKeys by mutableStateOf<Set<String>>(emptySet())
     var favoriteTrackKeys by mutableStateOf<Set<String>>(emptySet())
+    var favoriteAlbumKeys by mutableStateOf<Set<String>>(emptySet())
+    var favoriteRemoteAlbums by mutableStateOf<List<RemoteAlbum>>(emptyList())
     var favoritesLoaded by mutableStateOf(false)
     var pendingFavoriteRemoval by mutableStateOf<PendingFavoriteRemoval?>(null)
     var pendingRemovalSeq by mutableLongStateOf(0L)
@@ -784,7 +811,39 @@ internal fun rememberSonoraAppState(context: Context): SonoraAppState {
     }
     state.onLaunchPermissions = { perms -> permissionsLauncher.launch(perms) }
     state.onLaunchWriteRequest = { req -> writeRequestLauncher.launch(req) }
+    val playlistFromFolderLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        val rel = uri?.let { LocalMusicScanner.treeUriToRelativePath(it) }
+            ?: return@rememberLauncherForActivityResult
+        val folderName = rel.trimEnd('/').substringAfterLast('/').ifBlank { "Folder playlist" }
+        val localTracks = state.visibleTracks
+        scope.launch {
+            val matched = localTracks.filter { tr ->
+                LocalMusicScanner.normalizeFolderPath(tr.relativePath).startsWith(rel, ignoreCase = true)
+            }
+            if (matched.isEmpty()) {
+                Toast.makeText(context, state.strings.folderNoTracksToast, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val addedCount = withContext(Dispatchers.IO) {
+                val created = createPlaylist(dataDir, folderName) ?: return@withContext -1
+                addTracksToPlaylist(dataDir, created.id, matched.map { it.contentUri.toString() }).toInt()
+            }
+            if (addedCount > 0) {
+                state.refreshPlaylists()
+                Toast.makeText(
+                    context,
+                    state.s5.importedPlaylistToast(folderName, addedCount, matched.size),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } else {
+                Toast.makeText(context, state.strings.folderNoTracksToast, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     state.onLaunchImportPlaylist = { importPlaylistLauncher.launch(arrayOf("*/*")) }
+    state.onLaunchPlaylistFromFolder = { playlistFromFolderLauncher.launch(null) }
     state.onLaunchExportPlaylist = { suggestedName -> exportPlaylistLauncher.launch(suggestedName) }
 
     return state

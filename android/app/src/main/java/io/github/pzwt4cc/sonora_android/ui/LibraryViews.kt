@@ -1351,6 +1351,12 @@ internal fun RemotePlaylistDetailView(
     selectedTrackKeys: Set<String> = emptySet(),
     onToggleSelectTrack: ((RemoteTrack) -> Unit)? = null,
     onTracksLoaded: ((List<RemoteTrack>) -> Unit)? = null,
+    isPublic: Boolean? = null,
+    onLoadVisibility: (() -> Unit)? = null,
+    onTogglePublic: (() -> Unit)? = null,
+    onEditPlaylist: (() -> Unit)? = null,
+    onDeletePlaylist: (() -> Unit)? = null,
+    onCopyLink: (() -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
@@ -1407,7 +1413,11 @@ internal fun RemotePlaylistDetailView(
             else -> ""
         }
     }
-    val hasPlaylistMenu = onTogglePin != null || hasPlaylistBulkDownload || displayedTracks.isNotEmpty()
+    val hasPlaylistMenu = onTogglePin != null || hasPlaylistBulkDownload || displayedTracks.isNotEmpty() ||
+        onTogglePublic != null || onEditPlaylist != null || onDeletePlaylist != null || onCopyLink != null
+    LaunchedEffect(showCollectionMenu, playlist.provider, playlist.id) {
+        if (showCollectionMenu) onLoadVisibility?.invoke()
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         DetailTopBar(
@@ -1672,14 +1682,7 @@ internal fun RemotePlaylistDetailView(
             allDownloaded = allPlaylistDownloaded,
             anyDownloading = anyPlaylistDownloading,
             onDismiss = { showCollectionMenu = false },
-            onDownloadAll = if (hasPlaylistBulkDownload) {
-                {
-                    showCollectionMenu = false
-                    onDownloadAll?.invoke(tracks)
-                }
-            } else {
-                null
-            },
+            onDownloadAll = null,
             onTogglePin = onTogglePin?.let { toggle ->
                 {
                     showCollectionMenu = false
@@ -1729,6 +1732,31 @@ internal fun RemotePlaylistDetailView(
             } else {
                 null
             },
+            isPublic = isPublic,
+            onTogglePublic = onTogglePublic?.let { fn ->
+                {
+                    showCollectionMenu = false
+                    fn()
+                }
+            },
+            onEditPlaylist = onEditPlaylist?.let { fn ->
+                {
+                    showCollectionMenu = false
+                    fn()
+                }
+            },
+            onDeletePlaylist = onDeletePlaylist?.let { fn ->
+                {
+                    showCollectionMenu = false
+                    fn()
+                }
+            },
+            onCopyLink = onCopyLink?.let { fn ->
+                {
+                    showCollectionMenu = false
+                    fn()
+                }
+            },
         )
     }
 }
@@ -1763,6 +1791,10 @@ internal fun RemoteAlbumDetailView(
     selectedTrackKeys: Set<String> = emptySet(),
     onToggleSelectTrack: ((RemoteTrack) -> Unit)? = null,
     onTracksLoaded: ((List<RemoteTrack>) -> Unit)? = null,
+    isFavorite: Boolean = false,
+    onToggleFavoriteAlbum: (() -> Unit)? = null,
+    onAddAlbumToPlaylist: ((List<RemoteTrack>) -> Unit)? = null,
+    onCopyLink: (() -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
@@ -1816,7 +1848,8 @@ internal fun RemoteAlbumDetailView(
             append(strings.formatTracksCount(tracks.size))
         }
     }
-    val hasAlbumMenu = onTogglePin != null || hasAlbumBulkDownload || displayedTracks.isNotEmpty()
+    val hasAlbumMenu = onTogglePin != null || hasAlbumBulkDownload || displayedTracks.isNotEmpty() ||
+        onToggleFavoriteAlbum != null || onCopyLink != null
 
     Column(modifier = Modifier.fillMaxSize()) {
         DetailTopBar(
@@ -1971,6 +2004,8 @@ internal fun RemoteAlbumDetailView(
                         } else {
                             null
                         },
+                        isFavorite = isFavorite,
+                        onFavoriteClick = onToggleFavoriteAlbum,
                         allDownloaded = allAlbumDownloaded,
                         anyDownloading = anyAlbumDownloading,
                         onDownloadClick = if (hasAlbumBulkDownload) {
@@ -2122,14 +2157,7 @@ internal fun RemoteAlbumDetailView(
             allDownloaded = allAlbumDownloaded,
             anyDownloading = anyAlbumDownloading,
             onDismiss = { showCollectionMenu = false },
-            onDownloadAll = if (hasAlbumBulkDownload) {
-                {
-                    showCollectionMenu = false
-                    onDownloadAll?.invoke(tracks)
-                }
-            } else {
-                null
-            },
+            onDownloadAll = null,
             onTogglePin = onTogglePin?.let { toggle ->
                 {
                     showCollectionMenu = false
@@ -2178,6 +2206,22 @@ internal fun RemoteAlbumDetailView(
                 }
             } else {
                 null
+            },
+            isFavorite = false,
+            onToggleFavorite = null,
+            onAddToPlaylist = if (tracks.isNotEmpty() && onAddAlbumToPlaylist != null) {
+                {
+                    showCollectionMenu = false
+                    onAddAlbumToPlaylist(tracks)
+                }
+            } else {
+                null
+            },
+            onCopyLink = onCopyLink?.let { fn ->
+                {
+                    showCollectionMenu = false
+                    fn()
+                }
             },
         )
     }
@@ -2769,6 +2813,8 @@ private fun CompactCollectionTopBarContent(
 internal fun CollectionActionRow(
     onPlayClick: (() -> Unit)?,
     onShuffleClick: (() -> Unit)? = null,
+    isFavorite: Boolean = false,
+    onFavoriteClick: (() -> Unit)? = null,
     allDownloaded: Boolean = false,
     anyDownloading: Boolean = false,
     onDownloadClick: (() -> Unit)? = null,
@@ -2829,6 +2875,32 @@ internal fun CollectionActionRow(
                         painter = painterResource(R.drawable.ic_sonora_shuffle),
                         contentDescription = strings.shuffleMixDesc,
                         tint = SonoraTextPrimary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+        if (onFavoriteClick != null) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = if (isFavorite) SonoraPrimary.copy(alpha = 0.14f) else SonoraSurface,
+                border = BorderStroke(1.dp, if (isFavorite) SonoraPrimary.copy(alpha = 0.45f) else SonoraBorder),
+                modifier = Modifier
+                    .size(width = 38.dp, height = 36.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onFavoriteClick),
+            ) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        painter = painterResource(
+                            if (isFavorite) R.drawable.ic_sonora_heart_filled else R.drawable.ic_sonora_heart,
+                        ),
+                        contentDescription = if (isFavorite) {
+                            strings.removeFromFavoritesAction
+                        } else {
+                            strings.addToFavoritesAction
+                        },
+                        tint = if (isFavorite) SonoraPrimary else SonoraTextPrimary,
                         modifier = Modifier.size(16.dp),
                     )
                 }
@@ -2969,10 +3041,17 @@ private fun EmptyLibraryMessage(text: String, bottomPadding: Dp, topPadding: Dp 
 @Composable
 internal fun CreatePlaylistDialog(
     onDismiss: () -> Unit,
-    onCreate: (String) -> Unit,
+    onCreate: (String, Boolean) -> Unit,
+    providerLabel: String? = null,
+    defaultToRemote: Boolean = false,
+    onImportPlaylist: (() -> Unit)? = null,
+    onImportFolder: (() -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     var name by remember { mutableStateOf("") }
+    var useRemote by remember(providerLabel, defaultToRemote) {
+        mutableStateOf(providerLabel != null && defaultToRemote)
+    }
     val valid = name.trim().isNotEmpty()
 
     AlertDialog(
@@ -2990,58 +3069,184 @@ internal fun CreatePlaylistDialog(
             )
         },
         text = {
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = SonoraSurface,
-                border = BorderStroke(1.dp, SonoraBorder),
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .imePadding()
-                    .height(42.dp),
+                    .imePadding(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Box(
+                if (providerLabel != null) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = SonoraSurface,
+                        border = BorderStroke(1.dp, SonoraBorder),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            listOf(true to providerLabel, false to strings.localFilesLabel).forEach { (remoteOpt, label) ->
+                                val active = useRemote == remoteOpt
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (active) SonoraTableActive else Color.Transparent)
+                                        .clickable { useRemote = remoteOpt }
+                                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (active) SonoraTextPrimary else SonoraTextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = SonoraSurface,
+                    border = BorderStroke(1.dp, SonoraBorder),
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 12.dp),
-                    contentAlignment = Alignment.CenterStart,
+                        .fillMaxWidth()
+                        .height(42.dp),
                 ) {
-                    if (name.isEmpty()) {
-                        Text(
-                            text = strings.playlistNameHint,
-                            fontSize = 14.sp,
-                            color = SonoraTextMuted,
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (name.isEmpty()) {
+                            Text(
+                                text = strings.playlistNameHint,
+                                fontSize = 14.sp,
+                                color = SonoraTextMuted,
+                            )
+                        }
+                        BasicTextField(
+                            value = name,
+                            onValueChange = { name = it },
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                color = SonoraTextPrimary,
+                                fontSize = 14.sp,
+                            ),
+                            cursorBrush = SolidColor(SonoraTextPrimary),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    BasicTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            color = SonoraTextPrimary,
-                            fontSize = 14.sp,
-                        ),
-                        cursorBrush = SolidColor(SonoraTextPrimary),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                }
+                if (!useRemote && (onImportPlaylist != null || onImportFolder != null)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (onImportPlaylist != null) {
+                            Surface(
+                                shape = RoundedCornerShape(7.dp),
+                                color = SonoraSurface,
+                                border = BorderStroke(1.dp, SonoraBorder),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .clickable {
+                                        onDismiss()
+                                        onImportPlaylist()
+                                    },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_sonora_playlists),
+                                        contentDescription = null,
+                                        tint = SonoraTextSecondary,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        text = strings.importPlaylistButton,
+                                        fontSize = 12.sp,
+                                        color = SonoraTextPrimary,
+                                    )
+                                }
+                            }
+                        }
+                        if (onImportFolder != null) {
+                            Surface(
+                                shape = RoundedCornerShape(7.dp),
+                                color = SonoraSurface,
+                                border = BorderStroke(1.dp, SonoraBorder),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .clickable {
+                                        onDismiss()
+                                        onImportFolder()
+                                    },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_sonora_folder),
+                                        contentDescription = null,
+                                        tint = SonoraTextSecondary,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        text = strings.playlistFromFolderButton,
+                                        fontSize = 12.sp,
+                                        color = SonoraTextPrimary,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         },
         confirmButton = {
-            TextButton(
-                shape = SonoraButtonShape,
-                enabled = valid,
-                onClick = { onCreate(name.trim()) },
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = strings.createAction,
-                    color = if (valid) SonoraTextPrimary else SonoraTextMuted,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
-                Text(strings.cancelAction, color = SonoraTextSecondary)
+                TextButton(
+                    shape = SonoraButtonShape,
+                    onClick = onDismiss,
+                    modifier = Modifier.height(38.dp),
+                ) {
+                    Text(strings.cancelAction, color = SonoraTextSecondary, fontSize = 13.sp)
+                }
+                Surface(
+                    shape = RoundedCornerShape(7.dp),
+                    color = if (valid) SonoraPrimary else SonoraSurface,
+                    modifier = Modifier
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .clickable(enabled = valid) { onCreate(name.trim(), useRemote) },
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    ) {
+                        Text(
+                            text = strings.saveAction,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (valid) SonoraOnPrimary else SonoraTextMuted,
+                        )
+                    }
+                }
             }
         },
     )

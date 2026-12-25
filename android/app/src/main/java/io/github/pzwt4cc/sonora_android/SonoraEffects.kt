@@ -70,6 +70,7 @@ import uniffi.sonora_ffi.checkStorage
 import uniffi.sonora_ffi.eqGetState
 import uniffi.sonora_ffi.eqSetNormalisation
 import uniffi.sonora_ffi.eqSetTrackLoudness
+import uniffi.sonora_ffi.fetchProviderFavoriteAlbums
 import uniffi.sonora_ffi.fetchProviderFavoriteIds
 import uniffi.sonora_ffi.fetchProviderGenres
 import uniffi.sonora_ffi.fetchProviderHome
@@ -247,6 +248,14 @@ internal fun SonoraAppEffects(
         }
     }
 
+    LaunchedEffect(state.incomingDeepLinkUrl, state.providersLoaded, state.settings.onboardingCompleted) {
+        val pendingUrl = state.incomingDeepLinkUrl
+        if (!pendingUrl.isNullOrBlank() && state.providersLoaded && state.settings.onboardingCompleted) {
+            state.incomingDeepLinkUrl = null
+            state.openExternalMediaLink(pendingUrl)
+        }
+    }
+
     LaunchedEffect(dataDir) {
         AudioRouteMonitor.ensureStarted(context, dataDir)
         val loaded = withContext(Dispatchers.IO) {
@@ -262,6 +271,7 @@ internal fun SonoraAppEffects(
         state.playlists = loaded.first
         state.providerSessions = loaded.second
         state.signedInProviders = loaded.second.keys
+        state.providersLoaded = true
         state.eqEnabled = loaded.third
     }
 
@@ -328,6 +338,9 @@ internal fun SonoraAppEffects(
             scope.launch { state.commitFavoriteRemoval(pending, restoreOnFailure = false) }
         }
         state.favoriteTrackKeys = emptySet()
+        state.favoriteAlbumKeys = emptySet()
+        state.favoriteRemoteAlbums = emptyList()
+        state.remotePlaylistIsPublic = emptyMap()
         state.favoritesLoaded = false
         state.remoteLibraryTracks = emptyList()
         state.remotePlaylists = emptyList()
@@ -397,6 +410,13 @@ internal fun SonoraAppEffects(
             }
         } else {
             null
+        }
+        val favAlbumIdsDeferred = if (state.isYoutubeGuest || providerSlug !in FAVORITE_PROVIDERS) {
+            null
+        } else {
+            scope.async(Dispatchers.IO) {
+                runCatching { fetchProviderFavoriteAlbums(dataDir, providerSlug) }
+            }
         }
         val libResult = try {
             withTimeoutOrNull(12_000L) { libDeferred.await() }
@@ -489,6 +509,22 @@ internal fun SonoraAppEffects(
                             favoriteTrackKey(it.provider, it.id) in favSet
                         }
                     }
+                }
+            }
+        }
+        if (favAlbumIdsDeferred != null) {
+            val favAlbumResult = try {
+                withTimeoutOrNull(8_000L) { favAlbumIdsDeferred.await() }
+            } catch (ce: CancellationException) {
+                favAlbumIdsDeferred.cancel()
+                throw ce
+            }
+            if (favAlbumResult == null) {
+                favAlbumIdsDeferred.cancel()
+            } else {
+                favAlbumResult.onSuccess { albums ->
+                    state.favoriteRemoteAlbums = albums
+                    state.favoriteAlbumKeys = albums.mapTo(HashSet()) { "$providerSlug:${it.id}" }
                 }
             }
         }
@@ -1152,6 +1188,19 @@ internal fun SonoraAppEffects(
     }
 
     BackHandler(
+        enabled = !state.searchExpanded &&
+            state.searchQuery.isNotBlank() &&
+            state.activeDetail == null &&
+            !state.showSettings &&
+            !state.showRadioOverlay &&
+            !state.showNowPlaying &&
+            !state.showAccountScreen &&
+            state.authTargetProvider == null,
+    ) {
+        state.searchQuery = ""
+    }
+
+    BackHandler(
         enabled = state.activeDetail != null &&
             !state.showSettings &&
             !state.showRadioOverlay &&
@@ -1166,6 +1215,7 @@ internal fun SonoraAppEffects(
         enabled = state.mainSection == MainSection.Library &&
             state.activeDetail == null &&
             !state.searchExpanded &&
+            state.searchQuery.isBlank() &&
             !state.showSettings &&
             !state.showRadioOverlay &&
             !state.showNowPlaying &&

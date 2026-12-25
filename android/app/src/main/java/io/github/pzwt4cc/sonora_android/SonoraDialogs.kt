@@ -15,7 +15,23 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -41,6 +57,8 @@ import uniffi.sonora_ffi.addTrackToPlaylist
 import uniffi.sonora_ffi.addTracksToPlaylist
 import uniffi.sonora_ffi.createPlaylist
 import uniffi.sonora_ffi.deletePlaylist
+import uniffi.sonora_ffi.fetchProviderShareUrl
+import uniffi.sonora_ffi.resolveUniversalLink
 import uniffi.sonora_ffi.saveYoutubeGuestSession
 import uniffi.sonora_ffi.setPlaylistCover
 import uniffi.sonora_ffi.updatePlaylistDetails
@@ -160,7 +178,11 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
                 {
                     val target = remoteMenuTrack
                     state.remoteTrackForMenu = null
-                    state.remoteTrackForPlaylistDialog = target
+                    state.remotePlaylistAddTarget = RemotePlaylistAddTarget(
+                        provider = target.provider,
+                        subtitle = "${target.title} — ${target.artist}",
+                        trackIds = listOf(target.id),
+                    )
                 }
             } else {
                 null
@@ -228,19 +250,313 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
                 state.remoteTrackForMenu = null
                 state.detailStack = state.detailStack + LibraryDetail.RemoteSong(remoteMenuTrack)
             },
+            onCopyLink = {
+                val target = remoteMenuTrack
+                state.remoteTrackForMenu = null
+                state.copyLinkTarget = CopyLinkTarget(
+                    provider = target.provider,
+                    kind = "track",
+                    id = target.id,
+                    title = target.title,
+                    artist = target.artist,
+                )
+            },
         )
     }
 
-    val addRemoteTrack = state.remoteTrackForPlaylistDialog
-    if (addRemoteTrack != null) {
+    val remoteAddTarget = state.remotePlaylistAddTarget
+    if (remoteAddTarget != null) {
         AddRemoteTrackToPlaylistDialog(
-            track = addRemoteTrack,
-            playlists = state.remotePlaylists,
+            subtitle = remoteAddTarget.subtitle,
+            playlists = state.remotePlaylists.filter { it.provider == remoteAddTarget.provider },
             onSelect = { playlist ->
-                state.remoteTrackForPlaylistDialog = null
-                state.addRemoteTrackToPlaylist(playlist, addRemoteTrack)
+                state.remotePlaylistAddTarget = null
+                state.addRemoteTracksToPlaylist(playlist, remoteAddTarget.trackIds)
             },
-            onDismiss = { state.remoteTrackForPlaylistDialog = null },
+            onCreateNew = {
+                state.pendingRemoteTrackIdsForNewPlaylist = remoteAddTarget.provider to remoteAddTarget.trackIds
+                state.remotePlaylistAddTarget = null
+                state.showCreateRemotePlaylistDialog = true
+            },
+            onDismiss = { state.remotePlaylistAddTarget = null },
+        )
+    }
+
+    if (state.showCreateRemotePlaylistDialog) {
+        val pendingRemote = state.pendingRemoteTrackIdsForNewPlaylist
+        val targetProvider = pendingRemote?.first ?: state.activeProvider.slug
+        val allowToggle = pendingRemote == null &&
+            state.canUseNetwork &&
+            !state.isYoutubeGuest &&
+            targetProvider in FAVORITE_PROVIDERS
+        CreatePlaylistDialog(
+            providerLabel = if (allowToggle) MusicProviderOption.fromSlug(targetProvider).label(strings) else null,
+            defaultToRemote = true,
+            onImportPlaylist = if (allowToggle) state.onLaunchImportPlaylist else null,
+            onImportFolder = if (allowToggle) state.onLaunchPlaylistFromFolder else null,
+            onDismiss = {
+                state.showCreateRemotePlaylistDialog = false
+                state.pendingRemoteTrackIdsForNewPlaylist = null
+            },
+            onCreate = { name, useRemote ->
+                val ids = pendingRemote?.second.orEmpty()
+                state.showCreateRemotePlaylistDialog = false
+                state.pendingRemoteTrackIdsForNewPlaylist = null
+                if (useRemote || pendingRemote != null) {
+                    state.createRemotePlaylistAction(targetProvider, name, ids)
+                } else {
+                    scope.launch {
+                        val created = withContext(Dispatchers.IO) { createPlaylist(dataDir, name) }
+                        state.refreshPlaylists()
+                        if (created != null) {
+                            state.showInfoToast(strings.playlistCreatedToast)
+                        }
+                    }
+                }
+            },
+        )
+    }
+
+    val editingRemotePl = state.editingRemotePlaylist
+    if (editingRemotePl != null) {
+        var newName by remember(editingRemotePl.id) { mutableStateOf(editingRemotePl.title) }
+        val valid = newName.trim().isNotEmpty()
+        AlertDialog(
+            modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
+            onDismissRequest = { state.editingRemotePlaylist = null },
+            containerColor = SonoraPopover,
+            titleContentColor = SonoraTextPrimary,
+            textContentColor = SonoraTextSecondary,
+            shape = RoundedCornerShape(12.dp),
+            title = {
+                Text(
+                    text = strings.editPlaylistAction,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+            text = {
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    singleLine = true,
+                    placeholder = { Text(strings.playlistNameHint, color = SonoraTextMuted) },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = SonoraTextPrimary,
+                        unfocusedTextColor = SonoraTextPrimary,
+                        focusedBorderColor = SonoraPrimary,
+                        unfocusedBorderColor = SonoraBorder,
+                        cursorColor = SonoraPrimary,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        shape = SonoraButtonShape,
+                        onClick = { state.editingRemotePlaylist = null },
+                        modifier = Modifier.height(38.dp),
+                    ) {
+                        Text(strings.cancelAction, color = SonoraTextSecondary, fontSize = 13.sp)
+                    }
+                    TextButton(
+                        shape = SonoraButtonShape,
+                        enabled = valid,
+                        modifier = Modifier.height(38.dp),
+                        onClick = {
+                            val target = editingRemotePl
+                            val trimmed = newName.trim()
+                            state.editingRemotePlaylist = null
+                            state.renameRemotePlaylistAction(target, trimmed)
+                        },
+                    ) {
+                        Text(
+                            text = strings.saveAction,
+                            fontSize = 13.sp,
+                            color = if (valid) SonoraPrimary else SonoraTextMuted,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            },
+        )
+    }
+
+    val copyTarget = state.copyLinkTarget
+    if (copyTarget != null) {
+        val supportsUniversal = copyTarget.kind in UNIVERSAL_LINK_KINDS
+        val supportsProviderUrl = copyTarget.provider in SHARE_LINK_PROVIDERS
+        var providerUrl by remember(copyTarget) { mutableStateOf<String?>(null) }
+        var universalUrl by remember(copyTarget) { mutableStateOf<String?>(null) }
+        var loadingLinks by remember(copyTarget) { mutableStateOf(true) }
+
+        LaunchedEffect(copyTarget) {
+            loadingLinks = true
+            val pUrl = if (supportsProviderUrl) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        fetchProviderShareUrl(dataDir, copyTarget.provider, copyTarget.kind, copyTarget.id)
+                    }.getOrNull()
+                }
+            } else {
+                null
+            }
+            providerUrl = pUrl
+            if (supportsUniversal) {
+                val uUrl = withContext(Dispatchers.IO) {
+                    runCatching {
+                        resolveUniversalLink(copyTarget.kind, copyTarget.title, copyTarget.artist, pUrl)
+                    }.getOrNull()
+                }
+                universalUrl = uUrl
+            }
+            loadingLinks = false
+        }
+
+        val providerLabel = MusicProviderOption.fromSlug(copyTarget.provider).label(strings)
+        val uUrl = universalUrl
+        val pUrl = providerUrl
+
+        AlertDialog(
+            modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
+            onDismissRequest = { state.copyLinkTarget = null },
+            containerColor = SonoraPopover,
+            titleContentColor = SonoraTextPrimary,
+            textContentColor = SonoraTextSecondary,
+            shape = RoundedCornerShape(12.dp),
+            title = {
+                Text(
+                    text = strings.copyLinkAction,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (supportsUniversal) {
+                        if (!uUrl.isNullOrBlank()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Box(modifier = Modifier.weight(1f)) {
+                                    DialogActionRow(
+                                        iconRes = R.drawable.ic_sonora_globe,
+                                        label = strings.universalLinkLabel,
+                                        onClick = {
+                                            state.copyLinkTarget = null
+                                            state.copyTextToClipboard(uUrl)
+                                        },
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        state.copyLinkTarget = null
+                                        state.shareUrlViaSheet(uUrl)
+                                    },
+                                    modifier = Modifier.size(38.dp),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_sonora_share),
+                                        contentDescription = "${strings.shareAction} — ${strings.universalLinkLabel}",
+                                        tint = SonoraPrimary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        } else if (loadingLinks) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 1.8.dp,
+                                    color = SonoraPrimary,
+                                )
+                                Text(strings.resolvingSonoraLink, fontSize = 13.sp, color = SonoraTextSecondary)
+                            }
+                        } else {
+                            Text(
+                                text = strings.sonoraLinkUnavailable,
+                                fontSize = 12.sp,
+                                color = SonoraTextMuted,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                    if (!pUrl.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                DialogActionRow(
+                                    iconRes = R.drawable.ic_sonora_external_link,
+                                    label = providerLabel,
+                                    onClick = {
+                                        state.copyLinkTarget = null
+                                        state.copyTextToClipboard(pUrl)
+                                    },
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    state.copyLinkTarget = null
+                                    state.shareUrlViaSheet(pUrl)
+                                },
+                                modifier = Modifier.size(38.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_sonora_share),
+                                    contentDescription = "${strings.shareAction} — $providerLabel",
+                                    tint = SonoraTextSecondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                    if (!loadingLinks && uUrl.isNullOrBlank() && pUrl.isNullOrBlank()) {
+                        Text(
+                            text = strings.linkResolveFailed,
+                            fontSize = 13.sp,
+                            color = SonoraTextSecondary,
+                        )
+                    }
+                    if (!uUrl.isNullOrBlank()) {
+                        HorizontalDivider(color = SonoraRowDivider, thickness = 0.5.dp)
+                        DialogActionRow(
+                            iconRes = R.drawable.ic_sonora_share,
+                            label = "${strings.shareAction} (${strings.universalLinkLabel})",
+                            onClick = {
+                                state.copyLinkTarget = null
+                                state.shareUrlViaSheet(uUrl)
+                            },
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    TextButton(shape = SonoraButtonShape, onClick = { state.copyLinkTarget = null }) {
+                        Text(strings.closeAction, color = SonoraTextSecondary)
+                    }
+                }
+            },
         )
     }
 
@@ -394,65 +710,76 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
                 )
             },
             confirmButton = {
-                TextButton(
-                    shape = SonoraButtonShape,
-                    onClick = {
-                        state.pendingPlaylistDelete = null
-                        when (pendingDelete) {
-                            is PendingPlaylistDelete.Local -> {
-                                val pl = pendingDelete.playlist
-                                scope.launch {
-                                    val (ok, updatedPins) = withContext(Dispatchers.IO) {
-                                        val deleted = deletePlaylist(dataDir, pl.id)
-                                        val pins = if (deleted) {
-                                            PinnedPlaylistsStore.removeLocal(context, pl.id)
-                                        } else {
-                                            null
-                                        }
-                                        deleted to pins
-                                    }
-                                    if (ok && updatedPins != null) {
-                                        state.pinnedLocalIds = updatedPins
-                                        state.detailStack = state.detailStack.filterNot {
-                                            it is LibraryDetail.Playlist && it.id == pl.id
-                                        }
-                                    }
-                                    state.refreshPlaylists()
-                                }
-                            }
-                            is PendingPlaylistDelete.Smart -> {
-                                val sm = pendingDelete.playlist
-                                state.detailStack = state.detailStack.filterNot {
-                                    it is LibraryDetail.SmartPlaylist && it.id == sm.id
-                                }
-                                scope.launch {
-                                    state.smartPlaylists = withContext(Dispatchers.IO) {
-                                        SmartPlaylistsStore.delete(context, sm.id)
-                                    }
-                                }
-                            }
-                            is PendingPlaylistDelete.ServerSmart -> {
-                                state.deleteServerSmartPlaylistAction(pendingDelete.playlist)
-                            }
-                        }
-                    },
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = state.s5.deleteAction,
-                        fontWeight = FontWeight.SemiBold,
-                        color = SonoraDanger,
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    shape = SonoraButtonShape,
-                    onClick = { state.pendingPlaylistDelete = null },
-                ) {
-                    Text(
-                        text = strings.cancelAction,
-                        color = SonoraTextSecondary,
-                    )
+                    TextButton(
+                        shape = SonoraButtonShape,
+                        onClick = { state.pendingPlaylistDelete = null },
+                        modifier = Modifier.height(38.dp),
+                    ) {
+                        Text(
+                            text = strings.cancelAction,
+                            color = SonoraTextSecondary,
+                            fontSize = 13.sp,
+                        )
+                    }
+                    TextButton(
+                        shape = SonoraButtonShape,
+                        modifier = Modifier.height(38.dp),
+                        onClick = {
+                            state.pendingPlaylistDelete = null
+                            when (pendingDelete) {
+                                is PendingPlaylistDelete.Local -> {
+                                    val pl = pendingDelete.playlist
+                                    scope.launch {
+                                        val (ok, updatedPins) = withContext(Dispatchers.IO) {
+                                            val deleted = deletePlaylist(dataDir, pl.id)
+                                            val pins = if (deleted) {
+                                                PinnedPlaylistsStore.removeLocal(context, pl.id)
+                                            } else {
+                                                null
+                                            }
+                                            deleted to pins
+                                        }
+                                        if (ok && updatedPins != null) {
+                                            state.pinnedLocalIds = updatedPins
+                                            state.detailStack = state.detailStack.filterNot {
+                                                it is LibraryDetail.Playlist && it.id == pl.id
+                                            }
+                                        }
+                                        state.refreshPlaylists()
+                                    }
+                                }
+                                is PendingPlaylistDelete.Smart -> {
+                                    val sm = pendingDelete.playlist
+                                    state.detailStack = state.detailStack.filterNot {
+                                        it is LibraryDetail.SmartPlaylist && it.id == sm.id
+                                    }
+                                    scope.launch {
+                                        state.smartPlaylists = withContext(Dispatchers.IO) {
+                                            SmartPlaylistsStore.delete(context, sm.id)
+                                        }
+                                    }
+                                }
+                                is PendingPlaylistDelete.ServerSmart -> {
+                                    state.deleteServerSmartPlaylistAction(pendingDelete.playlist)
+                                }
+                                is PendingPlaylistDelete.Remote -> {
+                                    state.deleteRemotePlaylistAction(pendingDelete.playlist)
+                                }
+                            }
+                        },
+                    ) {
+                        Text(
+                            text = state.s5.deleteAction,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SonoraDanger,
+                            fontSize = 13.sp,
+                        )
+                    }
                 }
             },
         )
@@ -521,18 +848,31 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
     }
 
     if (state.showCreatePlaylistDialog) {
+        val noPendingLocal = state.pendingTrackForNewPlaylist == null && state.pendingTracksForNewPlaylist == null
+        val canAlsoCreateRemote = noPendingLocal &&
+            state.canUseNetwork &&
+            !state.isYoutubeGuest &&
+            state.activeProvider.slug in FAVORITE_PROVIDERS
         CreatePlaylistDialog(
+            providerLabel = if (canAlsoCreateRemote) state.activeProvider.label(strings) else null,
+            defaultToRemote = false,
+            onImportPlaylist = if (noPendingLocal) state.onLaunchImportPlaylist else null,
+            onImportFolder = if (noPendingLocal) state.onLaunchPlaylistFromFolder else null,
             onDismiss = {
                 state.showCreatePlaylistDialog = false
                 state.pendingTrackForNewPlaylist = null
                 state.pendingTracksForNewPlaylist = null
             },
-            onCreate = { name ->
+            onCreate = { name, useRemote ->
                 val trackToAttach = state.pendingTrackForNewPlaylist
                 val batchToAttach = state.pendingTracksForNewPlaylist
                 state.showCreatePlaylistDialog = false
                 state.pendingTrackForNewPlaylist = null
                 state.pendingTracksForNewPlaylist = null
+                if (useRemote && noPendingLocal) {
+                    state.createRemotePlaylistAction(state.activeProvider.slug, name, emptyList())
+                    return@CreatePlaylistDialog
+                }
                 scope.launch {
                     val (created, addedCount) = withContext(Dispatchers.IO) {
                         val pl = createPlaylist(dataDir, name)

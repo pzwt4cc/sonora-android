@@ -193,6 +193,7 @@ internal fun HomeScreenContent(
     remotePlaylists: List<RemotePlaylist>,
     pinnedRemotePlaylists: List<RemotePlaylist> = emptyList(),
     pinnedRemoteAlbums: List<RemoteAlbum> = emptyList(),
+    favoriteRemoteAlbums: List<RemoteAlbum> = emptyList(),
     pinnedLocalPlaylists: List<PlaylistRecord> = emptyList(),
     pinnedLocalAlbums: List<LibraryAlbum> = emptyList(),
     remoteLoading: Boolean,
@@ -213,6 +214,7 @@ internal fun HomeScreenContent(
     onRemoteTrackMenu: (RemoteTrack) -> Unit = {},
     onLocalTrackMenu: (LocalTrack) -> Unit = {},
     onOpenLocalPlaylist: (PlaylistRecord) -> Unit,
+    onCreateRemotePlaylist: (() -> Unit)? = null,
     onOpenRemotePlaylist: (RemotePlaylist) -> Unit,
     onUnpinRemotePlaylist: (RemotePlaylist) -> Unit = {},
     onUnpinRemoteAlbum: (RemoteAlbum) -> Unit = {},
@@ -246,6 +248,7 @@ internal fun HomeScreenContent(
             recentRemoteTracks.isEmpty() &&
             pinnedRemotePlaylists.isEmpty() &&
             pinnedRemoteAlbums.isEmpty() &&
+            favoriteRemoteAlbums.isEmpty() &&
             remoteHomeSections.isEmpty()
         if ((remoteLoading || remotePlaylistsLoading) && nothingLoaded) {
             Box(
@@ -335,6 +338,7 @@ internal fun HomeScreenContent(
 
         if (pinnedRemotePlaylists.isEmpty() &&
             pinnedRemoteAlbums.isEmpty() &&
+            favoriteRemoteAlbums.isEmpty() &&
             remotePlaylists.isEmpty() &&
             !remotePlaylistsLoading &&
             quickPicks.isEmpty() &&
@@ -390,12 +394,35 @@ internal fun HomeScreenContent(
                 }
             }
 
-            if (remotePlaylists.isNotEmpty() || remotePlaylistsLoading) {
+            if (remotePlaylists.isNotEmpty() || remotePlaylistsLoading || onCreateRemotePlaylist != null) {
                 item(key = "home_remote_playlists") {
                     RemotePlaylistsShelf(
                         playlists = remotePlaylists,
                         isLoading = remotePlaylistsLoading,
                         onPlaylistClick = onOpenRemotePlaylist,
+                        onCreateClick = onCreateRemotePlaylist,
+                    )
+                }
+            }
+
+            if (favoriteRemoteAlbums.isNotEmpty()) {
+                item(key = "home_remote_favorite_albums") {
+                    FavoriteRemoteAlbumsShelf(
+                        albums = favoriteRemoteAlbums,
+                        onAlbumClick = onOpenRemoteAlbum,
+                    )
+                }
+            }
+
+            if (pinnedRemotePlaylists.isNotEmpty() || pinnedRemoteAlbums.isNotEmpty()) {
+                item(key = "home_remote_pinned") {
+                    PinnedRemoteShelf(
+                        playlists = pinnedRemotePlaylists,
+                        albums = pinnedRemoteAlbums,
+                        onPlaylistClick = onOpenRemotePlaylist,
+                        onAlbumClick = onOpenRemoteAlbum,
+                        onUnpinPlaylist = onUnpinRemotePlaylist,
+                        onUnpinAlbum = onUnpinRemoteAlbum,
                     )
                 }
             }
@@ -450,19 +477,6 @@ internal fun HomeScreenContent(
                         nowPlayingId = nowPlayingId,
                         onPlayStation = onPlayRadioStation,
                         onManage = onOpenRadioManager,
-                    )
-                }
-            }
-
-            if (pinnedRemotePlaylists.isNotEmpty() || pinnedRemoteAlbums.isNotEmpty()) {
-                item(key = "home_remote_pinned") {
-                    PinnedRemoteShelf(
-                        playlists = pinnedRemotePlaylists,
-                        albums = pinnedRemoteAlbums,
-                        onPlaylistClick = onOpenRemotePlaylist,
-                        onAlbumClick = onOpenRemoteAlbum,
-                        onUnpinPlaylist = onUnpinRemotePlaylist,
-                        onUnpinAlbum = onUnpinRemoteAlbum,
                     )
                 }
             }
@@ -788,6 +802,7 @@ private fun RemotePlaylistsShelf(
     playlists: List<RemotePlaylist>,
     isLoading: Boolean,
     onPlaylistClick: (RemotePlaylist) -> Unit,
+    onCreateClick: (() -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     Column(
@@ -796,15 +811,35 @@ private fun RemotePlaylistsShelf(
     ) {
         HomeSectionHeader(
             title = strings.playlistsSectionTitle,
-            trailingControl = if (isLoading) {
+            trailingControl = if (isLoading || onCreateClick != null) {
                 {
-                    CircularProgressIndicator(
-                        modifier = Modifier
-                            .padding(end = 4.dp)
-                            .size(14.dp),
-                        strokeWidth = 1.5.dp,
-                        color = SonoraTextSecondary,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (isLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier
+                                    .padding(end = 2.dp)
+                                    .size(14.dp),
+                                strokeWidth = 1.5.dp,
+                                color = SonoraTextSecondary,
+                            )
+                        }
+                        if (onCreateClick != null) {
+                            IconButton(
+                                onClick = onCreateClick,
+                                modifier = Modifier.size(30.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_sonora_plus),
+                                    contentDescription = strings.newPlaylist,
+                                    tint = SonoraTextSecondary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             } else {
                 null
@@ -1185,6 +1220,33 @@ private fun LocalAlbumsShelf(
                     title = album.title,
                     subtitle = album.artist,
                     artworkUri = album.artworkUri,
+                    onClick = { onAlbumClick(album) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FavoriteRemoteAlbumsShelf(
+    albums: List<RemoteAlbum>,
+    onAlbumClick: (RemoteAlbum) -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        HomeSectionHeader(title = strings.favoriteAlbumsTitle)
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(albums, key = { "${it.provider}:${it.id}" }, contentType = { "shelf_card" }) { album ->
+                ShelfSquareCard(
+                    title = album.title,
+                    subtitle = album.artist,
+                    artworkUri = album.artworkUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse),
                     onClick = { onAlbumClick(album) },
                 )
             }

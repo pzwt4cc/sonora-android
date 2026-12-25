@@ -1,6 +1,10 @@
 package io.github.pzwt4cc.sonora_android
 
 import android.app.RecoverableSecurityException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
 import android.os.Build
@@ -13,6 +17,7 @@ import io.github.pzwt4cc.sonora_android.data.AppUpdateStatus
 import io.github.pzwt4cc.sonora_android.data.LocalTrack
 import io.github.pzwt4cc.sonora_android.data.OfflineDownloadsStore
 import io.github.pzwt4cc.sonora_android.data.PinnedPlaylistsStore
+import io.github.pzwt4cc.sonora_android.data.remotePlaylistPinKey
 import io.github.pzwt4cc.sonora_android.data.RadioStationItem
 import io.github.pzwt4cc.sonora_android.data.RadioStationsStore
 import io.github.pzwt4cc.sonora_android.data.SearchHistoryStore
@@ -46,6 +51,16 @@ import uniffi.sonora_ffi.RemotePlaylist
 import uniffi.sonora_ffi.RemoteTrack
 import uniffi.sonora_ffi.ServerSmartPlaylist
 import uniffi.sonora_ffi.addTrackToRemotePlaylist
+import uniffi.sonora_ffi.addTracksToRemotePlaylist
+import uniffi.sonora_ffi.createRemotePlaylist
+import uniffi.sonora_ffi.deleteRemotePlaylist
+import uniffi.sonora_ffi.fetchRemotePlaylistIsPublic
+import uniffi.sonora_ffi.followShortLink
+import uniffi.sonora_ffi.parseMediaLink
+import uniffi.sonora_ffi.renameRemotePlaylist
+import uniffi.sonora_ffi.resolveSonoRsLink
+import uniffi.sonora_ffi.setProviderAlbumFavorite
+import uniffi.sonora_ffi.setRemotePlaylistPublic
 import uniffi.sonora_ffi.createRadioStation
 import uniffi.sonora_ffi.deleteProviderSession
 import uniffi.sonora_ffi.deleteRadioStation as ffiDeleteRadioStation
@@ -824,6 +839,400 @@ internal fun SonoraAppState.openRemoteAlbum(
             detailStack = detailStack + LibraryDetail.RemoteAlbum(match)
         } else {
             Toast.makeText(context, strings.noAlbumsFound, Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+
+
+internal fun SonoraAppState.addRemoteTracksToPlaylist(
+    playlist: RemotePlaylist,
+    trackIds: List<String>,
+) {
+    val cleanIds = trackIds.filter { it.isNotBlank() }.distinct()
+    if (cleanIds.isEmpty()) return
+    val hiddenToClear = cleanIds.map { "${playlist.id}:$it" }.filter { it in hiddenPlaylistTrackKeys }.toSet()
+    if (hiddenToClear.isNotEmpty()) {
+        hiddenPlaylistTrackKeys = hiddenPlaylistTrackKeys - hiddenToClear
+    }
+    scope.launch {
+        val res = withContext(Dispatchers.IO) {
+            runCatching {
+                addTracksToRemotePlaylist(dataDir, playlist.provider, playlist.id, cleanIds)
+            }
+        }
+        res.onSuccess {
+            showInfoToast(strings.addedToToast(playlist.title))
+        }.onFailure { err ->
+            if (hiddenToClear.isNotEmpty()) {
+                hiddenPlaylistTrackKeys = hiddenPlaylistTrackKeys + hiddenToClear
+            }
+            Toast.makeText(context, formatSonoraError(err, strings), Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+
+internal fun SonoraAppState.createRemotePlaylistAction(
+    provider: String,
+    title: String,
+    initialTrackIds: List<String> = emptyList(),
+) {
+    val trimmed = title.trim()
+    if (trimmed.isEmpty()) return
+    scope.launch {
+        val res = withContext(Dispatchers.IO) {
+            runCatching {
+                val createdId = createRemotePlaylist(dataDir, provider, trimmed)
+                if (initialTrackIds.isNotEmpty()) {
+                    addTracksToRemotePlaylist(dataDir, provider, createdId, initialTrackIds)
+                }
+                createdId
+            }
+        }
+        res.onSuccess { createdId ->
+            val created = RemotePlaylist(
+                id = createdId,
+                title = trimmed,
+                subtitle = "",
+                trackCount = initialTrackIds.size.toUInt(),
+                artworkUrl = null,
+                provider = provider,
+            )
+            if (activeProvider.slug == provider && remotePlaylists.none { it.id == createdId }) {
+                remotePlaylists = listOf(created) + remotePlaylists
+            }
+            remoteRefreshNonce++
+            showInfoToast(
+                if (initialTrackIds.isNotEmpty()) {
+                    strings.createdAndAddedToast(trimmed)
+                } else {
+                    strings.playlistCreatedToast
+                },
+            )
+        }.onFailure { err ->
+            Toast.makeText(context, formatSonoraError(err, strings), Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+
+internal fun SonoraAppState.renameRemotePlaylistAction(
+    playlist: RemotePlaylist,
+    newTitle: String,
+) {
+    val trimmed = newTitle.trim()
+    if (trimmed.isEmpty() || trimmed == playlist.title) return
+    val oldTitle = playlist.title
+    remotePlaylists = remotePlaylists.map {
+        if (it.provider == playlist.provider && it.id == playlist.id) it.copy(title = trimmed) else it
+    }
+    detailStack = detailStack.map { entry ->
+        if (entry is LibraryDetail.RemotePlaylist &&
+            entry.playlist.provider == playlist.provider &&
+            entry.playlist.id == playlist.id
+        ) {
+            LibraryDetail.RemotePlaylist(entry.playlist.copy(title = trimmed))
+        } else {
+            entry
+        }
+    }
+    scope.launch {
+        val res = withContext(Dispatchers.IO) {
+            runCatching {
+                renameRemotePlaylist(dataDir, playlist.provider, playlist.id, trimmed)
+            }
+        }
+        res.onSuccess {
+            showInfoToast(strings.playlistUpdatedToast)
+        }.onFailure { err ->
+            remotePlaylists = remotePlaylists.map {
+                if (it.provider == playlist.provider && it.id == playlist.id) it.copy(title = oldTitle) else it
+            }
+            detailStack = detailStack.map { entry ->
+                if (entry is LibraryDetail.RemotePlaylist &&
+                    entry.playlist.provider == playlist.provider &&
+                    entry.playlist.id == playlist.id
+                ) {
+                    LibraryDetail.RemotePlaylist(entry.playlist.copy(title = oldTitle))
+                } else {
+                    entry
+                }
+            }
+            Toast.makeText(context, formatSonoraError(err, strings), Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+
+internal fun SonoraAppState.deleteRemotePlaylistAction(playlist: RemotePlaylist) {
+    scope.launch {
+        val res = withContext(Dispatchers.IO) {
+            runCatching {
+                deleteRemotePlaylist(dataDir, playlist.provider, playlist.id)
+            }
+        }
+        res.onSuccess {
+            remotePlaylists = remotePlaylists.filterNot {
+                it.provider == playlist.provider && it.id == playlist.id
+            }
+            detailStack = detailStack.filterNot {
+                it is LibraryDetail.RemotePlaylist &&
+                    it.playlist.provider == playlist.provider &&
+                    it.playlist.id == playlist.id
+            }
+            if (remotePlaylistPinKey(playlist) in pinnedRemoteKeySet) {
+                val (updated, _) = withContext(Dispatchers.IO) {
+                    PinnedPlaylistsStore.toggleRemote(context, playlist)
+                }
+                pinnedRemotePlaylists = updated
+            }
+            showInfoToast(strings.playlistDeletedToast)
+        }.onFailure { err ->
+            Toast.makeText(context, formatSonoraError(err, strings), Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+
+internal fun SonoraAppState.ensureRemotePlaylistVisibility(playlist: RemotePlaylist) {
+    val key = "${playlist.provider}:${playlist.id}"
+    if (key in remotePlaylistIsPublic) return
+    scope.launch {
+        val isPub = withContext(Dispatchers.IO) {
+            runCatching {
+                fetchRemotePlaylistIsPublic(dataDir, playlist.provider, playlist.id)
+            }.getOrNull()
+        }
+        if (isPub != null) {
+            remotePlaylistIsPublic = remotePlaylistIsPublic + (key to isPub)
+        }
+    }
+}
+
+internal fun SonoraAppState.toggleRemotePlaylistPublicAction(playlist: RemotePlaylist) {
+    val key = "${playlist.provider}:${playlist.id}"
+    val wasPublic = remotePlaylistIsPublic[key] ?: false
+    val targetPublic = !wasPublic
+    remotePlaylistIsPublic = remotePlaylistIsPublic + (key to targetPublic)
+    scope.launch {
+        val res = withContext(Dispatchers.IO) {
+            runCatching {
+                setRemotePlaylistPublic(dataDir, playlist.provider, playlist.id, targetPublic)
+            }
+        }
+        res.onSuccess {
+            showInfoToast(if (targetPublic) strings.playlistPublicToast else strings.playlistPrivateToast)
+        }.onFailure { err ->
+            remotePlaylistIsPublic = remotePlaylistIsPublic + (key to wasPublic)
+            Toast.makeText(context, formatSonoraError(err, strings), Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+
+internal fun SonoraAppState.toggleRemoteAlbumFavorite(album: RemoteAlbum) {
+    if (album.provider !in FAVORITE_PROVIDERS || album.id.isBlank()) return
+    if (album.provider == "youtube" && providerSessions["youtube"]?.isGuest == true) return
+    val key = "${album.provider}:${album.id}"
+    val wasLiked = key in favoriteAlbumKeys
+    val prevAlbums = favoriteRemoteAlbums
+    favoriteAlbumKeys = if (wasLiked) favoriteAlbumKeys - key else favoriteAlbumKeys + key
+    favoriteRemoteAlbums = if (wasLiked) {
+        favoriteRemoteAlbums.filterNot { it.provider == album.provider && it.id == album.id }
+    } else if (favoriteRemoteAlbums.none { it.provider == album.provider && it.id == album.id }) {
+        listOf(album) + favoriteRemoteAlbums
+    } else {
+        favoriteRemoteAlbums
+    }
+    scope.launch {
+        val res = withContext(Dispatchers.IO) {
+            runCatching {
+                setProviderAlbumFavorite(dataDir, album.provider, album.id, !wasLiked)
+            }
+        }
+        res.onSuccess {
+            showInfoToast(
+                if (!wasLiked) strings.albumAddedToFavoritesToast else strings.albumRemovedFromFavoritesToast,
+            )
+        }.onFailure { err ->
+            favoriteAlbumKeys = if (wasLiked) favoriteAlbumKeys + key else favoriteAlbumKeys - key
+            favoriteRemoteAlbums = prevAlbums
+            Toast.makeText(context, formatSonoraError(err, strings), Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+
+internal fun SonoraAppState.copyTextToClipboard(
+    text: String,
+    toastMessage: String = strings.linkCopiedToast,
+) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    clipboard.setPrimaryClip(ClipData.newPlainText("Sonora", text))
+    showInfoToast(toastMessage)
+}
+
+internal fun SonoraAppState.shareUrlViaSheet(url: String) {
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, url)
+    }
+    runCatching {
+        context.startActivity(Intent.createChooser(send, strings.shareAction))
+    }
+}
+
+
+internal fun SonoraAppState.openExternalMediaLink(rawUrl: String) {
+    val trimmed = rawUrl.trim()
+    if (trimmed.isEmpty()) return
+    val parsedInitial = parseMediaLink(trimmed)
+    if (parsedInitial == null) {
+        Toast.makeText(context, strings.linkNotSupportedToast, Toast.LENGTH_SHORT).show()
+        return
+    }
+    showInfoToast(strings.linkOpeningToast)
+    scope.launch {
+        val parsed = if (parsedInitial.kind == "short") {
+            withContext(Dispatchers.IO) { followShortLink(trimmed) }
+        } else {
+            parsedInitial
+        }
+        if (parsed == null) {
+            Toast.makeText(context, strings.linkResolveFailed, Toast.LENGTH_SHORT).show()
+            return@launch
+        }
+        if (parsed.provider == "sonora") {
+            val resolved = withContext(Dispatchers.IO) {
+                runCatching { resolveSonoRsLink(parsed.originalUrl) }.getOrNull()
+            }
+            if (resolved == null) {
+                Toast.makeText(context, strings.linkResolveFailed, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val preferred = resolved.providerLinks.firstOrNull {
+                it.provider == activeProvider.slug && it.provider in signedInProviders
+            } ?: resolved.providerLinks.firstOrNull { it.provider in signedInProviders }
+            if (preferred != null) {
+                openResolvedMediaTarget(
+                    provider = preferred.provider,
+                    kind = resolved.kind,
+                    id = preferred.id,
+                    title = resolved.title,
+                    artist = resolved.artist,
+                )
+            } else if (activeProvider != MusicProviderOption.Offline && activeProvider.slug in signedInProviders) {
+                val query = listOf(resolved.title, resolved.artist).filter { it.isNotBlank() }.joinToString(" ")
+                when (resolved.kind) {
+                    "album" -> openRemoteAlbum(resolved.title, resolved.artist, activeProvider.slug)
+                    "artist" -> openRemoteArtist(resolved.title.ifBlank { resolved.artist }, activeProvider.slug)
+                    else -> {
+                        val hit = withContext(Dispatchers.IO) {
+                            runCatching { searchProvider(dataDir, activeProvider.slug, query) }
+                                .getOrNull()?.tracks?.firstOrNull()
+                        }
+                        if (hit != null) {
+                            showNowPlaying = false
+                            showSettings = false
+                            showAccountScreen = false
+                            playRemoteTrack(listOf(hit), 0)
+                        } else {
+                            Toast.makeText(context, strings.remoteNoSearchResults, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            } else {
+                Toast.makeText(context, strings.linkNeedsSignInToast, Toast.LENGTH_SHORT).show()
+            }
+            return@launch
+        }
+        if (parsed.provider !in signedInProviders) {
+            Toast.makeText(context, strings.linkNeedsSignInToast, Toast.LENGTH_SHORT).show()
+            return@launch
+        }
+        openResolvedMediaTarget(
+            provider = parsed.provider,
+            kind = parsed.kind,
+            id = parsed.id,
+            title = "",
+            artist = "",
+        )
+    }
+}
+
+private suspend fun SonoraAppState.openResolvedMediaTarget(
+    provider: String,
+    kind: String,
+    id: String,
+    title: String,
+    artist: String,
+) {
+    showNowPlaying = false
+    showSettings = false
+    showAccountScreen = false
+    showEqualizer = false
+    showDownloadsManager = false
+    showRadioOverlay = false
+    when (kind) {
+        "album" -> {
+            detailStack = detailStack + LibraryDetail.RemoteAlbum(
+                RemoteAlbum(
+                    id = id,
+                    title = title.ifBlank { strings.albumDetailTitle },
+                    artist = artist,
+                    year = null,
+                    artworkUrl = null,
+                    provider = provider,
+                    releaseType = "",
+                ),
+            )
+        }
+        "playlist" -> {
+            detailStack = detailStack + LibraryDetail.RemotePlaylist(
+                RemotePlaylist(
+                    id = id,
+                    title = title.ifBlank { strings.playlistDetailTitle },
+                    subtitle = "",
+                    trackCount = 0u,
+                    artworkUrl = null,
+                    provider = provider,
+                ),
+            )
+        }
+        "artist" -> {
+            detailStack = detailStack + LibraryDetail.RemoteArtist(
+                RemoteArtist(
+                    id = id,
+                    name = title.ifBlank { strings.artistDetailTitle },
+                    subtitle = "",
+                    artworkUrl = null,
+                    provider = provider,
+                ),
+            )
+        }
+        "track" -> {
+            val foundTrack = if (title.isNotBlank()) {
+                RemoteTrack(
+                    id = id,
+                    title = title,
+                    artist = artist,
+                    album = "",
+                    durationMs = 0uL,
+                    artworkUrl = null,
+                    provider = provider,
+                )
+            } else {
+                withContext(Dispatchers.IO) {
+                    val res = runCatching { searchProvider(dataDir, provider, id) }.getOrNull()
+                    res?.tracks?.firstOrNull { it.id == id } ?: res?.tracks?.firstOrNull()
+                } ?: RemoteTrack(
+                    id = id,
+                    title = id,
+                    artist = MusicProviderOption.fromSlug(provider).label(strings),
+                    album = "",
+                    durationMs = 0uL,
+                    artworkUrl = null,
+                    provider = provider,
+                )
+            }
+            playRemoteTrack(listOf(foundTrack), 0)
+        }
+        else -> {
+            Toast.makeText(context, strings.linkNotSupportedToast, Toast.LENGTH_SHORT).show()
         }
     }
 }

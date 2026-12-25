@@ -170,6 +170,12 @@ internal val SonoraDanger: Color get() = SonoraThemeState.palette.danger
 internal val SonoraButtonShape = RoundedCornerShape(8.dp)
 
 internal val FAVORITE_PROVIDERS = setOf("youtube", "deezer", "tidal", "soundcloud", "subsonic", "jellyfin", "plex")
+internal val PLAYLIST_VISIBILITY_PROVIDERS = setOf("youtube", "tidal", "soundcloud", "subsonic", "jellyfin")
+internal val SHARE_LINK_PROVIDERS = setOf("youtube", "deezer", "tidal", "soundcloud")
+internal val UNIVERSAL_LINK_KINDS = setOf("track", "album", "artist")
+internal fun isSystemRemotePlaylist(provider: String, id: String): Boolean =
+    (provider == "youtube" && (id == "VLLM" || id == "LM" || id == "FEmusic_liked_videos")) ||
+        (provider == "tidal" && id.startsWith("mix:"))
 internal val LIBRARY_IS_FAVORITES_PROVIDERS = setOf("deezer", "tidal", "soundcloud")
 
 internal fun favoriteTrackKey(provider: String, id: String): String = "$provider:$id"
@@ -1643,7 +1649,7 @@ internal fun RemoteTrackRow(
                 onClick = onClick,
                 onLongClick = onLongClick,
             )
-            .padding(horizontal = 14.dp, vertical = verticalPad),
+            .padding(start = if (showIndex && !selected) 6.dp else 14.dp, end = 14.dp, top = verticalPad, bottom = verticalPad),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (selected) {
@@ -1665,7 +1671,7 @@ internal fun RemoteTrackRow(
         } else if (showIndex) {
             if (isCurrent && isPlaying) {
                 Box(
-                    modifier = Modifier.width(34.dp),
+                    modifier = Modifier.width(22.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(
@@ -1679,16 +1685,14 @@ internal fun RemoteTrackRow(
                 Text(
                     text = "$index",
                     style = TextStyle(
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         fontFeatureSettings = "tnum",
                     ),
                     color = if (isCurrent) SonoraPrimary else SonoraTextMuted,
-                    textAlign = TextAlign.End,
+                    textAlign = TextAlign.Center,
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier
-                        .width(34.dp)
-                        .padding(end = 6.dp),
+                    modifier = Modifier.width(22.dp),
                 )
             }
             Spacer(modifier = Modifier.width(6.dp))
@@ -1845,7 +1849,7 @@ internal fun TrackRow(
                 onClick = onClick,
                 onLongClick = onLongClick,
             )
-            .padding(horizontal = 14.dp, vertical = verticalPad),
+            .padding(start = if (showIndex && !selected) 6.dp else 14.dp, end = 14.dp, top = verticalPad, bottom = verticalPad),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (selected) {
@@ -1867,7 +1871,7 @@ internal fun TrackRow(
         } else if (showIndex) {
             if (isCurrent && isPlaying) {
                 Box(
-                    modifier = Modifier.width(34.dp),
+                    modifier = Modifier.width(22.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(
@@ -1881,16 +1885,14 @@ internal fun TrackRow(
                 Text(
                     text = "$index",
                     style = TextStyle(
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         fontFeatureSettings = "tnum",
                     ),
                     color = if (isCurrent) SonoraPrimary else SonoraTextMuted,
-                    textAlign = TextAlign.End,
+                    textAlign = TextAlign.Center,
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier
-                        .width(34.dp)
-                        .padding(end = 6.dp),
+                    modifier = Modifier.width(22.dp),
                 )
             }
             Spacer(modifier = Modifier.width(6.dp))
@@ -2577,16 +2579,15 @@ private fun LikeDestinationOptionRow(
 
 @Composable
 internal fun AddRemoteTrackToPlaylistDialog(
-    track: RemoteTrack,
+    subtitle: String,
     playlists: List<RemotePlaylist>,
     onSelect: (RemotePlaylist) -> Unit,
+    onCreateNew: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val strings = LocalAppStrings.current
     val filtered = remember(playlists) {
-        playlists.filterNot {
-            it.id == "VLLM" || it.id == "LM" || it.id == "FEmusic_liked_videos"
-        }
+        playlists.filterNot { isSystemRemotePlaylist(it.provider, it.id) }
     }
     AlertDialog(
         modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
@@ -2602,13 +2603,15 @@ internal fun AddRemoteTrackToPlaylistDialog(
                     fontSize = 17.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
-                Text(
-                    text = "${track.title} — ${track.artist}",
-                    fontSize = 12.sp,
-                    color = SonoraTextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        text = subtitle,
+                        fontSize = 12.sp,
+                        color = SonoraTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         },
         text = {
@@ -2619,6 +2622,13 @@ internal fun AddRemoteTrackToPlaylistDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (onCreateNew != null) {
+                    DialogActionRow(
+                        iconRes = R.drawable.ic_sonora_plus,
+                        label = strings.createNewPlaylistAction,
+                        onClick = onCreateNew,
+                    )
+                }
                 if (filtered.isEmpty()) {
                     Text(
                         text = strings.noPlaylistsYet,

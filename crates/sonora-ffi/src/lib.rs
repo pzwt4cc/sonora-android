@@ -3,6 +3,7 @@ mod eq_ffi;
 #[path = "../../sound/src/equalizer/mod.rs"]
 #[allow(dead_code)]
 mod equalizer;
+mod links;
 mod lyrics;
 mod playlists;
 mod provider;
@@ -27,6 +28,7 @@ pub use eq_ffi::{
     EqMeterSnapshot, EqPresetItem, EqProfileItem, EqResponsePoint, EqSpectrumFrame,
     EqStateSnapshot,
 };
+pub use links::{ParsedMediaLink, ProviderLinkEntry, ResolvedUniversalLink};
 pub use lyrics::{LyricsData, LyricsLane, LyricsLine, LyricsQueryRequest, LyricsWord};
 pub use playlists::PlaylistRecord;
 pub use provider::{
@@ -794,6 +796,116 @@ pub fn remove_track_from_remote_playlist(
     track_id: String,
 ) -> Result<(), SonoraError> {
     provider::remove_track_from_remote_playlist_impl(&data_dir, &provider, &playlist_id, &track_id)
+}
+
+#[uniffi::export]
+pub fn add_tracks_to_remote_playlist(
+    data_dir: String,
+    provider: String,
+    playlist_id: String,
+    track_ids: Vec<String>,
+) -> Result<(), SonoraError> {
+    provider::add_tracks_to_remote_playlist_impl(&data_dir, &provider, &playlist_id, &track_ids)
+}
+
+#[uniffi::export]
+pub fn create_remote_playlist(
+    data_dir: String,
+    provider: String,
+    title: String,
+) -> Result<String, SonoraError> {
+    provider::create_remote_playlist_impl(&data_dir, &provider, &title)
+}
+
+#[uniffi::export]
+pub fn rename_remote_playlist(
+    data_dir: String,
+    provider: String,
+    playlist_id: String,
+    title: String,
+) -> Result<(), SonoraError> {
+    provider::rename_remote_playlist_impl(&data_dir, &provider, &playlist_id, &title)
+}
+
+#[uniffi::export]
+pub fn delete_remote_playlist(
+    data_dir: String,
+    provider: String,
+    playlist_id: String,
+) -> Result<(), SonoraError> {
+    provider::delete_remote_playlist_impl(&data_dir, &provider, &playlist_id)
+}
+
+#[uniffi::export]
+pub fn set_remote_playlist_public(
+    data_dir: String,
+    provider: String,
+    playlist_id: String,
+    public: bool,
+) -> Result<(), SonoraError> {
+    provider::set_remote_playlist_public_impl(&data_dir, &provider, &playlist_id, public)
+}
+
+#[uniffi::export]
+pub fn fetch_remote_playlist_is_public(
+    data_dir: String,
+    provider: String,
+    playlist_id: String,
+) -> Option<bool> {
+    provider::fetch_remote_playlist_is_public_impl(&data_dir, &provider, &playlist_id)
+}
+
+#[uniffi::export]
+pub fn fetch_provider_favorite_albums(
+    data_dir: String,
+    provider: String,
+) -> Result<Vec<RemoteAlbum>, SonoraError> {
+    provider::fetch_provider_favorite_albums_impl(&data_dir, &provider)
+}
+
+#[uniffi::export]
+pub fn set_provider_album_favorite(
+    data_dir: String,
+    provider: String,
+    album_id: String,
+    liked: bool,
+) -> Result<(), SonoraError> {
+    provider::set_provider_album_favorite_impl(&data_dir, &provider, &album_id, liked)
+}
+
+#[uniffi::export]
+pub fn fetch_provider_share_url(
+    data_dir: String,
+    provider: String,
+    kind: String,
+    id: String,
+) -> Option<String> {
+    provider::fetch_provider_share_url_impl(&data_dir, &provider, &kind, &id)
+}
+
+#[uniffi::export]
+pub fn parse_media_link(url: String) -> Option<ParsedMediaLink> {
+    links::parse_media_link_impl(&url)
+}
+
+#[uniffi::export]
+pub fn follow_short_link(url: String) -> Option<ParsedMediaLink> {
+    links::follow_short_link_impl(&url)
+}
+
+#[uniffi::export]
+pub fn resolve_universal_link(
+    kind: String,
+    title: String,
+    artist: String,
+    provider_url: Option<String>,
+) -> Result<String, SonoraError> {
+    links::resolve_universal_link_impl(&kind, &title, &artist, provider_url.as_deref())
+}
+
+#[uniffi::export]
+pub fn resolve_sono_rs_link(sono_url: String) -> Result<ResolvedUniversalLink, SonoraError> {
+    links::resolve_sono_rs_link_impl(&sono_url)
 }
 
 #[uniffi::export]

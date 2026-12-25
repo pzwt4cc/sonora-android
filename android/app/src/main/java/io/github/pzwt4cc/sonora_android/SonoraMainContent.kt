@@ -306,6 +306,13 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                 onToggleSelectTrack = state::toggleSelectLocalTrack,
             )
         } else if (detailRemotePlaylist != null) {
+            val isSystemPl = isSystemRemotePlaylist(detailRemotePlaylist.provider, detailRemotePlaylist.id)
+            val canManagePl = state.canUseNetwork && !isSystemPl &&
+                !(detailRemotePlaylist.provider == "youtube" && state.isYoutubeGuest) &&
+                detailRemotePlaylist.provider in FAVORITE_PROVIDERS
+            val canTogglePlVisibility = canManagePl && detailRemotePlaylist.provider in PLAYLIST_VISIBILITY_PROVIDERS
+            val canSharePl = !isSystemPl && detailRemotePlaylist.provider in SHARE_LINK_PROVIDERS
+            val plVisKey = "${detailRemotePlaylist.provider}:${detailRemotePlaylist.id}"
             RemotePlaylistDetailView(
                 dataDir = dataDir,
                 playlist = detailRemotePlaylist,
@@ -336,8 +343,45 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                 selectedTrackKeys = state.selectedRemoteTrackKeys,
                 onToggleSelectTrack = state::toggleSelectRemoteTrack,
                 onTracksLoaded = { loaded -> state.activeRemoteDetailTracks = loaded },
+                isPublic = state.remotePlaylistIsPublic[plVisKey],
+                onLoadVisibility = if (canTogglePlVisibility) {
+                    { state.ensureRemotePlaylistVisibility(detailRemotePlaylist) }
+                } else {
+                    null
+                },
+                onTogglePublic = if (canTogglePlVisibility) {
+                    { state.toggleRemotePlaylistPublicAction(detailRemotePlaylist) }
+                } else {
+                    null
+                },
+                onEditPlaylist = if (canManagePl) {
+                    { state.editingRemotePlaylist = detailRemotePlaylist }
+                } else {
+                    null
+                },
+                onDeletePlaylist = if (canManagePl) {
+                    { state.pendingPlaylistDelete = PendingPlaylistDelete.Remote(detailRemotePlaylist) }
+                } else {
+                    null
+                },
+                onCopyLink = if (canSharePl) {
+                    {
+                        state.copyLinkTarget = CopyLinkTarget(
+                            provider = detailRemotePlaylist.provider,
+                            kind = "playlist",
+                            id = detailRemotePlaylist.id,
+                            title = detailRemotePlaylist.title,
+                        )
+                    }
+                } else {
+                    null
+                },
             )
         } else if (detailRemoteAlbum != null) {
+            val canEditAlbum = state.canUseNetwork && detailRemoteAlbum.id.isNotBlank() &&
+                detailRemoteAlbum.provider in FAVORITE_PROVIDERS &&
+                !(detailRemoteAlbum.provider == "youtube" && state.isYoutubeGuest)
+            val albumFavKey = "${detailRemoteAlbum.provider}:${detailRemoteAlbum.id}"
             RemoteAlbumDetailView(
                 dataDir = dataDir,
                 album = detailRemoteAlbum,
@@ -374,6 +418,36 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                 selectedTrackKeys = state.selectedRemoteTrackKeys,
                 onToggleSelectTrack = state::toggleSelectRemoteTrack,
                 onTracksLoaded = { loaded -> state.activeRemoteDetailTracks = loaded },
+                isFavorite = albumFavKey in state.favoriteAlbumKeys,
+                onToggleFavoriteAlbum = if (canEditAlbum) {
+                    { state.toggleRemoteAlbumFavorite(detailRemoteAlbum) }
+                } else {
+                    null
+                },
+                onAddAlbumToPlaylist = if (canEditAlbum) {
+                    { albumTracks ->
+                        state.remotePlaylistAddTarget = RemotePlaylistAddTarget(
+                            provider = detailRemoteAlbum.provider,
+                            subtitle = detailRemoteAlbum.title,
+                            trackIds = albumTracks.map { it.id },
+                        )
+                    }
+                } else {
+                    null
+                },
+                onCopyLink = if (detailRemoteAlbum.id.isNotBlank()) {
+                    {
+                        state.copyLinkTarget = CopyLinkTarget(
+                            provider = detailRemoteAlbum.provider,
+                            kind = "album",
+                            id = detailRemoteAlbum.id,
+                            title = detailRemoteAlbum.title,
+                            artist = detailRemoteAlbum.artist,
+                        )
+                    }
+                } else {
+                    null
+                },
             )
         } else if (detailRemoteArtist != null) {
             RemoteArtistDetailView(
@@ -599,6 +673,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                                 remotePlaylists = state.effectiveRemotePlaylists,
                                 pinnedRemotePlaylists = state.effectivePinnedRemote,
                                 pinnedRemoteAlbums = state.effectivePinnedRemoteAlbums,
+                                favoriteRemoteAlbums = if (state.showingOnlineLibrary) state.favoriteRemoteAlbums else emptyList(),
                                 pinnedLocalPlaylists = state.pinnedLocalPlaylists,
                                 pinnedLocalAlbums = state.pinnedLocalAlbums,
                                 remoteLoading = if (state.showingRemoteOffline) false else state.remoteLoading,
@@ -623,6 +698,16 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                                 onRemoteTrackMenu = { track -> state.remoteTrackForMenu = track },
                                 onLocalTrackMenu = { track -> state.trackForPlaylistDialog = track },
                                 onOpenLocalPlaylist = { pl -> state.detailStack = listOf(LibraryDetail.Playlist(pl.id)) },
+                                onCreateRemotePlaylist = if (state.canUseNetwork && !state.isYoutubeGuest &&
+                                    state.activeProvider.slug in FAVORITE_PROVIDERS
+                                ) {
+                                    {
+                                        state.pendingRemoteTrackIdsForNewPlaylist = null
+                                        state.showCreateRemotePlaylistDialog = true
+                                    }
+                                } else {
+                                    null
+                                },
                                 onOpenRemotePlaylist = { pl -> state.detailStack = listOf(LibraryDetail.RemotePlaylist(pl)) },
                                 onUnpinRemotePlaylist = { pl -> state.togglePinRemotePlaylist(pl) },
                                 onUnpinRemoteAlbum = { al -> state.togglePinRemoteAlbum(al) },

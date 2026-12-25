@@ -1293,6 +1293,149 @@ pub(crate) fn soundcloud_remove_track_from_playlist(
     Ok(())
 }
 
+pub(crate) fn soundcloud_add_tracks_to_playlist(
+    data_dir: &str,
+    playlist_id: &str,
+    track_ids: &[String],
+) -> Result<(), SonoraError> {
+    if track_ids.is_empty() {
+        return Ok(());
+    }
+    let url = format!("{SC_API}/playlists/{playlist_id}");
+    let existing = soundcloud_call_json(data_dir, Method::GET, &url, None)?;
+    let mut ids: Vec<u64> = existing
+        .get("tracks")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|t| t.get("id").and_then(Value::as_u64))
+                .collect()
+        })
+        .unwrap_or_default();
+    for raw in track_ids {
+        if let Ok(num) = raw.trim().parse::<u64>()
+            && !ids.contains(&num)
+        {
+            ids.push(num);
+        }
+    }
+    let payload = json!({ "playlist": { "tracks": ids } });
+    soundcloud_call_json(data_dir, Method::PUT, &url, Some(&payload))?;
+    Ok(())
+}
+
+pub(crate) fn soundcloud_create_playlist(
+    data_dir: &str,
+    title: &str,
+) -> Result<String, SonoraError> {
+    let url = format!("{SC_API}/playlists");
+    let payload = json!({ "playlist": { "title": title, "sharing": "private" } });
+    let body = soundcloud_call_json(data_dir, Method::POST, &url, Some(&payload))?;
+    body.get("id")
+        .and_then(|v| {
+            v.as_u64()
+                .map(|n| n.to_string())
+                .or_else(|| v.as_str().map(str::to_string))
+        })
+        .ok_or_else(|| SonoraError::Parse {
+            reason: "SoundCloud create playlist response missing id".to_string(),
+        })
+}
+
+pub(crate) fn soundcloud_rename_playlist(
+    data_dir: &str,
+    playlist_id: &str,
+    title: &str,
+) -> Result<(), SonoraError> {
+    let url = format!("{SC_API}/playlists/{playlist_id}");
+    let payload = json!({ "playlist": { "title": title } });
+    soundcloud_call_json(data_dir, Method::PUT, &url, Some(&payload))?;
+    Ok(())
+}
+
+pub(crate) fn soundcloud_delete_playlist(
+    data_dir: &str,
+    playlist_id: &str,
+) -> Result<(), SonoraError> {
+    let url = format!("{SC_API}/playlists/{playlist_id}");
+    soundcloud_call_json(data_dir, Method::DELETE, &url, None)?;
+    Ok(())
+}
+
+pub(crate) fn soundcloud_set_playlist_public(
+    data_dir: &str,
+    playlist_id: &str,
+    public: bool,
+) -> Result<(), SonoraError> {
+    let url = format!("{SC_API}/playlists/{playlist_id}");
+    let sharing = if public { "public" } else { "private" };
+    let payload = json!({ "playlist": { "sharing": sharing } });
+    soundcloud_call_json(data_dir, Method::PUT, &url, Some(&payload))?;
+    Ok(())
+}
+
+pub(crate) fn soundcloud_playlist_is_public(data_dir: &str, playlist_id: &str) -> Option<bool> {
+    let url = format!("{SC_API}/playlists/{playlist_id}");
+    let body = soundcloud_call_json(data_dir, Method::GET, &url, None).ok()?;
+    body.get("sharing")
+        .and_then(Value::as_str)
+        .map(|s| s == "public")
+}
+
+pub(crate) fn soundcloud_favorite_albums(data_dir: &str) -> Result<Vec<RemoteAlbum>, SonoraError> {
+    let lib_url = format!("{SC_API}/me/library/all?limit=200&linked_partitioning=1");
+    let rows = paginate_collection(data_dir, &lib_url, 5).unwrap_or_default();
+    let mut albums = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for row in rows {
+        if row.get("type").and_then(Value::as_str) == Some("playlist-like")
+            && let Some(pl) = row.get("playlist")
+            && pl.get("is_album").and_then(Value::as_bool) == Some(true)
+            && let Some(album) = parse_sc_album(pl)
+            && seen.insert(album.id.clone())
+        {
+            albums.push(album);
+        }
+    }
+    Ok(albums)
+}
+
+pub(crate) fn soundcloud_set_album_favorite(
+    data_dir: &str,
+    album_id: &str,
+    liked: bool,
+) -> Result<(), SonoraError> {
+    let user_id = load_sc_session(data_dir)?.user_id;
+    let url = format!("{SC_API}/users/{user_id}/playlist_likes/{album_id}");
+    let method = if liked {
+        Method::PUT
+    } else {
+        Method::DELETE
+    };
+    soundcloud_call_json(data_dir, method, &url, None)?;
+    Ok(())
+}
+
+pub(crate) fn soundcloud_permalink_url(
+    data_dir: &str,
+    kind: &str,
+    id: &str,
+) -> Option<String> {
+    let path = match kind {
+        "track" => format!("tracks/{id}"),
+        "album" | "playlist" => format!("playlists/{id}"),
+        "artist" => format!("users/{id}"),
+        _ => return None,
+    };
+    let url = format!("{SC_API}/{path}");
+    let body = soundcloud_call_json(data_dir, Method::GET, &url, None).ok()?;
+    body.get("permalink_url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| s.starts_with("https://"))
+        .map(str::to_string)
+}
+
 pub(crate) fn soundcloud_genres(data_dir: &str) -> Result<Vec<RemoteGenre>, SonoraError> {
     let url = format!("{SC_API}/mixed-selections?limit=20");
     let body = soundcloud_call_json(data_dir, Method::GET, &url, None)?;
