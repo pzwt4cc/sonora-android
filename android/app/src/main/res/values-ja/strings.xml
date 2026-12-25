@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<resources>
+    <string name="widget_label">Sonora バー (4×1)</string>
+    <string name="widget_description">Sonora 用のコンパクトな再生バー</string>
+    <string name="widget_square_label">Sonora スクエア (2×2)</string>
+    <string name="widget_square_description">ジャケット表示のコンパクトな正方形プレーヤー</string>
+    <string name="widget_large_label">Sonora プレーヤー (4×2)</string>
+    <string name="widget_large_description">シャッフルとお気に入り付きの拡張プレーヤー</string>
+    <string name="widget_empty_subtitle">タップしてプレーヤーを開く</string>
+    <string name="widget_prev">前の曲</string>
+    <string name="widget_play_pause">再生または一時停止</string>
+    <string name="widget_next">次の曲</string>
+    <string name="widget_favorite">お気に入り</string>
+    <string name="widget_shuffle">シャッフル</string>
+    <string name="widget_repeat">リピート</string>
+</resources>

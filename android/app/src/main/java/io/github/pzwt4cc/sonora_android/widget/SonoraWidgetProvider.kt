@@ -17,6 +17,7 @@ import android.view.View
 import android.widget.RemoteViews
 import io.github.pzwt4cc.sonora_android.MainActivity
 import io.github.pzwt4cc.sonora_android.R
+import io.github.pzwt4cc.sonora_android.i18n.localizedContext
 import io.github.pzwt4cc.sonora_android.player.PlaybackService
 
 internal data class WidgetSnapshot(
@@ -129,7 +130,7 @@ class SonoraWidgetProvider : BaseSonoraWidgetProvider(
                 val artist = when {
                     snapshot.hasTrack && snapshot.artist.isNotBlank() -> snapshot.artist
                     snapshot.hasTrack -> "Sonora"
-                    else -> context.getString(R.string.widget_empty_subtitle)
+                    else -> localizedContext(context).getString(R.string.widget_empty_subtitle)
                 }
                 views.setTextViewText(R.id.widget_title, title)
                 views.setTextViewText(R.id.widget_artist, artist)

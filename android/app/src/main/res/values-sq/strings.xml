@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<resources>
+    <string name="widget_label">Shiriti Sonora (4×1)</string>
+    <string name="widget_description">Shirit kompakt i luajtjes për Sonora</string>
+    <string name="widget_square_label">Katrori Sonora (2×2)</string>
+    <string name="widget_square_description">Luajtës kompakt katror me kopertinë</string>
+    <string name="widget_large_label">Luajtësi Sonora (4×2)</string>
+    <string name="widget_large_description">Luajtës i zgjeruar me përzierje dhe të preferuara</string>
+    <string name="widget_empty_subtitle">Prek për të hapur luajtësin</string>
+    <string name="widget_prev">Kënga e mëparshme</string>
+    <string name="widget_play_pause">Luaj ose ndalo</string>
+    <string name="widget_next">Kënga e radhës</string>
+    <string name="widget_favorite">Të preferuarat</string>
+    <string name="widget_shuffle">Përziej</string>
+    <string name="widget_repeat">Përsërit</string>
+</resources>

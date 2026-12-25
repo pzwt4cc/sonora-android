@@ -1532,7 +1532,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                         } else {
                             null
                         },
-                        isPlaying = state.isPlaying,
+                        isPlaying = state.playWhenReady,
                         progressProvider = {
                             if (state.durationMs > 0L) {
                                 (state.positionMsState.longValue.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
@@ -1557,7 +1557,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                         onPrevious = state::skipPreviousTrack,
                         onTogglePlayPause = {
                             val mc = state.controller ?: return@MiniPlayer
-                            if (mc.isPlaying) mc.pause() else mc.play()
+                            if (mc.playWhenReady) mc.pause() else mc.play()
                         },
                         onNext = state::skipNextTrack,
                     )

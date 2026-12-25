@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<resources>
+    <string name="widget_label">Barra Sonora (4×1)</string>
+    <string name="widget_description">Barra de reproducción compacta para Sonora</string>
+    <string name="widget_square_label">Cuadrado Sonora (2×2)</string>
+    <string name="widget_square_description">Reproductor cuadrado compacto con carátula</string>
+    <string name="widget_large_label">Reproductor Sonora (4×2)</string>
+    <string name="widget_large_description">Reproductor ampliado con aleatorio y favoritos</string>
+    <string name="widget_empty_subtitle">Toca para abrir el reproductor</string>
+    <string name="widget_prev">Pista anterior</string>
+    <string name="widget_play_pause">Reproducir o pausar</string>
+    <string name="widget_next">Pista siguiente</string>
+    <string name="widget_favorite">Favoritos</string>
+    <string name="widget_shuffle">Aleatorio</string>
+    <string name="widget_repeat">Repetir</string>
+</resources>

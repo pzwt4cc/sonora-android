@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<resources>
+    <string name="widget_label">Pasek Sonora (4×1)</string>
+    <string name="widget_description">Kompaktowy pasek odtwarzania dla Sonora</string>
+    <string name="widget_square_label">Kwadrat Sonora (2×2)</string>
+    <string name="widget_square_description">Kompaktowy kwadratowy odtwarzacz z okładką</string>
+    <string name="widget_large_label">Odtwarzacz Sonora (4×2)</string>
+    <string name="widget_large_description">Rozszerzony odtwarzacz z losowaniem i ulubionymi</string>
+    <string name="widget_empty_subtitle">Dotknij, aby otworzyć odtwarzacz</string>
+    <string name="widget_prev">Poprzedni utwór</string>
+    <string name="widget_play_pause">Odtwórz lub wstrzymaj</string>
+    <string name="widget_next">Następny utwór</string>
+    <string name="widget_favorite">Ulubione</string>
+    <string name="widget_shuffle">Losowo</string>
+    <string name="widget_repeat">Powtarzaj</string>
+</resources>

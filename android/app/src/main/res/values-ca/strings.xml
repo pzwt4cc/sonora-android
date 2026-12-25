@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<resources>
+    <string name="widget_label">Barra Sonora (4×1)</string>
+    <string name="widget_description">Barra de reproducció compacta per a Sonora</string>
+    <string name="widget_square_label">Quadrat Sonora (2×2)</string>
+    <string name="widget_square_description">Reproductor quadrat compacte amb caràtula</string>
+    <string name="widget_large_label">Reproductor Sonora (4×2)</string>
+    <string name="widget_large_description">Reproductor ampliat amb aleatori i preferits</string>
+    <string name="widget_empty_subtitle">Toca per obrir el reproductor</string>
+    <string name="widget_prev">Pista anterior</string>
+    <string name="widget_play_pause">Reprodueix o pausa</string>
+    <string name="widget_next">Pista següent</string>
+    <string name="widget_favorite">Preferits</string>
+    <string name="widget_shuffle">Reproducció aleatòria</string>
+    <string name="widget_repeat">Repetició</string>
+</resources>

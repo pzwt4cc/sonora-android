@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<resources>
+    <string name="widget_label">Панель Sonora (4×1)</string>
+    <string name="widget_description">Компактна панель керування Sonora</string>
+    <string name="widget_square_label">Квадрат Sonora (2×2)</string>
+    <string name="widget_square_description">Компактний квадратний плеєр з обкладинкою</string>
+    <string name="widget_large_label">Плеєр Sonora (4×2)</string>
+    <string name="widget_large_description">Розширений плеєр із перемішуванням і обраним</string>
+    <string name="widget_empty_subtitle">Торкніться, щоб відкрити плеєр</string>
+    <string name="widget_prev">Попередній трек</string>
+    <string name="widget_play_pause">Відтворення або пауза</string>
+    <string name="widget_next">Наступний трек</string>
+    <string name="widget_favorite">Улюблене</string>
+    <string name="widget_shuffle">Перемішати</string>
+    <string name="widget_repeat">Повтор</string>
+</resources>

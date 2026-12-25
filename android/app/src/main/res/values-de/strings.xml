@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<resources>
+    <string name="widget_label">Sonora-Leiste (4×1)</string>
+    <string name="widget_description">Kompakte Wiedergabeleiste für Sonora</string>
+    <string name="widget_square_label">Sonora-Quadrat (2×2)</string>
+    <string name="widget_square_description">Kompakter quadratischer Cover-Player</string>
+    <string name="widget_large_label">Sonora-Player (4×2)</string>
+    <string name="widget_large_description">Erweiterter Player mit Zufallswiedergabe und Favoriten</string>
+    <string name="widget_empty_subtitle">Tippen, um den Player zu öffnen</string>
+    <string name="widget_prev">Vorheriger Titel</string>
+    <string name="widget_play_pause">Wiedergabe oder Pause</string>
+    <string name="widget_next">Nächster Titel</string>
+    <string name="widget_favorite">Favoriten</string>
+    <string name="widget_shuffle">Zufallswiedergabe</string>
+    <string name="widget_repeat">Wiederholen</string>
+</resources>

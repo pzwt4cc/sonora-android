@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<resources>
+    <string name="widget_label">Bilah Sonora (4×1)</string>
+    <string name="widget_description">Bilah pemutar ringkas untuk Sonora</string>
+    <string name="widget_square_label">Kotak Sonora (2×2)</string>
+    <string name="widget_square_description">Pemutar sampul persegi ringkas</string>
+    <string name="widget_large_label">Pemutar Sonora (4×2)</string>
+    <string name="widget_large_description">Pemutar lengkap dengan acak dan favorit</string>
+    <string name="widget_empty_subtitle">Ketuk untuk membuka pemutar</string>
+    <string name="widget_prev">Lagu sebelumnya</string>
+    <string name="widget_play_pause">Putar atau jeda</string>
+    <string name="widget_next">Lagu berikutnya</string>
+    <string name="widget_favorite">Favorit</string>
+    <string name="widget_shuffle">Acak</string>
+    <string name="widget_repeat">Ulangi</string>
+</resources>
