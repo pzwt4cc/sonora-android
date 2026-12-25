@@ -136,21 +136,40 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
     val remoteMenuTrack = state.remoteTrackForMenu
     if (remoteMenuTrack != null) {
         val menuKey = OfflineDownloadsStore.trackKey(remoteMenuTrack.provider, remoteMenuTrack.id)
+        val canEditRemotePlaylist = state.canUseNetwork &&
+            remoteMenuTrack.provider in FAVORITE_PROVIDERS &&
+            !(remoteMenuTrack.provider == "youtube" && state.providerSessions["youtube"]?.isGuest == true)
+        val openPlaylist = (state.activeDetail as? LibraryDetail.RemotePlaylist)?.playlist
+            ?.takeIf { it.provider == remoteMenuTrack.provider && it.id != "VLLM" && it.id != "LM" && it.id != "FEmusic_liked_videos" }
         RemoteTrackActionsDialog(
             track = remoteMenuTrack,
             isDownloaded = menuKey in state.downloadedEntries,
             isDownloading = menuKey in state.downloadingKeys,
             isFavorite = favoriteTrackKey(remoteMenuTrack.provider, remoteMenuTrack.id) in state.favoriteTrackKeys,
             onDismiss = { state.remoteTrackForMenu = null },
-            onToggleFavorite = if (
-                state.canUseNetwork &&
-                remoteMenuTrack.provider in FAVORITE_PROVIDERS &&
-                !(remoteMenuTrack.provider == "youtube" && state.providerSessions["youtube"]?.isGuest == true)
-            ) {
+            onToggleFavorite = if (canEditRemotePlaylist) {
                 {
                     val target = remoteMenuTrack
                     state.remoteTrackForMenu = null
                     state.toggleRemoteFavorite(target)
+                }
+            } else {
+                null
+            },
+            onAddToPlaylist = if (canEditRemotePlaylist) {
+                {
+                    val target = remoteMenuTrack
+                    state.remoteTrackForMenu = null
+                    state.remoteTrackForPlaylistDialog = target
+                }
+            } else {
+                null
+            },
+            onRemoveFromPlaylist = if (canEditRemotePlaylist && openPlaylist != null) {
+                {
+                    val target = remoteMenuTrack
+                    state.remoteTrackForMenu = null
+                    state.removeRemoteTrackFromPlaylist(openPlaylist, target)
                 }
             } else {
                 null
@@ -209,6 +228,19 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
                 state.remoteTrackForMenu = null
                 state.detailStack = state.detailStack + LibraryDetail.RemoteSong(remoteMenuTrack)
             },
+        )
+    }
+
+    val addRemoteTrack = state.remoteTrackForPlaylistDialog
+    if (addRemoteTrack != null) {
+        AddRemoteTrackToPlaylistDialog(
+            track = addRemoteTrack,
+            playlists = state.remotePlaylists,
+            onSelect = { playlist ->
+                state.remoteTrackForPlaylistDialog = null
+                state.addRemoteTrackToPlaylist(playlist, addRemoteTrack)
+            },
+            onDismiss = { state.remoteTrackForPlaylistDialog = null },
         )
     }
 
@@ -544,12 +576,6 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
 
     var lastToastTitle by remember { mutableStateOf("") }
     state.pendingFavoriteRemoval?.track?.title?.let { lastToastTitle = it }
-    var lastLikeDestName by remember { mutableStateOf("") }
-    var lastLikeAlreadyPresent by remember { mutableStateOf(false) }
-    state.likeToast?.let {
-        lastLikeDestName = it.destinationName
-        lastLikeAlreadyPresent = it.alreadyPresent
-    }
     var lastInfoMessage by remember { mutableStateOf("") }
     state.infoToast?.let { lastInfoMessage = it.message }
     val toastDensity = LocalDensity.current
@@ -588,24 +614,7 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
         )
     }
     AnimatedVisibility(
-        visible = state.pendingFavoriteRemoval == null && state.likeToast != null,
-        enter = slideInVertically(initialOffsetY = { it * toastSlideSign }) + fadeIn(),
-        exit = slideOutVertically(targetOffsetY = { it * toastSlideSign }) + fadeOut(),
-        modifier = toastModifier,
-    ) {
-        LikeAddedToast(
-            destinationName = lastLikeDestName,
-            alreadyPresent = lastLikeAlreadyPresent,
-            onChangeDestination = {
-                state.likeToast?.let { current ->
-                    state.likeDestDialogTrack = current.track to current.addedToStandardLikes
-                    state.likeToast = null
-                }
-            },
-        )
-    }
-    AnimatedVisibility(
-        visible = state.pendingFavoriteRemoval == null && state.likeToast == null && state.infoToast != null,
+        visible = state.pendingFavoriteRemoval == null && state.infoToast != null,
         enter = slideInVertically(initialOffsetY = { it * toastSlideSign }) + fadeIn(),
         exit = slideOutVertically(targetOffsetY = { it * toastSlideSign }) + fadeOut(),
         modifier = toastModifier,
@@ -613,17 +622,6 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
         SonoraInfoToast(
             message = lastInfoMessage,
             onDismiss = { state.infoToast = null },
-        )
-    }
-    val destDialogPair = state.likeDestDialogTrack
-    if (destDialogPair != null) {
-        LikeDestinationDialog(
-            playlists = state.remotePlaylists,
-            selectedPlaylistId = state.defaultLikePlaylist?.first,
-            onSelect = { chosen ->
-                state.applyDefaultLikeDestination(destDialogPair.first, destDialogPair.second, chosen)
-            },
-            onDismiss = { state.likeDestDialogTrack = null },
         )
     }
 }

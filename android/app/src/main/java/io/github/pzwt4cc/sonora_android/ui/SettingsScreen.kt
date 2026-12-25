@@ -149,6 +149,7 @@ private const val CURRENT_SETTINGS_SCHEMA_VERSION = 4
 private const val KEY_AMBIENT_BACKDROP = "ambient_backdrop"
 private const val KEY_DYNAMIC_ACCENT = "dynamic_accent"
 private const val KEY_SHOW_TIME_LEFT = "show_time_left"
+private const val KEY_PLAYER_BAR_ISLAND = "player_bar_island"
 private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
 private const val KEY_PAUSE_ON_NOISY = "pause_on_noisy"
 private const val KEY_GAPLESS_PLAYBACK = "gapless_playback"
@@ -334,6 +335,7 @@ internal data class SonoraSettingsState(
     val ambientBackdrop: Boolean = true,
     val dynamicAccent: Boolean = true,
     val showTimeLeft: Boolean = false,
+    val playerBarIsland: Boolean = false,
     val keepScreenOn: Boolean = false,
     val pauseOnNoisy: Boolean = true,
     val gaplessPlayback: Boolean = true,
@@ -422,6 +424,7 @@ internal object SonoraPrefs {
             ambientBackdrop = ambientBackdrop,
             dynamicAccent = dynamicAccent,
             showTimeLeft = prefs.getBoolean(KEY_SHOW_TIME_LEFT, false),
+            playerBarIsland = prefs.getBoolean(KEY_PLAYER_BAR_ISLAND, false),
             keepScreenOn = prefs.getBoolean(KEY_KEEP_SCREEN_ON, false),
             pauseOnNoisy = prefs.getBoolean(KEY_PAUSE_ON_NOISY, true),
             gaplessPlayback = prefs.getBoolean(KEY_GAPLESS_PLAYBACK, true),
@@ -475,6 +478,7 @@ internal object SonoraPrefs {
             .putBoolean(KEY_AMBIENT_BACKDROP, state.ambientBackdrop)
             .putBoolean(KEY_DYNAMIC_ACCENT, state.dynamicAccent)
             .putBoolean(KEY_SHOW_TIME_LEFT, state.showTimeLeft)
+            .putBoolean(KEY_PLAYER_BAR_ISLAND, state.playerBarIsland)
             .putBoolean(KEY_KEEP_SCREEN_ON, state.keepScreenOn)
             .putBoolean(KEY_PAUSE_ON_NOISY, state.pauseOnNoisy)
             .putBoolean(KEY_GAPLESS_PLAYBACK, state.gaplessPlayback)
@@ -1280,6 +1284,14 @@ internal fun SettingsScreen(
                         }
                         item(key = "player_bar") {
                         SettingsGroup(title = strings.playerBarGroup) {
+                            SettingsSwitchRow(
+                                title = strings.playerBarIsland,
+                                subtitle = strings.playerBarIslandSub,
+                                checked = settings.playerBarIsland,
+                                onCheckedChange = {
+                                    onSettingsChange(settings.copy(playerBarIsland = it))
+                                },
+                            )
                             SettingsSwitchRow(
                                 title = strings.showRemainingTime,
                                 subtitle = strings.showRemainingTimeSub,

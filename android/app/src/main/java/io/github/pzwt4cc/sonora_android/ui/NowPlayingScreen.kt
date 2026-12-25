@@ -36,7 +36,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -129,7 +131,9 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -417,6 +421,7 @@ private fun computeFfiWordCharCursor(
 }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 internal fun NowPlayingScreen(
     state: NowPlayingState,
     isPlaying: Boolean,
@@ -472,8 +477,10 @@ internal fun NowPlayingScreen(
     onArtistClick: (() -> Unit)? = null,
     onAlbumClick: (() -> Unit)? = null,
     onViewTrackDetails: (() -> Unit)? = null,
+    onCoverLongClick: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val view = LocalView.current
     val appStrings = LocalAppStrings.current
     val s3 = remember(appStrings.localeTag) { stage3StringsFor(appStrings.localeTag) }
@@ -1053,7 +1060,22 @@ internal fun NowPlayingScreen(
                                                         style = Stroke(width = 1.dp.toPx()),
                                                     )
                                                 }
-                                            },
+                                            }
+                                            .then(
+                                                if (onCoverLongClick != null) {
+                                                    Modifier.combinedClickable(
+                                                        interactionSource = remember { MutableInteractionSource() },
+                                                        indication = null,
+                                                        onClick = {},
+                                                        onLongClick = {
+                                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            onCoverLongClick()
+                                                        },
+                                                    )
+                                                } else {
+                                                    Modifier
+                                                },
+                                            ),
                                     ) {
                                         AlbumArt(
                                             uri = state.artworkUri,
@@ -1135,117 +1157,77 @@ internal fun NowPlayingScreen(
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(3.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Row(
+                            Layout(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = state.title,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = SonoraTextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (onToggleFavorite != null) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(width = 32.dp, height = 28.dp)
-                                            .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null,
-                                                onClick = onToggleFavorite,
-                                            ),
-                                        contentAlignment = Alignment.CenterEnd,
-                                    ) {
-                                        Icon(
-                                            painter = painterResource(
-                                                if (isFavorite) R.drawable.ic_sonora_heart_filled else R.drawable.ic_sonora_heart,
-                                            ),
-                                            contentDescription = if (isFavorite) {
-                                                appStrings.removeFromFavoritesAction
-                                            } else {
-                                                appStrings.addToFavoritesAction
-                                            },
-                                            tint = if (isFavorite) SonoraDanger else SonoraTextSecondary,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Box(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .then(
-                                                if (onArtistClick != null) {
-                                                    Modifier.clickable(onClick = onArtistClick)
-                                                } else {
-                                                    Modifier
-                                                },
-                                            )
-                                            .padding(vertical = 1.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                    ) {
-                                        Text(
-                                            text = state.artist,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = SonoraTextSecondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false),
-                                        )
-                                        if (onArtistClick != null) {
+                                content = {
+                                    Text(
+                                        text = state.title,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = SonoraTextPrimary,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (onToggleFavorite != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clickable(
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null,
+                                                    onClick = onToggleFavorite,
+                                                ),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
                                             Icon(
-                                                painter = painterResource(R.drawable.ic_sonora_chevron_right),
-                                                contentDescription = LocalAppStrings.current.goToArtistAction,
-                                                tint = SonoraTextMuted,
-                                                modifier = Modifier.size(14.dp),
+                                                painter = painterResource(
+                                                    if (isFavorite) R.drawable.ic_sonora_heart_filled else R.drawable.ic_sonora_heart,
+                                                ),
+                                                contentDescription = if (isFavorite) {
+                                                    appStrings.removeFromFavoritesAction
+                                                } else {
+                                                    appStrings.addToFavoritesAction
+                                                },
+                                                tint = if (isFavorite) SonoraPrimary else SonoraTextSecondary,
+                                                modifier = Modifier.size(18.dp),
                                             )
                                         }
                                     }
-                                }
-
-                            }
-                            if (state.album.isNotBlank() && onAlbumClick != null) {
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .clickable(onClick = onAlbumClick)
-                                        .padding(vertical = 1.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_sonora_albums),
-                                        contentDescription = null,
-                                        tint = SonoraTextMuted,
-                                        modifier = Modifier.size(12.dp),
-                                    )
-                                    Text(
-                                        text = state.album,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = SonoraTextMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false),
-                                    )
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_sonora_chevron_right),
-                                        contentDescription = LocalAppStrings.current.goToAlbumAction,
-                                        tint = SonoraTextMuted,
-                                        modifier = Modifier.size(12.dp),
-                                    )
+                                },
+                            ) { measurables, constraints ->
+                                val gapPx = 6.dp.roundToPx()
+                                val heart = measurables.getOrNull(1)?.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                                val sideReserve = if (heart != null) heart.width + gapPx else 0
+                                val maxTitleWidth = (constraints.maxWidth - sideReserve * 2).coerceAtLeast(0)
+                                val title = measurables[0].measure(constraints.copy(minWidth = 0, maxWidth = maxTitleWidth, minHeight = 0))
+                                val height = maxOf(title.height, heart?.height ?: 0)
+                                val titleX = (constraints.maxWidth - title.width) / 2
+                                layout(constraints.maxWidth, height) {
+                                    title.placeRelative(titleX, (height - title.height) / 2)
+                                    heart?.placeRelative(titleX + title.width + gapPx, (height - heart.height) / 2)
                                 }
                             }
+                            Text(
+                                text = state.artist,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = SonoraTextSecondary,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .then(
+                                        if (onArtistClick != null) {
+                                            Modifier.clickable(onClick = onArtistClick)
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    .padding(horizontal = 6.dp, vertical = 1.dp),
+                            )
                         }
 
                         Spacer(modifier = Modifier.height(16.dp))
@@ -2119,12 +2101,10 @@ private fun LyricsDeck(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            painter = painterResource(
-                                if (isTargetAbove) R.drawable.ic_sonora_arrow_up else R.drawable.ic_sonora_arrow_down,
-                            ),
+                            painter = painterResource(R.drawable.ic_sonora_undo),
                             contentDescription = null,
                             tint = accentColor,
-                            modifier = Modifier.size(19.dp),
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }

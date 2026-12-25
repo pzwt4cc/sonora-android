@@ -298,16 +298,6 @@ internal fun SonoraAppEffects(
         }
     }
 
-    LaunchedEffect(state.likeToast?.id, state.likeDestDialogTrack) {
-        val current = state.likeToast ?: return@LaunchedEffect
-        if (state.likeDestDialogTrack != null) return@LaunchedEffect
-        delay(4_500L)
-        if (state.likeToast?.id == current.id) {
-            state.likeToast = null
-        state.infoToast = null
-        }
-    }
-
     LaunchedEffect(state.infoToast?.id) {
         val current = state.infoToast ?: return@LaunchedEffect
         delay(3_500L)
@@ -337,10 +327,8 @@ internal fun SonoraAppEffects(
             state.pendingFavoriteRemoval = null
             scope.launch { state.commitFavoriteRemoval(pending, restoreOnFailure = false) }
         }
-        state.likeToast = null
-        state.likeDestDialogTrack = null
-        state.defaultLikePlaylist = SonoraPrefs.getDefaultLikePlaylist(context, state.activeProvider.slug)
         state.favoriteTrackKeys = emptySet()
+        state.favoritesLoaded = false
         state.remoteLibraryTracks = emptyList()
         state.remotePlaylists = emptyList()
         state.remoteGenres = emptyList()
@@ -401,15 +389,8 @@ internal fun SonoraAppEffects(
         val playlistsDeferred = scope.async(Dispatchers.IO) {
             runCatching { fetchProviderPlaylists(dataDir, providerSlug) }
         }
-        val initialLikeDest = SonoraPrefs.getDefaultLikePlaylist(context, providerSlug)
         val favIdsDeferred = if (state.isYoutubeGuest) {
             null
-        } else if (initialLikeDest != null) {
-            scope.async(Dispatchers.IO) {
-                runCatching {
-                    fetchProviderPlaylistTracks(dataDir, providerSlug, initialLikeDest.first).map { it.id }
-                }
-            }
         } else if (providerSlug in FAVORITE_PROVIDERS && providerSlug !in LIBRARY_IS_FAVORITES_PROVIDERS) {
             scope.async(Dispatchers.IO) {
                 runCatching { fetchProviderFavoriteIds(dataDir, providerSlug) }
@@ -460,8 +441,9 @@ internal fun SonoraAppEffects(
         }
         val fetchedTracks = libResult.getOrDefault(emptyList())
         state.remoteLibraryTracks = fetchedTracks
-        if (initialLikeDest == null && providerSlug in LIBRARY_IS_FAVORITES_PROVIDERS) {
+        if (providerSlug in LIBRARY_IS_FAVORITES_PROVIDERS) {
             state.favoriteTrackKeys = fetchedTracks.mapTo(HashSet()) { favoriteTrackKey(it.provider, it.id) }
+            state.favoritesLoaded = true
         }
         state.remoteLoading = false
         val playlistsResult = try {
@@ -499,7 +481,14 @@ internal fun SonoraAppEffects(
                 favIdsDeferred.cancel()
             } else {
                 favResult.onSuccess { ids ->
-                    state.favoriteTrackKeys = ids.mapTo(HashSet()) { favoriteTrackKey(providerSlug, it) }
+                    val favSet = ids.mapTo(HashSet()) { favoriteTrackKey(providerSlug, it) }
+                    state.favoriteTrackKeys = favSet
+                    state.favoritesLoaded = true
+                    if (providerSlug == "youtube" && ids.isNotEmpty()) {
+                        state.remoteLibraryTracks = state.remoteLibraryTracks.filter {
+                            favoriteTrackKey(it.provider, it.id) in favSet
+                        }
+                    }
                 }
             }
         }
@@ -1159,7 +1148,6 @@ internal fun SonoraAppEffects(
             !state.showAccountScreen &&
             state.authTargetProvider == null,
     ) {
-        state.searchQuery = ""
         state.searchExpanded = false
     }
 

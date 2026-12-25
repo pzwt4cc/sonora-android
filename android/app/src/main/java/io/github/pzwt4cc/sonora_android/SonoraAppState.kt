@@ -25,6 +25,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -133,14 +135,6 @@ internal data class InfoToastState(
     val message: String,
 )
 
-internal data class LikeToastState(
-    val id: Long,
-    val track: RemoteTrack,
-    val destinationName: String,
-    val addedToStandardLikes: Boolean,
-    val alreadyPresent: Boolean = false,
-)
-
 internal class SonoraAppState(
     val context: Context,
     val scope: CoroutineScope,
@@ -201,6 +195,8 @@ internal class SonoraAppState(
     var searchExpanded by mutableStateOf(false)
     var searchHistory by mutableStateOf<List<String>>(emptyList())
     var coverViewerModel by mutableStateOf<Any?>(null)
+    var coverViewerOriginBounds by mutableStateOf<Rect?>(null)
+    var coverViewerOriginCornerDp by mutableStateOf(8.dp)
     var mainSection by mutableStateOf(MainSection.Home)
     var selectedTab by mutableStateOf(LibraryTab.Tracks)
     var detailStack by mutableStateOf<List<LibraryDetail>>(emptyList())
@@ -259,11 +255,12 @@ internal class SonoraAppState(
     var upNextTracks by mutableStateOf<List<RemoteTrack>>(emptyList())
     var upNextLoading by mutableStateOf(false)
     var remoteTrackForMenu by mutableStateOf<RemoteTrack?>(null)
+    var remoteTrackForPlaylistDialog by mutableStateOf<RemoteTrack?>(null)
+    var hiddenPlaylistTrackKeys by mutableStateOf<Set<String>>(emptySet())
     var favoriteTrackKeys by mutableStateOf<Set<String>>(emptySet())
+    var favoritesLoaded by mutableStateOf(false)
     var pendingFavoriteRemoval by mutableStateOf<PendingFavoriteRemoval?>(null)
     var pendingRemovalSeq by mutableLongStateOf(0L)
-    var likeToast by mutableStateOf<LikeToastState?>(null)
-    var likeToastSeq by mutableLongStateOf(0L)
     var infoToast by mutableStateOf<InfoToastState?>(null)
     var infoToastSeq by mutableLongStateOf(0L)
     var youtubeGuestLibraryNoticeShown by mutableStateOf(false)
@@ -273,10 +270,6 @@ internal class SonoraAppState(
         infoToastSeq += 1L
         infoToast = InfoToastState(id = infoToastSeq, message = message)
     }
-    var likeDestDialogTrack by mutableStateOf<Pair<RemoteTrack, Boolean>?>(null)
-    var defaultLikePlaylist by mutableStateOf(
-        SonoraPrefs.getDefaultLikePlaylist(context, settings.musicProvider),
-    )
     val localQueueVersionState = mutableIntStateOf(0)
 
     var hasAudioPermission by mutableStateOf(
