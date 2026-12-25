@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<resources>
+    <string name="widget_label">Sonora Bar (4×1)</string>
+    <string name="widget_description">Compact playback bar for Sonora</string>
+    <string name="widget_square_label">Sonora Square (2×2)</string>
+    <string
+        name="widget_square_description"
+    >Compact square cover player</string>
+    <string name="widget_large_label">Sonora Player (4×2)</string>
+    <string
+        name="widget_large_description"
+    >Expanded player with shuffle and favorite</string>
+    <string name="widget_empty_subtitle">Tap to open player</string>
+    <string name="widget_prev">Previous</string>
+    <string name="widget_play_pause">Play or pause</string>
+    <string name="widget_next">Next</string>
+    <string name="widget_favorite">Favorite</string>
+    <string name="widget_shuffle">Shuffle</string>
+    <string name="widget_repeat">Repeat</string>
+</resources>

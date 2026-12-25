@@ -167,6 +167,7 @@ internal suspend fun SonoraAppState.buildRemoteMediaItem(
         .setTitle(track.title)
         .setArtist(track.artist.ifBlank { null })
         .setAlbumTitle(track.album.ifBlank { null })
+        .setDurationMs(track.durationMs.toLong().takeIf { it > 0L })
         .apply {
             track.artworkUrl
                 ?.takeIf { it.isNotBlank() }
@@ -339,7 +340,7 @@ internal fun SonoraAppState.playRemoteTrack(
         try {
             val (item, lufs, peak) = buildRemoteMediaItem(track)
             loudnessJob?.cancel()
-            withContext(Dispatchers.IO) {
+            loudnessJob = scope.launch(Dispatchers.IO) {
                 runCatching {
                     eqSetTrackLoudness(dataDir, lufs, peak)
                 }
@@ -355,9 +356,25 @@ internal fun SonoraAppState.playRemoteTrack(
             }
             activeRemoteQueue = nextActiveQueue
             activeRemoteIndex = startIndex
+            positionMsState.longValue = 0L
+            durationMs = track.durationMs.toLong().coerceAtLeast(0L)
             mediaController.setMediaItem(item)
             mediaController.prepare()
             mediaController.play()
+            val loader = coil.Coil.imageLoader(context)
+            listOfNotNull(
+                track.artworkUrl,
+                nextActiveQueue.getOrNull(startIndex + 1)?.artworkUrl,
+                nextActiveQueue.getOrNull(startIndex - 1)?.artworkUrl,
+            ).distinct().filter { it.isNotBlank() }.forEach { url ->
+                loader.enqueue(
+                    coil.request.ImageRequest.Builder(context)
+                        .data(url)
+                        .size(1024)
+                        .allowHardware(false)
+                        .build(),
+                )
+            }
             val cacheKey = "remote:${track.provider}:${track.id}"
             playedRemoteCache = playedRemoteCache + (cacheKey to track)
             recordPlayHistory(

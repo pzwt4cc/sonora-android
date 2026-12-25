@@ -194,6 +194,7 @@ internal fun SonoraOverlays(state: SonoraAppState) {
             NowPlayingScreen(
                 state = current,
                 isPlaying = state.isPlaying,
+                isCoverExpanded = state.playWhenReady,
                 positionMsProvider = { state.positionMsState.longValue },
                 durationMs = state.durationMs,
                 shuffleEnabled = effectiveShuffle,
@@ -226,7 +227,7 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                 onDismiss = { state.showNowPlaying = false },
                 onTogglePlayPause = {
                     val mc = state.controller ?: return@NowPlayingScreen
-                    if (mc.isPlaying) mc.pause() else mc.play()
+                    if (mc.playWhenReady) mc.pause() else mc.play()
                 },
                 onPrevious = state::skipPreviousTrack,
                 onNext = state::skipNextTrack,

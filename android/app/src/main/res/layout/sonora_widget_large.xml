@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_square_bg"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="16dp"
+    android:paddingTop="14dp"
+    android:paddingEnd="14dp"
+    android:paddingBottom="14dp"
+>
+
+    <FrameLayout
+        android:id="@+id/widget_art_container"
+        android:layout_width="92dp"
+        android:layout_height="92dp"
+        android:background="@drawable/widget_artwork_bg"
+    >
+
+        <ImageView
+            android:id="@+id/widget_artwork_placeholder"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_gravity="center"
+            android:alpha="0.85"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_sonora_notification"
+        />
+
+        <ImageView
+            android:id="@+id/widget_artwork"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@null"
+            android:scaleType="centerCrop"
+            android:visibility="gone"
+        />
+    </FrameLayout>
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="16dp"
+        android:layout_weight="1"
+        android:orientation="vertical"
+    >
+
+        <LinearLayout
+            android:id="@+id/widget_open_area"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+        >
+
+            <TextView
+                android:id="@+id/widget_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:text="Sonora"
+                android:textColor="#FFFAFAFA"
+                android:textSize="16sp"
+                android:textStyle="bold"
+            />
+
+            <TextView
+                android:id="@+id/widget_artist"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:text="@string/widget_empty_subtitle"
+                android:textColor="#FFA3A3A3"
+                android:textSize="13sp"
+            />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:gravity="center"
+            android:orientation="horizontal"
+        >
+
+            <ImageButton
+                android:id="@+id/widget_shuffle"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="@drawable/widget_icon_btn_bg"
+                android:contentDescription="@string/widget_shuffle"
+                android:padding="7dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_sonora_shuffle"
+            />
+
+            <ImageButton
+                android:id="@+id/widget_prev"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/widget_icon_btn_bg"
+                android:contentDescription="@string/widget_prev"
+                android:padding="7dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_sonora_prev"
+            />
+
+            <ImageButton
+                android:id="@+id/widget_play_pause"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="6dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/widget_play_bg"
+                android:contentDescription="@string/widget_play_pause"
+                android:padding="11dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_sonora_play"
+                android:tint="#FF141414"
+            />
+
+            <ImageButton
+                android:id="@+id/widget_next"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:background="@drawable/widget_icon_btn_bg"
+                android:contentDescription="@string/widget_next"
+                android:padding="7dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_sonora_next"
+            />
+
+            <ImageButton
+                android:id="@+id/widget_heart"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/widget_icon_btn_bg"
+                android:contentDescription="@string/widget_favorite"
+                android:padding="7dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_sonora_heart"
+                android:visibility="gone"
+            />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

@@ -662,6 +662,7 @@ internal fun SonoraAppEffects(
 
         fun syncPlaybackState(mc: MediaController) {
             state.isPlaying = mc.isPlaying
+            state.playWhenReady = mc.playWhenReady
             val currentItem = mc.currentMediaItem
             state.nowPlaying = currentItem?.toNowPlaying()
             state.syncLocalTrackLoudness(currentItem?.localConfiguration?.uri)
@@ -673,9 +674,14 @@ internal fun SonoraAppEffects(
         }
 
         val listener = object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                state.playWhenReady = playWhenReady
+            }
+
             override fun onIsPlayingChanged(playing: Boolean) {
                 state.isPlaying = playing
                 attachedController?.let { mc ->
+                    state.playWhenReady = mc.playWhenReady
                     state.positionMsState.longValue = mc.currentPosition.coerceAtLeast(0L)
                     state.durationMs = mc.duration.takeIf { it > 0L } ?: 0L
                 }
@@ -767,7 +773,8 @@ internal fun SonoraAppEffects(
                 }
                 attachedController?.let { mc ->
                     state.positionMsState.longValue = mc.currentPosition.coerceAtLeast(0L)
-                    state.durationMs = mc.duration.takeIf { it > 0L } ?: 0L
+                    val metaDur = mediaItem?.mediaMetadata?.durationMs?.takeIf { it > 0L }
+                    state.durationMs = mc.duration.takeIf { it > 0L } ?: metaDur ?: 0L
                 }
             }
 
@@ -841,11 +848,15 @@ internal fun SonoraAppEffects(
     LaunchedEffect(state.controller, state.isPlaying) {
         val mc = state.controller ?: return@LaunchedEffect
         state.positionMsState.longValue = mc.currentPosition.coerceAtLeast(0L)
-        state.durationMs = mc.duration.takeIf { it > 0L } ?: 0L
+        state.durationMs = mc.duration.takeIf { it > 0L }
+            ?: mc.currentMediaItem?.mediaMetadata?.durationMs?.takeIf { it > 0L }
+            ?: 0L
         while (state.isPlaying) {
             delay(250L)
             state.positionMsState.longValue = mc.currentPosition.coerceAtLeast(0L)
-            state.durationMs = mc.duration.takeIf { it > 0L } ?: 0L
+            state.durationMs = mc.duration.takeIf { it > 0L }
+                ?: mc.currentMediaItem?.mediaMetadata?.durationMs?.takeIf { it > 0L }
+                ?: 0L
         }
     }
 
@@ -1058,9 +1069,24 @@ internal fun SonoraAppEffects(
                 return q.isNotEmpty() && (idx - 1 in q.indices)
             }
             override fun isRemoteShuffleEnabled(): Boolean = state.remoteShuffleEnabled
+            override fun canToggleFavorite(): Boolean {
+                val track = state.activeRemoteQueue.getOrNull(state.activeRemoteIndex) ?: return false
+                val isRadio = state.nowPlaying?.mediaId?.startsWith("radio:") == true
+                return !isRadio && track.provider in FAVORITE_PROVIDERS && state.canUseNetwork && !state.isYoutubeGuest
+            }
+            override fun isCurrentFavorite(): Boolean {
+                val track = state.activeRemoteQueue.getOrNull(state.activeRemoteIndex) ?: return false
+                return favoriteTrackKey(track.provider, track.id) in state.favoriteTrackKeys
+            }
             override fun onSkipNext() = state.skipNextTrack()
             override fun onSkipPrevious() = state.skipPreviousTrack()
             override fun onToggleShuffle() = state.toggleShuffle()
+            override fun onToggleFavorite() {
+                val track = state.activeRemoteQueue.getOrNull(state.activeRemoteIndex) ?: return
+                if (canToggleFavorite()) {
+                    state.toggleRemoteFavorite(track)
+                }
+            }
         }
         PlaybackService.setRemoteTransportDelegate(delegate)
         onDispose {
@@ -1075,6 +1101,9 @@ internal fun SonoraAppEffects(
         state.remoteShuffleEnabled,
         state.repeatMode,
         state.upNextTracks,
+        state.favoriteTrackKeys,
+        state.canUseNetwork,
+        state.isYoutubeGuest,
     ) {
         if (state.controller != null) {
             PlaybackService.notifyRemoteTransportChanged()
