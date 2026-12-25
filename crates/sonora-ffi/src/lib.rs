@@ -539,6 +539,11 @@ pub fn eq_delete_profile(data_dir: String, index: u32) -> EqStateSnapshot {
 }
 
 #[uniffi::export]
+pub fn eq_set_limiter(data_dir: String, enabled: bool) -> EqStateSnapshot {
+    eq_ffi::eq_set_limiter_impl(&data_dir, enabled)
+}
+
+#[uniffi::export]
 pub fn eq_set_preamp(
     data_dir: String,
     auto: bool,

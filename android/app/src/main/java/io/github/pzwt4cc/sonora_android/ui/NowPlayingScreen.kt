@@ -1810,6 +1810,9 @@ private fun LyricsDeck(
                         } else {
                             0f
                         }
+                        val dotSize = (12f * scale).coerceIn(9f, 17f).dp
+                        // Reserve room for center-origin spring overshoot so the first dot never clips at the left edge.
+                        val dotEdgePad = dotSize * 0.28f
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1821,24 +1824,49 @@ private fun LyricsDeck(
                                     isUserBrowsing = false
                                     onSeekTo(displayItem.startMs)
                                 }
-                                .padding(vertical = 8.dp),
+                                .padding(start = dotEdgePad, top = 8.dp, bottom = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            val wavePhase = if (isActiveBreak) {
+                                (smoothPositionMs % 2400L).toFloat() / 2400f * (2f * kotlin.math.PI.toFloat())
+                            } else {
+                                0f
+                            }
                             for (dot in 0 until 3) {
                                 val seg = ((progress - dot / 3f) * 3f).coerceIn(0f, 1f)
-                                val dotAlpha = if (isActiveBreak) 0.24f + 0.76f * seg else 0.24f
-                                val dotScale = if (isActiveBreak) 0.9f + 0.2f * seg else 0.9f
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_sonora_music_note),
-                                    contentDescription = null,
-                                    tint = SonoraTextPrimary.copy(alpha = dotAlpha),
+                                val breath = if (isActiveBreak) {
+                                    0.5f + 0.5f * kotlin.math.sin(wavePhase - dot * 0.85f)
+                                } else {
+                                    0f
+                                }
+                                val targetAlpha = when {
+                                    isActiveBreak -> (0.28f + 0.72f * seg).coerceIn(0.28f, 1f)
+                                    activeIndex > index -> 0.55f
+                                    else -> 0.24f
+                                }
+                                val targetScale = if (isActiveBreak) {
+                                    0.85f + 0.22f * seg + 0.14f * breath
+                                } else {
+                                    0.82f
+                                }
+                                val dotScale by animateFloatAsState(
+                                    targetValue = targetScale,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = 260f,
+                                    ),
+                                    label = "lyricBreakDotScale",
+                                )
+                                Box(
                                     modifier = Modifier
-                                        .size((18f * scale).coerceIn(14f, 26f).dp)
+                                        .size(dotSize)
                                         .graphicsLayer {
                                             scaleX = dotScale
                                             scaleY = dotScale
-                                        },
+                                        }
+                                        .clip(CircleShape)
+                                        .background(SonoraTextPrimary.copy(alpha = targetAlpha)),
                                 )
                             }
                         }
