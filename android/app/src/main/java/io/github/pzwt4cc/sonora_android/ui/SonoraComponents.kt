@@ -1613,6 +1613,27 @@ internal fun RemoteArtistAvatar(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
+internal fun ExplicitBadge(
+    modifier: Modifier = Modifier,
+    size: Dp = 15.dp,
+) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(3.dp))
+            .background(SonoraMuted),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_sonora_explicit),
+            contentDescription = "Explicit",
+            tint = SonoraTextMuted,
+            modifier = Modifier.size(size),
+        )
+    }
+}
+
+@Composable
 internal fun RemoteTrackRow(
     index: Int,
     track: RemoteTrack,
@@ -1727,14 +1748,23 @@ internal fun RemoteTrackRow(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 2.dp),
         ) {
-            Text(
-                text = track.title,
-                fontSize = titleSize,
-                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
-                color = SonoraTextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(
+                    text = track.title,
+                    fontSize = titleSize,
+                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                    color = SonoraTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (track.explicit) {
+                    ExplicitBadge(size = if (compact) 13.dp else 15.dp)
+                }
+            }
             Text(
                 text = subtitle,
                 fontSize = subtitleSize,
@@ -2155,14 +2185,23 @@ internal fun MiniPlayer(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
-                    Text(
-                        text = state.title,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = SonoraTextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Text(
+                            text = state.title,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = SonoraTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (state.isExplicit) {
+                            ExplicitBadge(size = 14.dp)
+                        }
+                    }
                     Text(
                         text = state.artist,
                         fontSize = 11.5.sp,

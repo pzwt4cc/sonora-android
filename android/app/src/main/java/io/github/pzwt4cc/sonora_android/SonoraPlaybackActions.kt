@@ -3,6 +3,7 @@ package io.github.pzwt4cc.sonora_android
 import io.github.pzwt4cc.sonora_android.ui.NowPlayingTab
 import io.github.pzwt4cc.sonora_android.ui.RADIO_PROVIDERS
 import android.net.Uri
+import android.os.Bundle
 import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
@@ -14,6 +15,7 @@ import io.github.pzwt4cc.sonora_android.data.LocalTrack
 import io.github.pzwt4cc.sonora_android.data.OfflineDownloadsStore
 import io.github.pzwt4cc.sonora_android.data.PlayHistoryStore
 import io.github.pzwt4cc.sonora_android.data.RadioStationItem
+import io.github.pzwt4cc.sonora_android.data.isAllowedHttpUrl
 import io.github.pzwt4cc.sonora_android.player.PlaybackService
 import io.github.pzwt4cc.sonora_android.player.SonoraMediaCache
 import io.github.pzwt4cc.sonora_android.ui.formatSonoraError
@@ -173,6 +175,9 @@ internal suspend fun SonoraAppState.buildRemoteMediaItem(
             track.artworkUrl
                 ?.takeIf { it.isNotBlank() }
                 ?.let { setArtworkUri(Uri.parse(it)) }
+            if (track.explicit) {
+                setExtras(Bundle().apply { putBoolean(EXTRA_TRACK_EXPLICIT, true) })
+            }
         }
         .build()
     val item = MediaItem.Builder()
@@ -361,7 +366,13 @@ internal fun SonoraAppState.playRemoteTrack(
                 remoteSmartPickIds = emptySet()
                 smartShuffleLastSeedId = null
             }
-            activeRemoteQueue = nextActiveQueue
+            val resolvedIds = nextActiveQueue.mapTo(HashSet(nextActiveQueue.size)) { it.id }
+            val addedWhileResolving = if (activeRemoteQueue.isNotEmpty()) {
+                activeRemoteQueue.filter { it.id !in resolvedIds && it.id !in remoteSmartPickIds }
+            } else {
+                emptyList()
+            }
+            activeRemoteQueue = if (addedWhileResolving.isEmpty()) nextActiveQueue else nextActiveQueue + addedWhileResolving
             activeRemoteIndex = startIndex
             positionMsState.longValue = 0L
             durationMs = track.durationMs.toLong().coerceAtLeast(0L)
@@ -436,7 +447,8 @@ internal fun SonoraAppState.canSkipNextTrack(): Boolean {
     val nextIdx = activeRemoteIndex + 1
     if (nextIdx in activeRemoteQueue.indices) return true
     if (repeatMode == Player.REPEAT_MODE_ALL && activeRemoteQueue.isNotEmpty()) return true
-    return upNextTracks.any { sim -> activeRemoteQueue.none { it.id == sim.id } }
+    val ids = activeRemoteQueueIds
+    return upNextTracks.any { sim -> sim.id !in ids }
 }
 
 internal fun SonoraAppState.skipNextTrack() {
@@ -511,28 +523,31 @@ internal fun SonoraAppState.toggleShuffle() {
                 remoteSmartShuffleEnabled = true
                 smartShuffleLastSeedId = null
                 smartShuffleFetchNonce++
-                val label = if (strings.localeTag.startsWith("ru", ignoreCase = true)) {
-                    "Умное перемешивание"
-                } else {
-                    "Smart Shuffle"
-                }
-                showInfoToast(label)
+                showInfoToast(s5.smartShuffleLabel)
             }
             else -> {
+                val smartPicks = remoteSmartPickIds
                 remoteShuffleEnabled = false
                 remoteSmartShuffleEnabled = false
                 remoteSmartPickIds = emptySet()
                 smartShuffleLastSeedId = null
                 if (remoteBaseQueue.isNotEmpty()) {
-                    val currentPosInBase = remoteBaseQueue.indexOfFirst { it.id == current.id }
+                    val baseIds = remoteBaseQueue.mapTo(HashSet(remoteBaseQueue.size)) { it.id }
+                    val manualExtras = activeRemoteQueue.filter { it.id !in baseIds && it.id !in smartPicks }
+                    val restored = (remoteBaseQueue + manualExtras).filterNot { it.id in smartPicks && it.id != current.id }
+                    val currentPosInBase = restored.indexOfFirst { it.id == current.id }
                     if (currentPosInBase >= 0) {
-                        activeRemoteQueue = remoteBaseQueue
+                        activeRemoteQueue = restored
                         activeRemoteIndex = currentPosInBase
                     } else {
-                        val remaining = remoteBaseQueue.filter { it.id != current.id }
+                        val remaining = restored.filter { it.id != current.id }
                         activeRemoteQueue = listOf(current) + remaining
                         activeRemoteIndex = 0
                     }
+                } else if (smartPicks.isNotEmpty()) {
+                    val filtered = activeRemoteQueue.filterNot { it.id in smartPicks && it.id != current.id }
+                    activeRemoteQueue = filtered
+                    activeRemoteIndex = filtered.indexOfFirst { it.id == current.id }.coerceAtLeast(0)
                 }
             }
         }
@@ -689,10 +704,13 @@ internal fun SonoraAppState.startRadioFromRemote(track: RemoteTrack) {
             (currentJob == null || currentJob === playJob) &&
             activeRemoteQueue.getOrNull(activeRemoteIndex)?.id == track.id
         ) {
-            val combined = listOf(track) + station.filter { it.id != track.id }
+            val manualAdded = activeRemoteQueue.drop(activeRemoteIndex + 1)
+            val manualIds = manualAdded.mapTo(HashSet(manualAdded.size + 1)) { it.id }.apply { add(track.id) }
+            val radioTail = station.filter { it.id !in manualIds }
+            val combined = listOf(track) + manualAdded + radioTail
             remoteBaseQueue = combined
-            activeRemoteQueue = if (remoteShuffleEnabled && combined.size > 2) {
-                listOf(track) + combined.drop(1).shuffled()
+            activeRemoteQueue = if (remoteShuffleEnabled && radioTail.size > 1) {
+                listOf(track) + manualAdded + radioTail.shuffled()
             } else {
                 combined
             }
@@ -705,6 +723,10 @@ internal fun SonoraAppState.startRadioFromRemote(track: RemoteTrack) {
 
 internal fun SonoraAppState.playRadioStation(station: RadioStationItem) {
     val mediaController = controller ?: return
+    if (!isAllowedHttpUrl(station.streamUrl)) {
+        showInfoToast(s5.errorBadRequest)
+        return
+    }
     val mediaId = "radio:${station.id}"
     if (nowPlaying?.mediaId == mediaId && mediaController.mediaItemCount > 0) {
         if (mediaController.isPlaying) {

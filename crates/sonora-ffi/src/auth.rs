@@ -193,16 +193,13 @@ impl StoredSession {
                 format!("youtube:{authuser}:{tag}")
             }
             Self::Apple { user_token } => {
-                let prefix: String = user_token.chars().take(12).collect();
-                format!("apple:{prefix}")
+                format!("apple:{}", token_fingerprint(user_token))
             }
             Self::Deezer { arl } => {
-                let prefix: String = arl.chars().take(12).collect();
-                format!("deezer:{prefix}")
+                format!("deezer:{}", token_fingerprint(arl))
             }
             Self::Spotify { refresh_token, .. } => {
-                let prefix: String = refresh_token.chars().take(12).collect();
-                format!("spotify:{prefix}")
+                format!("spotify:{}", token_fingerprint(refresh_token))
             }
             Self::Tidal { user_id, .. } => format!("tidal:{user_id}"),
             Self::Plex {
@@ -212,7 +209,7 @@ impl StoredSession {
                     .as_deref()
                     .filter(|s| !s.is_empty())
                     .map(str::to_string)
-                    .unwrap_or_else(|| token.chars().take(12).collect());
+                    .unwrap_or_else(|| token_fingerprint(token));
                 format!("plex:{tag}")
             }
             Self::Jellyfin {
@@ -363,15 +360,7 @@ fn accounts_key(provider: &str) -> String {
 }
 
 fn load_saved_accounts(conn: &rusqlite::Connection, provider: &str) -> Vec<SavedAccountRecord> {
-    let raw: Option<String> = conn
-        .query_row(
-            "SELECT value FROM app_state WHERE key = ?1",
-            params![accounts_key(provider)],
-            |row| row.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten();
+    let raw = crate::secret_store::read_secret_state(conn, &accounts_key(provider));
     raw.and_then(|j| serde_json::from_str::<Vec<SavedAccountRecord>>(&j).ok())
         .unwrap_or_default()
 }
@@ -389,13 +378,7 @@ fn store_saved_accounts(
         return Ok(());
     }
     let json = serde_json::to_string(accounts).map_err(|e| format!("serialize error: {e}"))?;
-    conn.execute(
-        "INSERT INTO app_state (key, value) VALUES (?1, ?2)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        params![accounts_key(provider), json],
-    )
-    .map_err(|e| format!("SQLite write error: {e}"))?;
-    Ok(())
+    crate::secret_store::write_secret_state(conn, &accounts_key(provider), &json)
 }
 
 pub(crate) fn save_session(data_dir: &str, provider: &str, session: StoredSession) -> Result<(), String> {
@@ -404,13 +387,7 @@ pub(crate) fn save_session(data_dir: &str, provider: &str, session: StoredSessio
     let acc_id = session.account_id();
     let mut accounts = load_saved_accounts(&conn, provider);
     if accounts.is_empty()
-        && let Ok(Some(prev_json)) = conn
-            .query_row(
-                "SELECT value FROM app_state WHERE key = ?1",
-                params![session_key(provider)],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()
+        && let Some(prev_json) = crate::secret_store::read_secret_state(&conn, &session_key(provider))
         && let Ok(prev_rec) = serde_json::from_str::<StoredRecord>(&prev_json)
     {
         let prev_id = prev_rec.session.account_id();
@@ -439,13 +416,7 @@ pub(crate) fn save_session(data_dir: &str, provider: &str, session: StoredSessio
         session,
     };
     let json = serde_json::to_string(&record).map_err(|e| format!("serialize error: {e}"))?;
-    conn.execute(
-        "INSERT INTO app_state (key, value) VALUES (?1, ?2)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        params![session_key(provider), json],
-    )
-    .map_err(|e| format!("SQLite write error: {e}"))?;
-    Ok(())
+    crate::secret_store::write_secret_state(&conn, &session_key(provider), &json)
 }
 
 pub(crate) fn get_signed_in_providers_impl(data_dir: &str) -> Vec<ProviderSessionSummary> {
@@ -463,13 +434,17 @@ pub(crate) fn get_signed_in_providers_impl(data_dir: &str) -> Vec<ProviderSessio
     }) else {
         return Vec::new();
     };
+    let pairs: Vec<(String, String)> = rows.flatten().collect();
+    drop(stmt);
     let mut out = Vec::new();
-    for row in rows.flatten() {
-        let (key, val) = row;
+    for (key, val) in pairs {
         let Some(provider) = key.strip_prefix(SESSION_KEY_PREFIX) else {
             continue;
         };
-        let Ok(record) = serde_json::from_str::<StoredRecord>(&val) else {
+        let Some(plain) = crate::secret_store::open_secret_row(&conn, &key, &val) else {
+            continue;
+        };
+        let Ok(record) = serde_json::from_str::<StoredRecord>(&plain) else {
             continue;
         };
         out.push(record.session.summary(provider, record.updated_at));
@@ -480,34 +455,13 @@ pub(crate) fn get_signed_in_providers_impl(data_dir: &str) -> Vec<ProviderSessio
 
 pub(crate) fn load_session(data_dir: &str, provider: &str) -> Option<StoredSession> {
     let conn = crate::open_database(data_dir).ok()?;
-    let raw: Option<String> = conn
-        .query_row(
-            "SELECT value FROM app_state WHERE key = ?1",
-            params![session_key(provider)],
-            |row| row.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten();
+    let raw = crate::secret_store::read_secret_state(&conn, &session_key(provider));
     raw.and_then(|json| serde_json::from_str::<StoredRecord>(&json).ok())
         .map(|rec| rec.session)
 }
 
 pub(crate) fn has_provider_session_impl(data_dir: &str, provider: &str) -> bool {
-    let Ok(conn) = crate::open_database(data_dir) else {
-        return false;
-    };
-    let raw: Option<String> = conn
-        .query_row(
-            "SELECT value FROM app_state WHERE key = ?1",
-            params![session_key(provider)],
-            |row| row.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten();
-    raw.and_then(|json| serde_json::from_str::<StoredRecord>(&json).ok())
-        .is_some()
+    load_session(data_dir, provider).is_some()
 }
 
 pub(crate) fn delete_provider_session_impl(data_dir: &str, provider: &str) -> bool {
@@ -535,16 +489,9 @@ pub(crate) fn list_provider_accounts_impl(
     let Ok(conn) = crate::open_database(data_dir) else {
         return Vec::new();
     };
-    let active_rec: Option<StoredRecord> = conn
-        .query_row(
-            "SELECT value FROM app_state WHERE key = ?1",
-            params![session_key(provider)],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
-        .and_then(|j| serde_json::from_str::<StoredRecord>(&j).ok());
+    let active_rec: Option<StoredRecord> =
+        crate::secret_store::read_secret_state(&conn, &session_key(provider))
+            .and_then(|j| serde_json::from_str::<StoredRecord>(&j).ok());
     let active_id = active_rec.as_ref().map(|r| r.session.account_id());
     let mut accounts = load_saved_accounts(&conn, provider);
     if accounts.is_empty()
@@ -590,12 +537,7 @@ pub(crate) fn switch_provider_account_impl(
     let Ok(json) = serde_json::to_string(&record) else {
         return false;
     };
-    conn.execute(
-        "INSERT INTO app_state (key, value) VALUES (?1, ?2)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        params![session_key(provider), json],
-    )
-    .is_ok()
+    crate::secret_store::write_secret_state(&conn, &session_key(provider), &json).is_ok()
 }
 
 pub(crate) fn remove_provider_account_impl(
@@ -623,11 +565,7 @@ pub(crate) fn remove_provider_account_impl(
                 session: next.session.clone(),
             };
             if let Ok(json) = serde_json::to_string(&record) {
-                let _ = conn.execute(
-                    "INSERT INTO app_state (key, value) VALUES (?1, ?2)
-                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                    params![session_key(provider), json],
-                );
+                let _ = crate::secret_store::write_secret_state(&conn, &session_key(provider), &json);
             }
         } else {
             let _ = conn.execute(
@@ -1404,15 +1342,30 @@ pub(crate) fn poll_plex_pin_auth_impl(
     }
 }
 
+fn token_fingerprint(secret: &str) -> String {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in secret.as_bytes() {
+        hash ^= u64::from(*b);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
+}
+
 pub(crate) fn normalize_server_url(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim().trim_end_matches('/');
     if trimmed.is_empty() {
         return Err("server URL is empty".to_string());
     }
-    if trimmed.contains("://") {
-        Ok(trimmed.to_string())
+    let candidate = if trimmed.contains("://") {
+        trimmed.to_string()
     } else {
-        Ok(format!("http://{trimmed}"))
+        format!("http://{trimmed}")
+    };
+    let parsed = reqwest::Url::parse(&candidate)
+        .map_err(|e| format!("invalid server URL: {e}"))?;
+    match parsed.scheme() {
+        "http" | "https" if parsed.host_str().is_some() => Ok(candidate),
+        other => Err(format!("unsupported server URL scheme: {other}")),
     }
 }
 

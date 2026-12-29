@@ -202,6 +202,8 @@ internal fun LocalTrack.toMediaItem(): MediaItem =
         )
         .build()
 
+internal const val EXTRA_TRACK_EXPLICIT = "sonora.track.explicit"
+
 internal fun MediaItem.toNowPlaying(): NowPlayingState =
     NowPlayingState(
         mediaId = mediaId,
@@ -209,6 +211,7 @@ internal fun MediaItem.toNowPlaying(): NowPlayingState =
         artist = mediaMetadata.artist?.toString().orEmpty().ifBlank { "Unknown Artist" },
         album = mediaMetadata.albumTitle?.toString().orEmpty(),
         artworkUri = mediaMetadata.artworkUri,
+        isExplicit = mediaMetadata.extras?.getBoolean(EXTRA_TRACK_EXPLICIT, false) == true,
     )
 
 @Composable

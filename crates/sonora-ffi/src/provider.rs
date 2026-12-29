@@ -87,6 +87,7 @@ pub struct RemoteTrack {
     pub duration_ms: u64,
     pub artwork_url: Option<String>,
     pub provider: String,
+    pub explicit: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -3807,6 +3808,32 @@ fn parse_youtube_panel_tracks(root: &Value, exclude_video_id: Option<&str>) -> V
     out
 }
 
+fn yt_has_explicit_badge(r: &Value) -> bool {
+    ["badges", "subtitleBadges"].iter().any(|key| {
+        r.get(*key)
+            .and_then(Value::as_array)
+            .is_some_and(|arr| {
+                arr.iter().any(|badge| {
+                    badge
+                        .pointer("/musicInlineBadgeRenderer/icon/iconType")
+                        .and_then(Value::as_str)
+                        == Some("MUSIC_EXPLICIT_BADGE")
+                })
+            })
+    })
+}
+
+fn deezer_is_explicit(item: &Value) -> bool {
+    ["explicit_lyrics", "EXPLICIT_LYRICS"].iter().any(|key| {
+        match item.get(*key) {
+            Some(Value::Bool(b)) => *b,
+            Some(Value::Number(n)) => n.as_i64().is_some_and(|v| v > 0),
+            Some(Value::String(s)) => matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true"),
+            _ => false,
+        }
+    })
+}
+
 fn parse_yt_panel_track(r: &Value) -> Option<RemoteTrack> {
     let video_id = r
         .get("videoId")
@@ -3848,6 +3875,7 @@ fn parse_yt_panel_track(r: &Value) -> Option<RemoteTrack> {
         duration_ms,
         artwork_url,
         provider: "youtube".to_string(),
+        explicit: yt_has_explicit_badge(r),
     })
 }
 
@@ -4433,6 +4461,7 @@ fn parse_yt_two_row_track(r: &Value) -> Option<RemoteTrack> {
         duration_ms: 0,
         artwork_url,
         provider: "youtube".to_string(),
+        explicit: yt_has_explicit_badge(r),
     })
 }
 
@@ -4549,6 +4578,7 @@ fn parse_yt_renderer(r: &Value) -> Option<RemoteTrack> {
         duration_ms,
         artwork_url,
         provider: "youtube".to_string(),
+        explicit: yt_has_explicit_badge(r),
     })
 }
 
@@ -4626,6 +4656,10 @@ fn parse_spotify_items(body: &Value, wrapped_saved: bool) -> Vec<RemoteTrack> {
                 .pointer("/album/images/0/url")
                 .and_then(Value::as_str)
                 .map(str::to_string);
+            let explicit = track
+                .get("explicit")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             Some(RemoteTrack {
                 id,
                 title,
@@ -4634,6 +4668,7 @@ fn parse_spotify_items(body: &Value, wrapped_saved: bool) -> Vec<RemoteTrack> {
                 duration_ms,
                 artwork_url,
                 provider: "spotify".to_string(),
+                explicit,
             })
         })
         .collect()
@@ -4813,6 +4848,10 @@ fn parse_apple_songs(data: Option<&Value>) -> Vec<RemoteTrack> {
                 .pointer("/artwork/url")
                 .and_then(Value::as_str)
                 .map(|tpl| tpl.replace("{w}", "300").replace("{h}", "300"));
+            let explicit = attrs
+                .get("contentRating")
+                .and_then(Value::as_str)
+                .is_some_and(|v| v.eq_ignore_ascii_case("explicit"));
             Some(RemoteTrack {
                 id,
                 title,
@@ -4821,6 +4860,7 @@ fn parse_apple_songs(data: Option<&Value>) -> Vec<RemoteTrack> {
                 duration_ms,
                 artwork_url,
                 provider: "apple".to_string(),
+                explicit,
             })
         })
         .collect()
@@ -5627,22 +5667,39 @@ pub(crate) fn deezer_decrypt_stripes_impl(
     start_block: u64,
     mut data: Vec<u8>,
 ) -> Vec<u8> {
+    static CACHED_BF: OnceLock<Mutex<Option<(String, Blowfish)>>> = OnceLock::new();
     let trimmed = key_hex.trim();
     if trimmed.len() != 32 {
         return data;
     }
-    let mut key = [0u8; 16];
-    for (idx, slot) in key.iter_mut().enumerate() {
-        let Some(hex_byte) = trimmed.get(idx * 2..idx * 2 + 2) else {
-            return data;
-        };
-        let Ok(byte) = u8::from_str_radix(hex_byte, 16) else {
-            return data;
-        };
-        *slot = byte;
-    }
-    let Ok(bf) = Blowfish::new_from_slice(&key) else {
-        return data;
+    let cache = CACHED_BF.get_or_init(|| Mutex::new(None));
+    let bf = {
+        let cached = cache.lock().ok().and_then(|g| {
+            g.as_ref()
+                .filter(|(k, _)| k == trimmed)
+                .map(|(_, bf)| bf.clone())
+        });
+        if let Some(bf) = cached {
+            bf
+        } else {
+            let mut key = [0u8; 16];
+            for (idx, slot) in key.iter_mut().enumerate() {
+                let Some(hex_byte) = trimmed.get(idx * 2..idx * 2 + 2) else {
+                    return data;
+                };
+                let Ok(byte) = u8::from_str_radix(hex_byte, 16) else {
+                    return data;
+                };
+                *slot = byte;
+            }
+            let Ok(bf) = Blowfish::new_from_slice(&key) else {
+                return data;
+            };
+            if let Ok(mut guard) = cache.lock() {
+                *guard = Some((trimmed.to_string(), bf.clone()));
+            }
+            bf
+        }
     };
     for (idx, block) in data.chunks_mut(DEEZER_BLOCK).enumerate() {
         if block.len() == DEEZER_BLOCK && (start_block + idx as u64).is_multiple_of(DEEZER_STRIPE) {
@@ -5788,6 +5845,7 @@ fn parse_deezer_gw_track(item: &Value) -> Option<RemoteTrack> {
         duration_ms: duration_secs * 1000,
         artwork_url,
         provider: "deezer".to_string(),
+        explicit: deezer_is_explicit(item),
     })
 }
 
@@ -5869,6 +5927,7 @@ fn parse_deezer_public_tracks(body: &Value) -> Vec<RemoteTrack> {
                 duration_ms: duration_secs * 1000,
                 artwork_url,
                 provider: "deezer".to_string(),
+                explicit: deezer_is_explicit(item),
             })
         })
         .collect()
@@ -6639,6 +6698,10 @@ fn parse_tidal_tracks(items: Option<&Value>, wrapped: bool) -> Vec<RemoteTrack> 
                         uuid.replace('-', "/")
                     )
                 });
+            let explicit = track
+                .get("explicit")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             Some(RemoteTrack {
                 id,
                 title,
@@ -6647,6 +6710,7 @@ fn parse_tidal_tracks(items: Option<&Value>, wrapped: bool) -> Vec<RemoteTrack> 
                 duration_ms: duration_secs * 1000,
                 artwork_url,
                 provider: "tidal".to_string(),
+                explicit,
             })
         })
         .collect()
@@ -7179,6 +7243,10 @@ fn parse_subsonic_songs(
                         "{server}/rest/getCoverArt.view?id={cover}&size=300&u={username}&t={token}&s={salt}&v=1.16.1&c=sonora"
                     )
                 });
+            let explicit = item
+                .get("explicitStatus")
+                .and_then(Value::as_str)
+                .is_some_and(|v| v.eq_ignore_ascii_case("explicit"));
             Some(RemoteTrack {
                 id,
                 title,
@@ -7187,6 +7255,7 @@ fn parse_subsonic_songs(
                 duration_ms: duration_secs * 1000,
                 artwork_url,
                 provider: "subsonic".to_string(),
+                explicit,
             })
         })
         .collect()
@@ -7279,6 +7348,7 @@ fn parse_jellyfin_tracks(server: &str, items: Option<&Value>) -> Vec<RemoteTrack
                 duration_ms,
                 artwork_url,
                 provider: "jellyfin".to_string(),
+                explicit: false,
             })
         })
         .collect()
@@ -7938,6 +8008,7 @@ fn parse_plex_tracks(uri: &str, srv_token: &str, body: &Value) -> Vec<RemoteTrac
                 duration_ms,
                 artwork_url,
                 provider: "plex".to_string(),
+                explicit: false,
             })
         })
         .collect()
@@ -9012,44 +9083,46 @@ fn jellyfin_stream(
     let base_server = server.trim_end_matches('/');
     let codec = normalize_transcode_codec(transcode_format);
     let bits = (transcode_bitrate > 0).then_some(u64::from(transcode_bitrate) * 1000);
+    let build_audio_url = |tail: &str| -> Result<reqwest::Url, SonoraError> {
+        let mut u = reqwest::Url::parse(base_server).map_err(|e| SonoraError::Parse {
+            reason: format!("invalid Jellyfin server URL: {e}"),
+        })?;
+        u.path_segments_mut()
+            .map_err(|_| SonoraError::Parse {
+                reason: "invalid Jellyfin base URL".to_string(),
+            })?
+            .pop_if_empty()
+            .push("Audio")
+            .push(track_id)
+            .push(tail);
+        Ok(u)
+    };
     let (url, mime_type) = match (codec, bits) {
         (None, None) => {
-            let mut u = reqwest::Url::parse(&format!("{base_server}/Audio/{track_id}/stream"))
-                .map_err(|e| SonoraError::Parse {
-                    reason: format!("invalid Jellyfin stream URL: {e}"),
-                })?;
+            let mut u = build_audio_url("stream")?;
             u.set_query(Some("static=true"));
             (u, None)
         }
         (Some((ext, name, mime)), bits_opt) => {
-            let mut params = vec![("audioCodec", name.to_string())];
-            if let Some(b) = bits_opt {
-                params.push(("audioBitRate", b.to_string()));
+            let mut u = build_audio_url(&format!("stream.{ext}"))?;
+            {
+                let mut pairs = u.query_pairs_mut();
+                pairs.append_pair("audioCodec", name);
+                if let Some(b) = bits_opt {
+                    pairs.append_pair("audioBitRate", &b.to_string());
+                }
             }
-            let u = reqwest::Url::parse_with_params(
-                &format!("{base_server}/Audio/{track_id}/stream.{ext}"),
-                &params,
-            )
-            .map_err(|e| SonoraError::Parse {
-                reason: format!("invalid Jellyfin stream URL: {e}"),
-            })?;
             (u, Some(mime.to_string()))
         }
         (None, Some(b)) => {
-            let u = reqwest::Url::parse_with_params(
-                &format!("{base_server}/Audio/{track_id}/universal"),
-                &[
-                    ("userId", user_id.to_string()),
-                    ("container", "flac,mp3,ogg,opus,m4a,mp4,aac,wav".to_string()),
-                    ("maxStreamingBitrate", b.to_string()),
-                    ("transcodingContainer", "ogg".to_string()),
-                    ("audioCodec", "opus".to_string()),
-                    ("transcodingProtocol", "http".to_string()),
-                ],
-            )
-            .map_err(|e| SonoraError::Parse {
-                reason: format!("invalid Jellyfin universal URL: {e}"),
-            })?;
+            let mut u = build_audio_url("universal")?;
+            u.query_pairs_mut()
+                .append_pair("userId", user_id)
+                .append_pair("container", "flac,mp3,ogg,opus,m4a,mp4,aac,wav")
+                .append_pair("maxStreamingBitrate", &b.to_string())
+                .append_pair("transcodingContainer", "ogg")
+                .append_pair("audioCodec", "opus")
+                .append_pair("transcodingProtocol", "http");
             (u, None)
         }
     };

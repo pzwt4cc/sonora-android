@@ -146,7 +146,20 @@ object LocalMusicScanner {
         if (allowFallback && albumId > 0L) {
             val fallbackUri = ContentUris.withAppendedId(ALBUM_ART_URI, albumId)
             val fallbackBytes = runCatching {
-                context.contentResolver.openInputStream(fallbackUri)?.use { it.readBytes() }
+                context.contentResolver.openInputStream(fallbackUri)?.use { input ->
+                    val maxBytes = 8 * 1024 * 1024
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(16 * 1024)
+                    var total = 0
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > maxBytes) return@use null
+                        out.write(buf, 0, n)
+                    }
+                    out.toByteArray()
+                }
             }.getOrNull()
             if (fallbackBytes != null) {
                 val decoded = decodeSampledBitmap(fallbackBytes, maxEdgePx)

@@ -74,9 +74,29 @@ internal fun isNewerVersion(remote: String, current: String, allowPreRelease: Bo
     }
     if (c.isPreRelease && !r.isPreRelease) return true
     if (allowPreRelease && r.isPreRelease && c.isPreRelease) {
-        return r.preTag > c.preTag
+        return comparePreReleaseTags(r.preTag, c.preTag) > 0
     }
     return false
+}
+
+private fun comparePreReleaseTags(a: String, b: String): Int {
+    val pa = a.split('.', '-', '_')
+    val pb = b.split('.', '-', '_')
+    val n = maxOf(pa.size, pb.size)
+    for (i in 0 until n) {
+        val sa = pa.getOrNull(i) ?: return -1
+        val sb = pb.getOrNull(i) ?: return 1
+        val na = sa.toLongOrNull()
+        val nb = sb.toLongOrNull()
+        val cmp = if (na != null && nb != null) na.compareTo(nb) else sa.compareTo(sb)
+        if (cmp != 0) return cmp
+    }
+    return 0
+}
+
+private fun safeReleaseFileName(version: String): String {
+    val clean = version.replace(Regex("[^A-Za-z0-9._-]"), "_").trim('.')
+    return "sonora-${clean.ifEmpty { "update" }}.apk"
 }
 
 internal fun shouldAutoCheckUpdates(
@@ -143,7 +163,7 @@ internal fun saveUpdateCheckResult(
 
 internal fun cachedReleaseApk(context: Context, release: AppReleaseInfo): File? {
     val dir = File(context.cacheDir, "updates")
-    val file = File(dir, "sonora-${release.version}.apk")
+    val file = File(dir, safeReleaseFileName(release.version))
     if (!file.isFile) return null
     if (release.sizeBytes > 0L && file.length() != release.sizeBytes) return null
     return file.takeIf { it.length() > 0L }
@@ -214,9 +234,8 @@ internal suspend fun checkLatestRelease(
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
                     val parsed = parseReleaseObject(obj, currentVersion, allowPreRelease = true)
-                    if (parsed != null) {
+                    if (parsed != null && (chosen == null || isNewerVersion(parsed.tagName, chosen.tagName, allowPreRelease = true))) {
                         chosen = parsed
-                        break
                     }
                 }
                 chosen
@@ -242,7 +261,7 @@ internal suspend fun downloadReleaseApk(
 ): Result<File> = withContext(Dispatchers.IO) {
     runCatching {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-        val finalFile = File(dir, "sonora-${release.version}.apk")
+        val finalFile = File(dir, safeReleaseFileName(release.version))
         if (release.sizeBytes > 0L && finalFile.isFile && finalFile.length() == release.sizeBytes) {
             return@runCatching finalFile
         }
@@ -251,7 +270,7 @@ internal suspend fun downloadReleaseApk(
                 existing.delete()
             }
         }
-        val partFile = File(dir, "sonora-${release.version}.apk.part")
+        val partFile = File(dir, "${safeReleaseFileName(release.version)}.part")
         partFile.delete()
 
         var currentUrl = release.apkUrl
@@ -259,8 +278,12 @@ internal suspend fun downloadReleaseApk(
         try {
             var redirects = 0
             while (true) {
+                val targetUrl = URL(currentUrl)
+                if (!targetUrl.protocol.equals("https", ignoreCase = true)) {
+                    error("Refusing non-HTTPS update URL")
+                }
                 conn?.disconnect()
-                conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                conn = (targetUrl.openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 15_000
                     readTimeout = 30_000
@@ -270,10 +293,13 @@ internal suspend fun downloadReleaseApk(
                 val status = conn.responseCode
                 if (status in 300..399) {
                     val location = conn.getHeaderField("Location").orEmpty()
-                    if (location.isBlank() || redirects >= 5) {
+                    if (location.isBlank()) {
+                        error("Missing redirect location ($status)")
+                    }
+                    if (redirects >= 5) {
                         error("Too many redirects ($status)")
                     }
-                    currentUrl = URL(URL(currentUrl), location).toString()
+                    currentUrl = URL(targetUrl, location).toString()
                     redirects++
                     continue
                 }

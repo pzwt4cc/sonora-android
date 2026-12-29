@@ -202,6 +202,8 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                     ?: state.durationMs,
                 shuffleEnabled = effectiveShuffle,
                 smartShuffleEnabled = state.activeRemoteQueue.isNotEmpty() && state.remoteSmartShuffleEnabled,
+                isCurrentTrackSmartPick = activeRemote != null && activeRemote.id in state.remoteSmartPickIds,
+                isLiveRadio = isRadio,
                 repeatMode = state.repeatMode,
                 ambientBackdrop = state.settings.ambientBackdrop,
                 dynamicAccent = state.settings.dynamicAccent,
@@ -245,15 +247,19 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                 onToggleShuffle = state::toggleShuffle,
                 onCycleRepeat = state::cycleRepeat,
                 queueContent = {
-                    val queueVersion = state.localQueueVersionState.intValue
+                    val queueTabOpen = state.nowPlayingTab == NowPlayingTab.Queue
+                    val queueVersion = if (queueTabOpen) state.localQueueVersionState.intValue else 0
                     val upcomingQueueItems = remember(
+                        queueTabOpen,
                         state.activeRemoteQueue,
                         state.activeRemoteIndex,
                         state.controller,
                         queueVersion,
                         state.shuffleEnabled,
                     ) {
-                        if (state.activeRemoteQueue.isNotEmpty() && state.activeRemoteIndex in state.activeRemoteQueue.indices) {
+                        if (!queueTabOpen) {
+                            emptyList()
+                        } else if (state.activeRemoteQueue.isNotEmpty() && state.activeRemoteIndex in state.activeRemoteQueue.indices) {
                             ((state.activeRemoteIndex + 1) until state.activeRemoteQueue.size).map { idx ->
                                 val tr = state.activeRemoteQueue[idx]
                                 QueueTrackItem(
@@ -430,7 +436,7 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                             state.openLocalAlbum(
                                 local?.album?.ifBlank { current.album } ?: current.album,
                                 local?.artist ?: current.artist,
-                                local?.albumArtUri?.toString(),
+                                local?.albumKey,
                             )
                         }
                     }

@@ -298,7 +298,7 @@ internal fun LibrarySortRow(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Icon(
-                            painter = painterResource(R.drawable.ic_sonora_chevron_down_sm),
+                            painter = painterResource(R.drawable.ic_sonora_chevron_down),
                             contentDescription = null,
                             tint = SonoraTextSecondary,
                             modifier = Modifier.size(12.dp),
@@ -488,6 +488,7 @@ internal fun PlayHistoryScreen(
                                 durationMs = entry.durationMs.coerceAtLeast(0L).toULong(),
                                 artworkUrl = entry.artworkUri.takeIf { it.isNotBlank() },
                                 provider = entry.provider,
+                                explicit = false,
                             )
                             val isCurrent = nowPlayingId == remote.id
                             RemoteTrackRow(
@@ -512,6 +513,7 @@ internal fun PlayHistoryScreen(
                                                 durationMs = e.durationMs.coerceAtLeast(0L).toULong(),
                                                 artworkUrl = e.artworkUri.takeIf { it.isNotBlank() },
                                                 provider = e.provider,
+                                                explicit = false,
                                             )
                                         }
                                     }

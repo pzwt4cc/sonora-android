@@ -129,6 +129,8 @@ class PlaybackService : MediaSessionService() {
     private var widgetArtworkKey: String? = null
     private var widgetArtworkBitmap: Bitmap? = null
     private var lastButtonSignature: String? = null
+    private var cachedAppLanguage: String? = null
+    private var cachedAppLanguageAtMs: Long = 0L
 
     private inner class SonoraSessionPlayer(delegate: Player) : ForwardingPlayer(delegate) {
         private val sessionListeners = CopyOnWriteArraySet<Player.Listener>()
@@ -515,6 +517,7 @@ class PlaybackService : MediaSessionService() {
                 )
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
+                return START_NOT_STICKY
             }
             return START_STICKY
         }
@@ -537,7 +540,12 @@ class PlaybackService : MediaSessionService() {
         val remote = remoteTransportDelegate
         val canFav = remote?.canToggleFavorite() == true
         val isFav = canFav && remote?.isCurrentFavorite() == true
-        val lang = SonoraPrefs.load(this).appLanguage
+        val nowMs = System.currentTimeMillis()
+        val lang = cachedAppLanguage?.takeIf { nowMs - cachedAppLanguageAtMs < 5_000L }
+            ?: SonoraPrefs.load(this).appLanguage.also {
+                cachedAppLanguage = it
+                cachedAppLanguageAtMs = nowMs
+            }
         return "$shuffleEnabled|$repeatMode|$canFav|$isFav|$lang"
     }
 
@@ -736,6 +744,7 @@ class PlaybackService : MediaSessionService() {
         if (activeInstance === this) {
             activeInstance = null
             AudioRouteMonitor.onPreferredDeviceLost = null
+            AudioRouteMonitor.stop()
         }
         val idleSnapshot = lastWidgetSnapshot.copy(isPlaying = false)
         lastWidgetSnapshot = idleSnapshot
@@ -786,7 +795,9 @@ class PlaybackService : MediaSessionService() {
         private val COMMAND_TOGGLE_SHUFFLE = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)
         private val COMMAND_CYCLE_REPEAT = SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY)
         private val COMMAND_TOGGLE_FAVORITE = SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY)
+        @Volatile
         private var sleepRunnable: Runnable? = null
+        @Volatile
         private var gaplessGapRunnable: Runnable? = null
 
         internal fun currentWidgetSnapshot(): WidgetSnapshot = lastWidgetSnapshot
@@ -1133,7 +1144,7 @@ private class SonoraAudioSink(
         val isPassthrough = !highResBypassedChain ||
             code == 0 ||
             channels <= 0 ||
-            runCatching { eqAudioIsPassthrough() }.getOrDefault(true)
+            isCachedPassthrough()
         if (isPassthrough) {
             pendingPassthrough = true
             val consumed = super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
@@ -1212,6 +1223,18 @@ private class SonoraAudioSink(
         return allocated
     }
 
+    private var lastSinkPassthrough: Boolean = true
+    private var lastSinkPassthroughCheckNs: Long = 0L
+
+    private fun isCachedPassthrough(): Boolean {
+        val nowNs = System.nanoTime()
+        if (lastSinkPassthrough && nowNs - lastSinkPassthroughCheckNs < 100_000_000L) {
+            return true
+        }
+        lastSinkPassthroughCheckNs = nowNs
+        return runCatching { eqAudioIsPassthrough() }.getOrDefault(true).also { lastSinkPassthrough = it }
+    }
+
     private fun clearPendingBuffer() {
         pendingDirectBuffer = null
         pendingPassthrough = false
@@ -1223,7 +1246,7 @@ private class SonoraBitmapLoader(
     private val context: Context,
 ) : BitmapLoader {
     private val executor: ListeningExecutorService =
-        MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor())
+        MoreExecutors.listeningDecorator(Executors.newFixedThreadPool(3))
     private val delegate = DataSourceBitmapLoader(executor, DefaultDataSource.Factory(context))
 
     override fun supportsMimeType(mimeType: String): Boolean =
@@ -1304,7 +1327,8 @@ private class HeaderAwareHttpDataSource(
             defaultHttpFactory.createDataSource()
         } else {
             DefaultHttpDataSource.Factory()
-                .setAllowCrossProtocolRedirects(true)
+                // Never forward auth headers/cookies across HTTPS -> HTTP downgrade redirects.
+                .setAllowCrossProtocolRedirects(extraProperties.isEmpty())
                 .setConnectTimeoutMs(15_000)
                 .setReadTimeoutMs(15_000)
                 .apply {

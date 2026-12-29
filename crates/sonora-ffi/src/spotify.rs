@@ -449,6 +449,7 @@ fn track_to_remote(track: TrackMsg) -> Option<RemoteTrack> {
         None => (String::new(), None),
     };
     let duration_ms = track.duration_ms.unwrap_or(0).max(0) as u64;
+    let explicit = track.explicit.unwrap_or(false);
     Some(RemoteTrack {
         id,
         title,
@@ -457,6 +458,7 @@ fn track_to_remote(track: TrackMsg) -> Option<RemoteTrack> {
         duration_ms,
         artwork_url,
         provider: "spotify".to_string(),
+        explicit,
     })
 }
 

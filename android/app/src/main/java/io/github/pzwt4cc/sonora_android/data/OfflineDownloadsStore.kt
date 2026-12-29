@@ -30,6 +30,7 @@ internal data class DownloadedTrackEntry(
     val loudnessLufs: Float?,
     val loudnessPeak: Float?,
     val fileSize: Long,
+    val explicit: Boolean = false,
 ) {
     fun toRemoteTrack(): RemoteTrack = RemoteTrack(
         id = id,
@@ -39,6 +40,7 @@ internal data class DownloadedTrackEntry(
         durationMs = durationMs.coerceAtLeast(0L).toULong(),
         artworkUrl = artworkUrl,
         provider = provider,
+        explicit = explicit,
     )
 
     fun toJson(): JSONObject = JSONObject().apply {
@@ -54,6 +56,7 @@ internal data class DownloadedTrackEntry(
         if (loudnessLufs != null && loudnessLufs.isFinite()) put("loudnessLufs", loudnessLufs.toDouble())
         if (loudnessPeak != null && loudnessPeak.isFinite()) put("loudnessPeak", loudnessPeak.toDouble())
         put("fileSize", fileSize)
+        if (explicit) put("explicit", true)
     }
 
     companion object {
@@ -77,6 +80,7 @@ internal data class DownloadedTrackEntry(
                 loudnessLufs = if (obj.has("loudnessLufs")) obj.optDouble("loudnessLufs").toFloat() else null,
                 loudnessPeak = if (obj.has("loudnessPeak")) obj.optDouble("loudnessPeak").toFloat() else null,
                 fileSize = file.length(),
+                explicit = obj.optBoolean("explicit", false),
             )
         }
     }
@@ -124,16 +128,17 @@ internal object OfflineDownloadsStore {
 
     fun cancelAllDownloads() {
         batchEpoch.incrementAndGet()
-        val keys = _activeDownloads.value.keys.toList()
+        val keys = synchronized(lock) {
+            val all = (_activeDownloads.value.keys + _downloadingKeys.value).toList()
+            _downloadingKeys.value = emptySet()
+            _activeDownloads.value = emptyMap()
+            all
+        }
         for (key in keys) {
             canceledKeys.add(key)
             activeConnections.remove(key)?.let { conn ->
                 runCatching { conn.disconnect() }
             }
-        }
-        synchronized(lock) {
-            _downloadingKeys.value = emptySet()
-            _activeDownloads.value = emptyMap()
         }
     }
 
@@ -156,6 +161,9 @@ internal object OfflineDownloadsStore {
                         val entry = DownloadedTrackEntry.fromJson(arr.getJSONObject(i)) ?: continue
                         map[trackKey(entry.provider, entry.id)] = entry
                     }
+                }.onFailure { err ->
+                    AppLogger.log("Downloads", "Corrupt manifest backed up: ${err.message}")
+                    runCatching { manifest.copyTo(File(dir, "$MANIFEST_NAME.corrupt"), overwrite = true) }
                 }
             }
             _entries.value = map
@@ -187,13 +195,23 @@ internal object OfflineDownloadsStore {
     ): Result<DownloadedTrackEntry> {
         val key = trackKey(track.provider, track.id)
         findLocal(context, track.provider, track.id)?.let { return Result.success(it) }
-        canceledKeys.remove(key)
-        synchronized(lock) {
-            _downloadingKeys.value = _downloadingKeys.value + key
-            _activeDownloads.value = _activeDownloads.value + (
-                key to ActiveDownloadItem(key = key, track = track, downloadedBytes = 0L, totalBytes = -1L)
-            )
+        val epochAtStart = batchEpoch.get()
+        val acquired = synchronized(lock) {
+            if (key in _downloadingKeys.value) {
+                false
+            } else {
+                canceledKeys.remove(key)
+                _downloadingKeys.value = _downloadingKeys.value + key
+                _activeDownloads.value = _activeDownloads.value + (
+                    key to ActiveDownloadItem(key = key, track = track, downloadedBytes = 0L, totalBytes = -1L)
+                )
+                true
+            }
         }
+        if (!acquired) {
+            return Result.failure(CancellationException("Already downloading"))
+        }
+        fun isCanceled(): Boolean = key in canceledKeys || batchEpoch.get() != epochAtStart
         return try {
             val stream: StreamInfo = resolveTrackStream(
                 track.id,
@@ -230,7 +248,7 @@ internal object OfflineDownloadsStore {
             }
             activeConnections[key] = conn
             try {
-                if (key in canceledKeys) throw CancellationException("Canceled")
+                if (isCanceled()) throw CancellationException("Canceled")
                 val code = conn.responseCode
                 if (code !in 200..299) {
                     error("HTTP $code")
@@ -263,7 +281,7 @@ internal object OfflineDownloadsStore {
                         if (deezerKey == null) {
                             val buf = ByteArray(32 * 1024)
                             while (true) {
-                                if (key in canceledKeys) throw CancellationException("Canceled")
+                                if (isCanceled()) throw CancellationException("Canceled")
                                 val read = input.read(buf)
                                 if (read < 0) break
                                 if (read > 0) {
@@ -277,7 +295,7 @@ internal object OfflineDownloadsStore {
                             var bufLen = 0
                             var blockIndex = 0L
                             while (true) {
-                                if (key in canceledKeys) throw CancellationException("Canceled")
+                                if (isCanceled()) throw CancellationException("Canceled")
                                 val read = input.read(buf, bufLen, buf.size - bufLen)
                                 if (read < 0) {
                                     if (bufLen > 0) {
@@ -313,10 +331,10 @@ internal object OfflineDownloadsStore {
                         }
                     }
                 }
-                if (key in canceledKeys) throw CancellationException("Canceled")
+                if (isCanceled()) throw CancellationException("Canceled")
             } catch (err: Throwable) {
                 runCatching { tempFile.delete() }
-                if (key in canceledKeys) throw CancellationException("Canceled")
+                if (isCanceled()) throw CancellationException("Canceled")
                 throw err
             } finally {
                 activeConnections.remove(key)
@@ -344,6 +362,7 @@ internal object OfflineDownloadsStore {
                 loudnessLufs = stream.loudnessLufs,
                 loudnessPeak = stream.loudnessPeak,
                 fileSize = targetFile.length(),
+                explicit = track.explicit,
             )
             synchronized(lock) {
                 val next = LinkedHashMap(ensureLoaded(context))

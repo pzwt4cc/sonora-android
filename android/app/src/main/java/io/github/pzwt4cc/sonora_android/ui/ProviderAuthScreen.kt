@@ -171,7 +171,7 @@ internal fun clearSonoraWebViewData(webView: WebView? = null, providerSlug: Stri
                 }
             }
         }
-        cm.flush()
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch { runCatching { cm.flush() } }
     }
     if (providerSlug == null) {
         runCatching { WebStorage.getInstance().deleteAllData() }
@@ -594,6 +594,8 @@ private fun SoundCloudWebSignInContent(
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
                         settings.cacheMode = WebSettings.LOAD_DEFAULT
                         settings.userAgentString = settings.userAgentString.replace("; wv)", ")")
                         webChromeClient = object : WebChromeClient() {
@@ -602,6 +604,14 @@ private fun SoundCloudWebSignInContent(
                             }
                         }
                         webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: android.webkit.WebResourceRequest?,
+                            ): Boolean {
+                                val scheme = request?.url?.scheme?.lowercase()
+                                return scheme != "https" && scheme != "http"
+                            }
+
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 findOauthCookies(url, flush = true)?.let { submitToken(it) }
                             }
@@ -821,6 +831,8 @@ private fun DeezerWebSignInContent(
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
                         settings.cacheMode = WebSettings.LOAD_DEFAULT
                         settings.userAgentString = settings.userAgentString.replace("; wv)", ")")
                         webChromeClient = object : WebChromeClient() {
@@ -829,6 +841,14 @@ private fun DeezerWebSignInContent(
                             }
                         }
                         webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: android.webkit.WebResourceRequest?,
+                            ): Boolean {
+                                val scheme = request?.url?.scheme?.lowercase()
+                                return scheme != "https" && scheme != "http"
+                            }
+
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 findArlCookies(url, flush = true)?.let { submitArl(it) }
                             }
@@ -1072,6 +1092,8 @@ private fun YoutubeWebSignInContent(
                     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = false
                     settings.cacheMode = WebSettings.LOAD_DEFAULT
                     settings.userAgentString = spec.userAgent
                         ?: settings.userAgentString.replace("; wv)", ")")
@@ -1081,6 +1103,14 @@ private fun YoutubeWebSignInContent(
                         }
                     }
                     webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView?,
+                            request: android.webkit.WebResourceRequest?,
+                        ): Boolean {
+                            val scheme = request?.url?.scheme?.lowercase()
+                            return scheme != "https" && scheme != "http"
+                        }
+
                         override fun onPageFinished(view: WebView?, url: String?) {
                             val signedInNow = findProofCookies(url) != null
                             hasSignedInCookies = signedInNow
@@ -1235,8 +1265,13 @@ private fun ChallengeBrowserSignInContent(
     val resumeTrigger = remember(provider) { Channel<Unit>(Channel.CONFLATED) }
 
     fun openExternalBrowser(url: String) {
+        val parsed = runCatching { Uri.parse(url) }.getOrNull()
+        if (parsed == null || !parsed.scheme.equals("https", ignoreCase = true)) {
+            errorMessage = "Refusing non-HTTPS sign-in URL"
+            return
+        }
         runCatching {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            val intent = Intent(Intent.ACTION_VIEW, parsed)
             context.startActivity(intent)
         }.onFailure { err ->
             errorMessage = err.localizedMessage ?: "Cannot open browser"
@@ -1247,7 +1282,9 @@ private fun ChallengeBrowserSignInContent(
     DisposableEffect(provider) {
         onDispose {
             if (provider == MusicProviderOption.Spotify && !completed) {
-                Thread { runCatching { cancelSpotifyOauth(dataDir) } }.start()
+                kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                    runCatching { cancelSpotifyOauth(dataDir) }
+                }
             }
         }
     }

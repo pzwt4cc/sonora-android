@@ -192,6 +192,7 @@ internal data class NowPlayingState(
     val artist: String,
     val album: String,
     val artworkUri: Uri?,
+    val isExplicit: Boolean = false,
 )
 
 internal enum class NowPlayingTab {
@@ -480,6 +481,8 @@ internal fun NowPlayingScreen(
     lyricsDurationMs: Long = durationMs,
     shuffleEnabled: Boolean,
     smartShuffleEnabled: Boolean = false,
+    isCurrentTrackSmartPick: Boolean = false,
+    isLiveRadio: Boolean = false,
     repeatMode: Int,
     ambientBackdrop: Boolean,
     dynamicAccent: Boolean,
@@ -1310,40 +1313,63 @@ internal fun NowPlayingScreen(
                                 Layout(
                                     modifier = Modifier.fillMaxWidth(),
                                     content = {
-                                        Text(
-                                            text = animatedTitle,
-                                            style = MaterialTheme.typography.titleLarge,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = SonoraTextPrimary,
-                                            textAlign = TextAlign.Center,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        if (onToggleFavorite != null) {
-                                            val favInteraction = remember { MutableInteractionSource() }
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(28.dp)
-                                                    .sonoraPressScale(favInteraction, pressedScale = 0.86f)
-                                                    .clickable(
-                                                        interactionSource = favInteraction,
-                                                        indication = null,
-                                                        onClick = onToggleFavorite,
-                                                    ),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        ) {
+                                            if (isCurrentTrackSmartPick) {
                                                 Icon(
-                                                    painter = painterResource(
-                                                        if (isFavorite) R.drawable.ic_sonora_heart_filled else R.drawable.ic_sonora_heart,
-                                                    ),
-                                                    contentDescription = if (isFavorite) {
-                                                        appStrings.removeFromFavoritesAction
-                                                    } else {
-                                                        appStrings.addToFavoritesAction
-                                                    },
-                                                    tint = if (isFavorite) SonoraPrimary else SonoraTextSecondary,
-                                                    modifier = Modifier.size(18.dp),
+                                                    painter = painterResource(R.drawable.ic_sonora_sparkles),
+                                                    contentDescription = null,
+                                                    tint = accentColor,
+                                                    modifier = Modifier.size(16.dp),
                                                 )
+                                            }
+                                            Text(
+                                                text = animatedTitle,
+                                                style = MaterialTheme.typography.titleLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = SonoraTextPrimary,
+                                                textAlign = TextAlign.Center,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        if (state.isExplicit || onToggleFavorite != null) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                if (state.isExplicit) {
+                                                    ExplicitBadge(size = 16.dp)
+                                                }
+                                                if (onToggleFavorite != null) {
+                                                    val favInteraction = remember { MutableInteractionSource() }
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(28.dp)
+                                                            .sonoraPressScale(favInteraction, pressedScale = 0.86f)
+                                                            .clickable(
+                                                                interactionSource = favInteraction,
+                                                                indication = null,
+                                                                onClick = onToggleFavorite,
+                                                            ),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        Icon(
+                                                            painter = painterResource(
+                                                                if (isFavorite) R.drawable.ic_sonora_heart_filled else R.drawable.ic_sonora_heart,
+                                                            ),
+                                                            contentDescription = if (isFavorite) {
+                                                                appStrings.removeFromFavoritesAction
+                                                            } else {
+                                                                appStrings.addToFavoritesAction
+                                                            },
+                                                            tint = if (isFavorite) SonoraPrimary else SonoraTextSecondary,
+                                                            modifier = Modifier.size(18.dp),
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     },
@@ -1428,303 +1454,23 @@ internal fun NowPlayingScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    val controlScaleModifier = Modifier.graphicsLayer {
-                        val s = 1f - 0.16f * panelProgress
-                        scaleX = s
-                        scaleY = s
-                    }
-                    val secondaryControlFadeModifier = Modifier.graphicsLayer {
-                        val p = effectiveExpandProgress()
-                        alpha = ((p - 0.50f) / 0.35f).coerceIn(0f, 1f)
-                    }
-                    var prevRestX by remember { mutableFloatStateOf(0f) }
-                    var prevRestY by remember { mutableFloatStateOf(0f) }
-                    var playRestX by remember { mutableFloatStateOf(0f) }
-                    var playRestY by remember { mutableFloatStateOf(0f) }
-                    var nextRestX by remember { mutableFloatStateOf(0f) }
-                    var nextRestY by remember { mutableFloatStateOf(0f) }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        val shuffleActive = shuffleEnabled || smartShuffleEnabled
-                        val shuffleInteraction = remember { MutableInteractionSource() }
-                        val shuffleTint by animateColorAsState(
-                            targetValue = if (shuffleActive) accentColor else SonoraTextSecondary,
-                            animationSpec = tween(durationMillis = 160),
-                            label = "shuffleTint",
-                        )
-                        val shuffleDotProgress by animateFloatAsState(
-                            targetValue = if (shuffleActive) 1f else 0f,
-                            animationSpec = tween(durationMillis = 160),
-                            label = "shuffleDot",
-                        )
-                        IconButton(
-                            onClick = onToggleShuffle,
-                            interactionSource = shuffleInteraction,
-                            modifier = Modifier
-                                .size(44.dp)
-                                .then(controlScaleModifier)
-                                .sonoraPressScale(shuffleInteraction)
-                                .then(secondaryControlFadeModifier),
-                        ) {
-                            Box(modifier = Modifier.fillMaxSize()) {
-                                Icon(
-                                    painter = painterResource(
-                                        if (smartShuffleEnabled) R.drawable.ic_sonora_smart_shuffle else R.drawable.ic_sonora_shuffle,
-                                    ),
-                                    contentDescription = appStrings.shuffleMixDesc,
-                                    tint = shuffleTint,
-                                    modifier = Modifier
-                                        .align(Alignment.Center)
-                                        .size(20.dp),
-                                )
-                                if (shuffleDotProgress > 0.01f) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.Center)
-                                            .offset(y = 15.dp)
-                                            .size(4.dp)
-                                            .graphicsLayer {
-                                                alpha = shuffleDotProgress
-                                                scaleX = shuffleDotProgress
-                                                scaleY = shuffleDotProgress
-                                            }
-                                            .clip(CircleShape)
-                                            .background(accentColor),
-                                    )
-                                }
-                            }
-                        }
-
-                        val prevInteraction = remember { MutableInteractionSource() }
-                        val prevPressed by prevInteraction.collectIsPressedAsState()
-                        val prevPressScale by animateFloatAsState(
-                            targetValue = if (prevPressed) 0.92f else 1f,
-                            animationSpec = if (prevPressed) {
-                                spring(dampingRatio = 1f, stiffness = 3948f)
-                            } else {
-                                spring(dampingRatio = 0.85f, stiffness = 632f)
-                            },
-                            label = "prevPressScale",
-                        )
-                        var prevClicks by remember { mutableIntStateOf(0) }
-                        IconButton(
-                            onClick = {
-                                prevClicks += 1
-                                onPrevious()
-                            },
-                            interactionSource = prevInteraction,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .onGloballyPositioned { coords ->
-                                    if (effectiveExpandProgress() >= 0.999f) {
-                                        val c = coords.boundsInRoot().center
-                                        prevRestX = c.x
-                                        prevRestY = c.y
-                                    }
-                                }
-                                .graphicsLayer {
-                                    val p = effectiveExpandProgress()
-                                    val inv = 1f - p
-                                    val mini = miniPlayerBounds
-                                    val baseScale = 1f - 0.16f * panelProgress
-                                    val s = baseScale * (1f + inv * ((17f / 28f) - 1f)) * prevPressScale
-                                    scaleX = s
-                                    scaleY = s
-                                    if (mini != null && prevRestX > 0f && prevRestY > 0f) {
-                                        val targetX = mini.right - 4.dp.toPx() - 32.dp.toPx() - 34.dp.toPx() - 16.dp.toPx()
-                                        val targetY = mini.top + 2.dp.toPx() + (mini.height - 2.dp.toPx()) / 2f
-                                        translationX = inv * (targetX - prevRestX)
-                                        translationY = inv * (targetY - prevRestY)
-                                    }
-                                    alpha = if (mini != null) 1f - 0.10f * panelProgress else (1f - 0.10f * panelProgress) * ((p - 0.20f) / 0.50f).coerceIn(0f, 1f)
-                                },
-                        ) {
-                            BeltSkipIcon(
-                                resId = R.drawable.ic_sonora_prev,
-                                contentDescription = appStrings.previousTrackDesc,
-                                tint = SonoraTextPrimary,
-                                direction = -1f,
-                                clicks = prevClicks,
-                                modifier = Modifier.size(28.dp),
-                            )
-                        }
-
-                        val playInteraction = remember { MutableInteractionSource() }
-                        val playPressed by playInteraction.collectIsPressedAsState()
-                        val playPressScale by animateFloatAsState(
-                            targetValue = if (playPressed) 0.90f else 1f,
-                            animationSpec = if (playPressed) {
-                                spring(dampingRatio = 1f, stiffness = 3948f)
-                            } else {
-                                spring(dampingRatio = 0.85f, stiffness = 632f)
-                            },
-                            label = "playPressScale",
-                        )
-                        IconButton(
-                            onClick = onTogglePlayPause,
-                            interactionSource = playInteraction,
-                            modifier = Modifier
-                                .size(56.dp)
-                                .onGloballyPositioned { coords ->
-                                    if (effectiveExpandProgress() >= 0.999f) {
-                                        val c = coords.boundsInRoot().center
-                                        playRestX = c.x
-                                        playRestY = c.y
-                                    }
-                                }
-                                .graphicsLayer {
-                                    val p = effectiveExpandProgress()
-                                    val inv = 1f - p
-                                    val mini = miniPlayerBounds
-                                    val baseScale = 1f - 0.16f * panelProgress
-                                    val s = baseScale * (1f + inv * ((18f / 30f) - 1f)) * playPressScale
-                                    scaleX = s
-                                    scaleY = s
-                                    if (mini != null && playRestX > 0f && playRestY > 0f) {
-                                        val targetX = mini.right - 4.dp.toPx() - 32.dp.toPx() - 17.dp.toPx()
-                                        val targetY = mini.top + 2.dp.toPx() + (mini.height - 2.dp.toPx()) / 2f
-                                        translationX = inv * (targetX - playRestX)
-                                        translationY = inv * (targetY - playRestY)
-                                    }
-                                    alpha = if (mini != null) 1f - 0.10f * panelProgress else (1f - 0.10f * panelProgress) * ((p - 0.20f) / 0.50f).coerceIn(0f, 1f)
-                                },
-                        ) {
-                            AnimatedContent(
-                                targetState = isCoverExpanded,
-                                transitionSpec = {
-                                    (fadeIn(spring(dampingRatio = 1f, stiffness = 439f)) +
-                                        scaleIn(initialScale = 0.6f, animationSpec = spring(dampingRatio = 1f, stiffness = 439f))) togetherWith
-                                        (fadeOut(spring(dampingRatio = 1f, stiffness = 685f)) +
-                                            scaleOut(targetScale = 0.6f, animationSpec = spring(dampingRatio = 1f, stiffness = 685f)))
-                                },
-                                label = "playPauseGlyph",
-                            ) { showingPause ->
-                                Icon(
-                                    painter = painterResource(
-                                        if (showingPause) R.drawable.ic_sonora_pause_outline else R.drawable.ic_sonora_play_outline,
-                                    ),
-                                    contentDescription = if (showingPause) appStrings.pauseAction else appStrings.playAction,
-                                    tint = SonoraTextPrimary,
-                                    modifier = Modifier.size(30.dp),
-                                )
-                            }
-                        }
-
-                        val nextInteraction = remember { MutableInteractionSource() }
-                        val nextPressed by nextInteraction.collectIsPressedAsState()
-                        val nextPressScale by animateFloatAsState(
-                            targetValue = if (nextPressed) 0.92f else 1f,
-                            animationSpec = if (nextPressed) {
-                                spring(dampingRatio = 1f, stiffness = 3948f)
-                            } else {
-                                spring(dampingRatio = 0.85f, stiffness = 632f)
-                            },
-                            label = "nextPressScale",
-                        )
-                        var nextClicks by remember { mutableIntStateOf(0) }
-                        IconButton(
-                            onClick = {
-                                nextClicks += 1
-                                onNext()
-                            },
-                            enabled = canSkipNext,
-                            interactionSource = nextInteraction,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .onGloballyPositioned { coords ->
-                                    if (effectiveExpandProgress() >= 0.999f) {
-                                        val c = coords.boundsInRoot().center
-                                        nextRestX = c.x
-                                        nextRestY = c.y
-                                    }
-                                }
-                                .graphicsLayer {
-                                    val p = effectiveExpandProgress()
-                                    val inv = 1f - p
-                                    val mini = miniPlayerBounds
-                                    val baseScale = 1f - 0.16f * panelProgress
-                                    val s = baseScale * (1f + inv * ((17f / 28f) - 1f)) * nextPressScale
-                                    scaleX = s
-                                    scaleY = s
-                                    if (mini != null && nextRestX > 0f && nextRestY > 0f) {
-                                        val targetX = mini.right - 4.dp.toPx() - 16.dp.toPx()
-                                        val targetY = mini.top + 2.dp.toPx() + (mini.height - 2.dp.toPx()) / 2f
-                                        translationX = inv * (targetX - nextRestX)
-                                        translationY = inv * (targetY - nextRestY)
-                                    }
-                                    alpha = if (mini != null) 1f - 0.10f * panelProgress else (1f - 0.10f * panelProgress) * ((p - 0.20f) / 0.50f).coerceIn(0f, 1f)
-                                },
-                        ) {
-                            BeltSkipIcon(
-                                resId = R.drawable.ic_sonora_next,
-                                contentDescription = appStrings.nextTrackDesc,
-                                tint = if (canSkipNext) SonoraTextPrimary else SonoraTextMuted.copy(alpha = 0.4f),
-                                direction = 1f,
-                                clicks = nextClicks,
-                                modifier = Modifier.size(28.dp),
-                            )
-                        }
-
-                        val repeatActive = repeatMode != Player.REPEAT_MODE_OFF
-                        val repeatTint by animateColorAsState(
-                            targetValue = if (repeatActive) accentColor else SonoraTextSecondary,
-                            animationSpec = tween(durationMillis = 160),
-                            label = "repeatTint",
-                        )
-                        val repeatDotProgress by animateFloatAsState(
-                            targetValue = if (repeatActive) 1f else 0f,
-                            animationSpec = tween(durationMillis = 160),
-                            label = "repeatDot",
-                        )
-                        val repeatInteraction = remember { MutableInteractionSource() }
-                        IconButton(
-                            onClick = onCycleRepeat,
-                            interactionSource = repeatInteraction,
-                            modifier = Modifier
-                                .size(44.dp)
-                                .then(controlScaleModifier)
-                                .sonoraPressScale(repeatInteraction)
-                                .then(secondaryControlFadeModifier),
-                        ) {
-                            Box(modifier = Modifier.fillMaxSize()) {
-                                Icon(
-                                    painter = painterResource(
-                                        if (repeatMode == Player.REPEAT_MODE_ONE) {
-                                            R.drawable.ic_sonora_repeat_one
-                                        } else {
-                                            R.drawable.ic_sonora_repeat
-                                        },
-                                    ),
-                                    contentDescription = appStrings.repeatDesc,
-                                    tint = repeatTint,
-                                    modifier = Modifier
-                                        .align(Alignment.Center)
-                                        .size(20.dp),
-                                )
-                                if (repeatDotProgress > 0.01f) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.Center)
-                                            .offset(y = 15.dp)
-                                            .size(4.dp)
-                                            .graphicsLayer {
-                                                alpha = repeatDotProgress
-                                                scaleX = repeatDotProgress
-                                                scaleY = repeatDotProgress
-                                            }
-                                            .clip(CircleShape)
-                                            .background(accentColor),
-                                    )
-                                }
-                            }
-                        }
-                    }
-
+                    NowPlayingTransportRow(
+                        shuffleEnabled = shuffleEnabled,
+                        smartShuffleEnabled = smartShuffleEnabled,
+                        repeatMode = repeatMode,
+                        isCoverExpanded = isCoverExpanded,
+                        isLiveRadio = isLiveRadio,
+                        canSkipNext = canSkipNext,
+                        accentColor = accentColor,
+                        panelProgress = panelProgress,
+                        effectiveExpandProgress = effectiveExpandProgress,
+                        miniPlayerBounds = miniPlayerBounds,
+                        onToggleShuffle = onToggleShuffle,
+                        onPrevious = onPrevious,
+                        onTogglePlayPause = onTogglePlayPause,
+                        onNext = onNext,
+                        onCycleRepeat = onCycleRepeat,
+                    )
                 }
                 },
             ) { measurables, constraints ->
@@ -2623,33 +2369,51 @@ private fun KaraokeLyricText(
     textAlign: TextAlign,
     positionMsProvider: () -> Long,
 ) {
-    val styledText = if (!isActive) {
+    val inactiveText = remember(cleanDisplayText, brightColor, dimColor) {
         buildProgressiveLyricString(
             text = cleanDisplayText,
             charCursor = cleanDisplayText.length.toFloat() + 2f,
             brightColor = brightColor,
             dimColor = dimColor,
         )
+    }
+    val styledText = if (!isActive) {
+        inactiveText
     } else {
-        val posMs = positionMsProvider()
-        val charCursor = if (inlineParsed != null) {
-            computeInlineCharCursor(inlineParsed, posMs)
-        } else if (lineWords.isNotEmpty() && cleanDisplayText == rawLineText) {
-            computeFfiWordCharCursor(cleanDisplayText, lineWords, posMs)
-        } else {
-            val rawGapMs = (nextLineStartMs - lineStartMs).coerceAtLeast(400L)
-            val estimatedSingDurationMs = (cleanDisplayText.length * 85L).coerceIn(1200L, 6500L)
-            val effectiveSingMs = minOf(estimatedSingDurationMs, rawGapMs)
-            val lineProgress = ((posMs - lineStartMs).toFloat() / effectiveSingMs.toFloat())
-                .coerceIn(0f, 1f)
-            computeWordWeightedCharCursor(cleanDisplayText, lineProgress)
+        val quantizedCursor by remember(
+            cleanDisplayText,
+            rawLineText,
+            lineWords,
+            inlineParsed,
+            lineStartMs,
+            nextLineStartMs,
+            positionMsProvider,
+        ) {
+            derivedStateOf {
+                val posMs = positionMsProvider()
+                val raw = if (inlineParsed != null) {
+                    computeInlineCharCursor(inlineParsed, posMs)
+                } else if (lineWords.isNotEmpty() && cleanDisplayText == rawLineText) {
+                    computeFfiWordCharCursor(cleanDisplayText, lineWords, posMs)
+                } else {
+                    val rawGapMs = (nextLineStartMs - lineStartMs).coerceAtLeast(400L)
+                    val estimatedSingDurationMs = (cleanDisplayText.length * 85L).coerceIn(1200L, 6500L)
+                    val effectiveSingMs = minOf(estimatedSingDurationMs, rawGapMs)
+                    val lineProgress = ((posMs - lineStartMs).toFloat() / effectiveSingMs.toFloat())
+                        .coerceIn(0f, 1f)
+                    computeWordWeightedCharCursor(cleanDisplayText, lineProgress)
+                }
+                (raw * 4f).roundToInt() / 4f
+            }
         }
-        buildProgressiveLyricString(
-            text = cleanDisplayText,
-            charCursor = charCursor,
-            brightColor = brightColor,
-            dimColor = dimColor,
-        )
+        remember(cleanDisplayText, quantizedCursor, brightColor, dimColor) {
+            buildProgressiveLyricString(
+                text = cleanDisplayText,
+                charCursor = quantizedCursor,
+                brightColor = brightColor,
+                dimColor = dimColor,
+            )
+        }
     }
     Text(
         text = styledText,
@@ -2843,7 +2607,7 @@ private fun NowPlayingModePill(
             tabs.forEach { tab ->
                 val selected = tab == activeTab
                 val iconRes = when (tab) {
-                    NowPlayingTab.Artwork -> R.drawable.ic_sonora_disc
+                    NowPlayingTab.Artwork -> R.drawable.ic_sonora_albums
                     NowPlayingTab.Lyrics -> R.drawable.ic_sonora_lyrics
                     NowPlayingTab.Queue -> R.drawable.ic_sonora_queue
                 }
@@ -3368,5 +3132,329 @@ private fun BeltSkipIcon(
                     }
                 },
         )
+    }
+}
+
+@Composable
+private fun NowPlayingTransportRow(
+    shuffleEnabled: Boolean,
+    smartShuffleEnabled: Boolean,
+    repeatMode: Int,
+    isCoverExpanded: Boolean,
+    isLiveRadio: Boolean,
+    canSkipNext: Boolean,
+    accentColor: Color,
+    panelProgress: Float,
+    effectiveExpandProgress: () -> Float,
+    miniPlayerBounds: Rect?,
+    onToggleShuffle: () -> Unit,
+    onPrevious: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onCycleRepeat: () -> Unit,
+) {
+    val appStrings = LocalAppStrings.current
+    val controlScaleModifier = Modifier.graphicsLayer {
+        val s = 1f - 0.16f * panelProgress
+        scaleX = s
+        scaleY = s
+    }
+    val secondaryControlFadeModifier = Modifier.graphicsLayer {
+        val p = effectiveExpandProgress()
+        val liveDim = if (isLiveRadio) 0.35f else 1f
+        alpha = ((p - 0.50f) / 0.35f).coerceIn(0f, 1f) * liveDim
+    }
+    var prevRestX by remember { mutableFloatStateOf(0f) }
+    var prevRestY by remember { mutableFloatStateOf(0f) }
+    var playRestX by remember { mutableFloatStateOf(0f) }
+    var playRestY by remember { mutableFloatStateOf(0f) }
+    var nextRestX by remember { mutableFloatStateOf(0f) }
+    var nextRestY by remember { mutableFloatStateOf(0f) }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        val shuffleActive = !isLiveRadio && (shuffleEnabled || smartShuffleEnabled)
+        val shuffleInteraction = remember { MutableInteractionSource() }
+        val shuffleTint by animateColorAsState(
+            targetValue = if (shuffleActive) accentColor else SonoraTextSecondary,
+            animationSpec = tween(durationMillis = 160),
+            label = "shuffleTint",
+        )
+        val shuffleDotProgress by animateFloatAsState(
+            targetValue = if (shuffleActive) 1f else 0f,
+            animationSpec = tween(durationMillis = 160),
+            label = "shuffleDot",
+        )
+        IconButton(
+            onClick = onToggleShuffle,
+            enabled = !isLiveRadio,
+            interactionSource = shuffleInteraction,
+            modifier = Modifier
+                .size(44.dp)
+                .then(controlScaleModifier)
+                .sonoraPressScale(shuffleInteraction)
+                .then(secondaryControlFadeModifier),
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                Icon(
+                    painter = painterResource(
+                        if (smartShuffleEnabled && !isLiveRadio) R.drawable.ic_sonora_smart_shuffle else R.drawable.ic_sonora_shuffle,
+                    ),
+                    contentDescription = appStrings.shuffleMixDesc,
+                    tint = shuffleTint,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(20.dp),
+                )
+                if (shuffleDotProgress > 0.01f) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .offset(y = 15.dp)
+                            .size(4.dp)
+                            .graphicsLayer {
+                                alpha = shuffleDotProgress
+                                scaleX = shuffleDotProgress
+                                scaleY = shuffleDotProgress
+                            }
+                            .clip(CircleShape)
+                            .background(accentColor),
+                    )
+                }
+            }
+        }
+
+        val prevInteraction = remember { MutableInteractionSource() }
+        val prevPressed by prevInteraction.collectIsPressedAsState()
+        val prevPressScale by animateFloatAsState(
+            targetValue = if (prevPressed) 0.92f else 1f,
+            animationSpec = if (prevPressed) {
+                spring(dampingRatio = 1f, stiffness = 3948f)
+            } else {
+                spring(dampingRatio = 0.85f, stiffness = 632f)
+            },
+            label = "prevPressScale",
+        )
+        var prevClicks by remember { mutableIntStateOf(0) }
+        IconButton(
+            onClick = {
+                prevClicks += 1
+                onPrevious()
+            },
+            interactionSource = prevInteraction,
+            modifier = Modifier
+                .size(48.dp)
+                .onGloballyPositioned { coords ->
+                    if (effectiveExpandProgress() >= 0.999f) {
+                        val c = coords.boundsInRoot().center
+                        prevRestX = c.x
+                        prevRestY = c.y
+                    }
+                }
+                .graphicsLayer {
+                    val p = effectiveExpandProgress()
+                    val inv = 1f - p
+                    val mini = miniPlayerBounds
+                    val baseScale = 1f - 0.16f * panelProgress
+                    val s = baseScale * (1f + inv * ((17f / 28f) - 1f)) * prevPressScale
+                    scaleX = s
+                    scaleY = s
+                    if (mini != null && prevRestX > 0f && prevRestY > 0f) {
+                        val targetX = mini.right - 4.dp.toPx() - 32.dp.toPx() - 34.dp.toPx() - 16.dp.toPx()
+                        val targetY = mini.top + 2.dp.toPx() + (mini.height - 2.dp.toPx()) / 2f
+                        translationX = inv * (targetX - prevRestX)
+                        translationY = inv * (targetY - prevRestY)
+                    }
+                    alpha = if (mini != null) 1f - 0.10f * panelProgress else (1f - 0.10f * panelProgress) * ((p - 0.20f) / 0.50f).coerceIn(0f, 1f)
+                },
+        ) {
+            BeltSkipIcon(
+                resId = R.drawable.ic_sonora_prev,
+                contentDescription = appStrings.previousTrackDesc,
+                tint = SonoraTextPrimary,
+                direction = -1f,
+                clicks = prevClicks,
+                modifier = Modifier.size(28.dp),
+            )
+        }
+
+        val playInteraction = remember { MutableInteractionSource() }
+        val playPressed by playInteraction.collectIsPressedAsState()
+        val playPressScale by animateFloatAsState(
+            targetValue = if (playPressed) 0.90f else 1f,
+            animationSpec = if (playPressed) {
+                spring(dampingRatio = 1f, stiffness = 3948f)
+            } else {
+                spring(dampingRatio = 0.85f, stiffness = 632f)
+            },
+            label = "playPressScale",
+        )
+        IconButton(
+            onClick = onTogglePlayPause,
+            interactionSource = playInteraction,
+            modifier = Modifier
+                .size(56.dp)
+                .onGloballyPositioned { coords ->
+                    if (effectiveExpandProgress() >= 0.999f) {
+                        val c = coords.boundsInRoot().center
+                        playRestX = c.x
+                        playRestY = c.y
+                    }
+                }
+                .graphicsLayer {
+                    val p = effectiveExpandProgress()
+                    val inv = 1f - p
+                    val mini = miniPlayerBounds
+                    val baseScale = 1f - 0.16f * panelProgress
+                    val s = baseScale * (1f + inv * ((18f / 30f) - 1f)) * playPressScale
+                    scaleX = s
+                    scaleY = s
+                    if (mini != null && playRestX > 0f && playRestY > 0f) {
+                        val targetX = mini.right - 4.dp.toPx() - 32.dp.toPx() - 17.dp.toPx()
+                        val targetY = mini.top + 2.dp.toPx() + (mini.height - 2.dp.toPx()) / 2f
+                        translationX = inv * (targetX - playRestX)
+                        translationY = inv * (targetY - playRestY)
+                    }
+                    alpha = if (mini != null) 1f - 0.10f * panelProgress else (1f - 0.10f * panelProgress) * ((p - 0.20f) / 0.50f).coerceIn(0f, 1f)
+                },
+        ) {
+            AnimatedContent(
+                targetState = isCoverExpanded to isLiveRadio,
+                transitionSpec = {
+                    (fadeIn(spring(dampingRatio = 1f, stiffness = 439f)) +
+                        scaleIn(initialScale = 0.6f, animationSpec = spring(dampingRatio = 1f, stiffness = 439f))) togetherWith
+                        (fadeOut(spring(dampingRatio = 1f, stiffness = 685f)) +
+                            scaleOut(targetScale = 0.6f, animationSpec = spring(dampingRatio = 1f, stiffness = 685f)))
+                },
+                label = "playPauseGlyph",
+            ) { (showingPause, live) ->
+                val iconRes = when {
+                    showingPause && live -> R.drawable.ic_sonora_stop
+                    showingPause -> R.drawable.ic_sonora_pause_outline
+                    else -> R.drawable.ic_sonora_play_outline
+                }
+                Icon(
+                    painter = painterResource(iconRes),
+                    contentDescription = if (showingPause) appStrings.pauseAction else appStrings.playAction,
+                    tint = SonoraTextPrimary,
+                    modifier = Modifier.size(30.dp),
+                )
+            }
+        }
+
+        val nextInteraction = remember { MutableInteractionSource() }
+        val nextPressed by nextInteraction.collectIsPressedAsState()
+        val nextPressScale by animateFloatAsState(
+            targetValue = if (nextPressed) 0.92f else 1f,
+            animationSpec = if (nextPressed) {
+                spring(dampingRatio = 1f, stiffness = 3948f)
+            } else {
+                spring(dampingRatio = 0.85f, stiffness = 632f)
+            },
+            label = "nextPressScale",
+        )
+        var nextClicks by remember { mutableIntStateOf(0) }
+        IconButton(
+            onClick = {
+                nextClicks += 1
+                onNext()
+            },
+            enabled = canSkipNext,
+            interactionSource = nextInteraction,
+            modifier = Modifier
+                .size(48.dp)
+                .onGloballyPositioned { coords ->
+                    if (effectiveExpandProgress() >= 0.999f) {
+                        val c = coords.boundsInRoot().center
+                        nextRestX = c.x
+                        nextRestY = c.y
+                    }
+                }
+                .graphicsLayer {
+                    val p = effectiveExpandProgress()
+                    val inv = 1f - p
+                    val mini = miniPlayerBounds
+                    val baseScale = 1f - 0.16f * panelProgress
+                    val s = baseScale * (1f + inv * ((17f / 28f) - 1f)) * nextPressScale
+                    scaleX = s
+                    scaleY = s
+                    if (mini != null && nextRestX > 0f && nextRestY > 0f) {
+                        val targetX = mini.right - 4.dp.toPx() - 16.dp.toPx()
+                        val targetY = mini.top + 2.dp.toPx() + (mini.height - 2.dp.toPx()) / 2f
+                        translationX = inv * (targetX - nextRestX)
+                        translationY = inv * (targetY - nextRestY)
+                    }
+                    alpha = if (mini != null) 1f - 0.10f * panelProgress else (1f - 0.10f * panelProgress) * ((p - 0.20f) / 0.50f).coerceIn(0f, 1f)
+                },
+        ) {
+            BeltSkipIcon(
+                resId = R.drawable.ic_sonora_next,
+                contentDescription = appStrings.nextTrackDesc,
+                tint = if (canSkipNext) SonoraTextPrimary else SonoraTextMuted.copy(alpha = 0.4f),
+                direction = 1f,
+                clicks = nextClicks,
+                modifier = Modifier.size(28.dp),
+            )
+        }
+
+        val repeatActive = !isLiveRadio && repeatMode != Player.REPEAT_MODE_OFF
+        val repeatTint by animateColorAsState(
+            targetValue = if (repeatActive) accentColor else SonoraTextSecondary,
+            animationSpec = tween(durationMillis = 160),
+            label = "repeatTint",
+        )
+        val repeatDotProgress by animateFloatAsState(
+            targetValue = if (repeatActive) 1f else 0f,
+            animationSpec = tween(durationMillis = 160),
+            label = "repeatDot",
+        )
+        val repeatInteraction = remember { MutableInteractionSource() }
+        IconButton(
+            onClick = onCycleRepeat,
+            enabled = !isLiveRadio,
+            interactionSource = repeatInteraction,
+            modifier = Modifier
+                .size(44.dp)
+                .then(controlScaleModifier)
+                .sonoraPressScale(repeatInteraction)
+                .then(secondaryControlFadeModifier),
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                Icon(
+                    painter = painterResource(
+                        if (repeatMode == Player.REPEAT_MODE_ONE) {
+                            R.drawable.ic_sonora_repeat_one
+                        } else {
+                            R.drawable.ic_sonora_repeat
+                        },
+                    ),
+                    contentDescription = appStrings.repeatDesc,
+                    tint = repeatTint,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(20.dp),
+                )
+                if (repeatDotProgress > 0.01f) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .offset(y = 15.dp)
+                            .size(4.dp)
+                            .graphicsLayer {
+                                alpha = repeatDotProgress
+                                scaleX = repeatDotProgress
+                                scaleY = repeatDotProgress
+                            }
+                            .clip(CircleShape)
+                            .background(accentColor),
+                    )
+                }
+            }
+        }
     }
 }

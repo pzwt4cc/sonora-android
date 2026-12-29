@@ -9,6 +9,7 @@ mod playlists;
 mod provider;
 mod romanize;
 mod scrobble;
+mod secret_store;
 mod soundcloud;
 mod spotify;
 #[path = "../../sound/src/spectrum/mod.rs"]
@@ -64,12 +65,19 @@ pub(crate) fn open_database(data_dir: &str) -> Result<rusqlite::Connection, Stri
             }
         }
     };
-    db.open().map_err(|err| format!("{err:#}"))
+    let conn = db.open().map_err(|err| format!("{err:#}"))?;
+    secret_store::migrate_plaintext_secrets_once(&conn);
+    Ok(conn)
 }
 
 #[uniffi::export]
 pub fn core_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
+}
+
+#[uniffi::export]
+pub fn set_storage_encryption_key(key: Vec<u8>) -> bool {
+    secret_store::set_key(&key)
 }
 
 #[uniffi::export]
