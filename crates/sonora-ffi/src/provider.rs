@@ -3069,7 +3069,7 @@ fn check_youtube_response_error(
         } else {
             format!("YouTube Music returned HTTP {code}")
         };
-        let _ = msg;
+        log::warn!("YouTube Music API error {code} ({err_status}): {msg}");
         return Err(SonoraError::Network { reason });
     }
     if status_code == 401 || status_code == 403 {

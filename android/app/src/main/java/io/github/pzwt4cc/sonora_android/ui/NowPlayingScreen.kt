@@ -50,6 +50,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -89,6 +90,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -477,6 +479,7 @@ internal fun NowPlayingScreen(
     durationMs: Long,
     lyricsDurationMs: Long = durationMs,
     shuffleEnabled: Boolean,
+    smartShuffleEnabled: Boolean = false,
     repeatMode: Int,
     ambientBackdrop: Boolean,
     dynamicAccent: Boolean,
@@ -933,9 +936,11 @@ internal fun NowPlayingScreen(
                     },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val dismissInteraction = remember { MutableInteractionSource() }
                 IconButton(
                     onClick = onDismiss,
-                    modifier = Modifier.size(40.dp),
+                    interactionSource = dismissInteraction,
+                    modifier = Modifier.size(40.dp).sonoraPressScale(dismissInteraction),
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_sonora_chevron_down),
@@ -990,9 +995,11 @@ internal fun NowPlayingScreen(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     if (onOpenOutputPicker != null && outputDevice != null) {
+                        val outputInteraction = remember { MutableInteractionSource() }
                         Box(
                             modifier = Modifier
                                 .size(38.dp)
+                                .sonoraPressScale(outputInteraction)
                                 .clip(CircleShape)
                                 .background(if (outputOverrideActive) accentColor.copy(alpha = 0.14f) else Color.Transparent)
                                 .then(
@@ -1007,7 +1014,7 @@ internal fun NowPlayingScreen(
                                     },
                                 )
                                 .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
+                                    interactionSource = outputInteraction,
                                     indication = null,
                                     onClick = onOpenOutputPicker,
                                 ),
@@ -1022,9 +1029,11 @@ internal fun NowPlayingScreen(
                         }
                     }
 
+                    val sleepInteraction = remember { MutableInteractionSource() }
                     Box(
                         modifier = Modifier
                             .size(38.dp)
+                            .sonoraPressScale(sleepInteraction)
                             .clip(CircleShape)
                             .background(if (sleepTimerActive) accentColor.copy(alpha = 0.14f) else Color.Transparent)
                             .then(
@@ -1039,7 +1048,7 @@ internal fun NowPlayingScreen(
                                 },
                             )
                             .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
+                                interactionSource = sleepInteraction,
                                 indication = null,
                                 onClick = onOpenSleepTimer,
                             ),
@@ -1053,9 +1062,11 @@ internal fun NowPlayingScreen(
                         )
                     }
 
+                    val eqInteraction = remember { MutableInteractionSource() }
                     Box(
                         modifier = Modifier
                             .size(38.dp)
+                            .sonoraPressScale(eqInteraction)
                             .clip(CircleShape)
                             .background(if (eqEnabled) accentColor.copy(alpha = 0.14f) else Color.Transparent)
                             .then(
@@ -1070,7 +1081,7 @@ internal fun NowPlayingScreen(
                                 },
                             )
                             .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
+                                interactionSource = eqInteraction,
                                 indication = null,
                                 onClick = onOpenEqualizer,
                             ),
@@ -1085,12 +1096,14 @@ internal fun NowPlayingScreen(
                     }
 
                     if (onOpenTrackMenu != null) {
+                        val menuInteraction = remember { MutableInteractionSource() }
                         Box(
                             modifier = Modifier
                                 .size(38.dp)
+                                .sonoraPressScale(menuInteraction)
                                 .clip(CircleShape)
                                 .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
+                                    interactionSource = menuInteraction,
                                     indication = null,
                                     onClick = onOpenTrackMenu,
                                 ),
@@ -1307,11 +1320,13 @@ internal fun NowPlayingScreen(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         if (onToggleFavorite != null) {
+                                            val favInteraction = remember { MutableInteractionSource() }
                                             Box(
                                                 modifier = Modifier
                                                     .size(28.dp)
+                                                    .sonoraPressScale(favInteraction, pressedScale = 0.86f)
                                                     .clickable(
-                                                        interactionSource = remember { MutableInteractionSource() },
+                                                        interactionSource = favInteraction,
                                                         indication = null,
                                                         onClick = onToggleFavorite,
                                                     ),
@@ -1435,23 +1450,32 @@ internal fun NowPlayingScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
+                        val shuffleActive = shuffleEnabled || smartShuffleEnabled
+                        val shuffleInteraction = remember { MutableInteractionSource() }
                         val shuffleTint by animateColorAsState(
-                            targetValue = if (shuffleEnabled) accentColor else SonoraTextSecondary,
+                            targetValue = if (shuffleActive) accentColor else SonoraTextSecondary,
                             animationSpec = tween(durationMillis = 160),
                             label = "shuffleTint",
                         )
                         val shuffleDotProgress by animateFloatAsState(
-                            targetValue = if (shuffleEnabled) 1f else 0f,
+                            targetValue = if (shuffleActive) 1f else 0f,
                             animationSpec = tween(durationMillis = 160),
                             label = "shuffleDot",
                         )
                         IconButton(
                             onClick = onToggleShuffle,
-                            modifier = Modifier.size(44.dp).then(controlScaleModifier).then(secondaryControlFadeModifier),
+                            interactionSource = shuffleInteraction,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .then(controlScaleModifier)
+                                .sonoraPressScale(shuffleInteraction)
+                                .then(secondaryControlFadeModifier),
                         ) {
                             Box(modifier = Modifier.fillMaxSize()) {
                                 Icon(
-                                    painter = painterResource(R.drawable.ic_sonora_shuffle),
+                                    painter = painterResource(
+                                        if (smartShuffleEnabled) R.drawable.ic_sonora_smart_shuffle else R.drawable.ic_sonora_shuffle,
+                                    ),
                                     contentDescription = appStrings.shuffleMixDesc,
                                     tint = shuffleTint,
                                     modifier = Modifier
@@ -1476,8 +1500,24 @@ internal fun NowPlayingScreen(
                             }
                         }
 
+                        val prevInteraction = remember { MutableInteractionSource() }
+                        val prevPressed by prevInteraction.collectIsPressedAsState()
+                        val prevPressScale by animateFloatAsState(
+                            targetValue = if (prevPressed) 0.92f else 1f,
+                            animationSpec = if (prevPressed) {
+                                spring(dampingRatio = 1f, stiffness = 3948f)
+                            } else {
+                                spring(dampingRatio = 0.85f, stiffness = 632f)
+                            },
+                            label = "prevPressScale",
+                        )
+                        var prevClicks by remember { mutableIntStateOf(0) }
                         IconButton(
-                            onClick = onPrevious,
+                            onClick = {
+                                prevClicks += 1
+                                onPrevious()
+                            },
+                            interactionSource = prevInteraction,
                             modifier = Modifier
                                 .size(48.dp)
                                 .onGloballyPositioned { coords ->
@@ -1492,7 +1532,7 @@ internal fun NowPlayingScreen(
                                     val inv = 1f - p
                                     val mini = miniPlayerBounds
                                     val baseScale = 1f - 0.16f * panelProgress
-                                    val s = baseScale * (1f + inv * ((17f / 28f) - 1f))
+                                    val s = baseScale * (1f + inv * ((17f / 28f) - 1f)) * prevPressScale
                                     scaleX = s
                                     scaleY = s
                                     if (mini != null && prevRestX > 0f && prevRestY > 0f) {
@@ -1504,16 +1544,30 @@ internal fun NowPlayingScreen(
                                     alpha = if (mini != null) 1f - 0.10f * panelProgress else (1f - 0.10f * panelProgress) * ((p - 0.20f) / 0.50f).coerceIn(0f, 1f)
                                 },
                         ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_sonora_prev),
+                            BeltSkipIcon(
+                                resId = R.drawable.ic_sonora_prev,
                                 contentDescription = appStrings.previousTrackDesc,
                                 tint = SonoraTextPrimary,
+                                direction = -1f,
+                                clicks = prevClicks,
                                 modifier = Modifier.size(28.dp),
                             )
                         }
 
+                        val playInteraction = remember { MutableInteractionSource() }
+                        val playPressed by playInteraction.collectIsPressedAsState()
+                        val playPressScale by animateFloatAsState(
+                            targetValue = if (playPressed) 0.90f else 1f,
+                            animationSpec = if (playPressed) {
+                                spring(dampingRatio = 1f, stiffness = 3948f)
+                            } else {
+                                spring(dampingRatio = 0.85f, stiffness = 632f)
+                            },
+                            label = "playPressScale",
+                        )
                         IconButton(
                             onClick = onTogglePlayPause,
+                            interactionSource = playInteraction,
                             modifier = Modifier
                                 .size(56.dp)
                                 .onGloballyPositioned { coords ->
@@ -1528,7 +1582,7 @@ internal fun NowPlayingScreen(
                                     val inv = 1f - p
                                     val mini = miniPlayerBounds
                                     val baseScale = 1f - 0.16f * panelProgress
-                                    val s = baseScale * (1f + inv * ((18f / 30f) - 1f))
+                                    val s = baseScale * (1f + inv * ((18f / 30f) - 1f)) * playPressScale
                                     scaleX = s
                                     scaleY = s
                                     if (mini != null && playRestX > 0f && playRestY > 0f) {
@@ -1540,39 +1594,46 @@ internal fun NowPlayingScreen(
                                     alpha = if (mini != null) 1f - 0.10f * panelProgress else (1f - 0.10f * panelProgress) * ((p - 0.20f) / 0.50f).coerceIn(0f, 1f)
                                 },
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            AnimatedContent(
+                                targetState = isCoverExpanded,
+                                transitionSpec = {
+                                    (fadeIn(spring(dampingRatio = 1f, stiffness = 439f)) +
+                                        scaleIn(initialScale = 0.6f, animationSpec = spring(dampingRatio = 1f, stiffness = 439f))) togetherWith
+                                        (fadeOut(spring(dampingRatio = 1f, stiffness = 685f)) +
+                                            scaleOut(targetScale = 0.6f, animationSpec = spring(dampingRatio = 1f, stiffness = 685f)))
+                                },
+                                label = "playPauseGlyph",
+                            ) { showingPause ->
                                 Icon(
                                     painter = painterResource(
-                                        if (isCoverExpanded) R.drawable.ic_sonora_pause_outline else R.drawable.ic_sonora_play_outline,
+                                        if (showingPause) R.drawable.ic_sonora_pause_outline else R.drawable.ic_sonora_play_outline,
                                     ),
-                                    contentDescription = if (isCoverExpanded) appStrings.pauseAction else appStrings.playAction,
+                                    contentDescription = if (showingPause) appStrings.pauseAction else appStrings.playAction,
                                     tint = SonoraTextPrimary,
-                                    modifier = Modifier
-                                        .size(30.dp)
-                                        .graphicsLayer {
-                                            val p = effectiveExpandProgress()
-                                            alpha = ((p - 0.10f) / 0.25f).coerceIn(0f, 1f)
-                                        },
-                                )
-                                Icon(
-                                    painter = painterResource(
-                                        if (isCoverExpanded) R.drawable.ic_sonora_pause else R.drawable.ic_sonora_play,
-                                    ),
-                                    contentDescription = null,
-                                    tint = SonoraTextPrimary,
-                                    modifier = Modifier
-                                        .size(30.dp)
-                                        .graphicsLayer {
-                                            val p = effectiveExpandProgress()
-                                            alpha = ((0.35f - p) / 0.25f).coerceIn(0f, 1f)
-                                        },
+                                    modifier = Modifier.size(30.dp),
                                 )
                             }
                         }
 
+                        val nextInteraction = remember { MutableInteractionSource() }
+                        val nextPressed by nextInteraction.collectIsPressedAsState()
+                        val nextPressScale by animateFloatAsState(
+                            targetValue = if (nextPressed) 0.92f else 1f,
+                            animationSpec = if (nextPressed) {
+                                spring(dampingRatio = 1f, stiffness = 3948f)
+                            } else {
+                                spring(dampingRatio = 0.85f, stiffness = 632f)
+                            },
+                            label = "nextPressScale",
+                        )
+                        var nextClicks by remember { mutableIntStateOf(0) }
                         IconButton(
-                            onClick = onNext,
+                            onClick = {
+                                nextClicks += 1
+                                onNext()
+                            },
                             enabled = canSkipNext,
+                            interactionSource = nextInteraction,
                             modifier = Modifier
                                 .size(48.dp)
                                 .onGloballyPositioned { coords ->
@@ -1587,7 +1648,7 @@ internal fun NowPlayingScreen(
                                     val inv = 1f - p
                                     val mini = miniPlayerBounds
                                     val baseScale = 1f - 0.16f * panelProgress
-                                    val s = baseScale * (1f + inv * ((17f / 28f) - 1f))
+                                    val s = baseScale * (1f + inv * ((17f / 28f) - 1f)) * nextPressScale
                                     scaleX = s
                                     scaleY = s
                                     if (mini != null && nextRestX > 0f && nextRestY > 0f) {
@@ -1599,10 +1660,12 @@ internal fun NowPlayingScreen(
                                     alpha = if (mini != null) 1f - 0.10f * panelProgress else (1f - 0.10f * panelProgress) * ((p - 0.20f) / 0.50f).coerceIn(0f, 1f)
                                 },
                         ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_sonora_next),
+                            BeltSkipIcon(
+                                resId = R.drawable.ic_sonora_next,
                                 contentDescription = appStrings.nextTrackDesc,
                                 tint = if (canSkipNext) SonoraTextPrimary else SonoraTextMuted.copy(alpha = 0.4f),
+                                direction = 1f,
+                                clicks = nextClicks,
                                 modifier = Modifier.size(28.dp),
                             )
                         }
@@ -1618,9 +1681,15 @@ internal fun NowPlayingScreen(
                             animationSpec = tween(durationMillis = 160),
                             label = "repeatDot",
                         )
+                        val repeatInteraction = remember { MutableInteractionSource() }
                         IconButton(
                             onClick = onCycleRepeat,
-                            modifier = Modifier.size(44.dp).then(controlScaleModifier).then(secondaryControlFadeModifier),
+                            interactionSource = repeatInteraction,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .then(controlScaleModifier)
+                                .sonoraPressScale(repeatInteraction)
+                                .then(secondaryControlFadeModifier),
                         ) {
                             Box(modifier = Modifier.fillMaxSize()) {
                                 Icon(
@@ -2774,12 +2843,14 @@ private fun NowPlayingModePill(
                     animationSpec = tween(durationMillis = 180),
                     label = "modePillTint_${tab.name}",
                 )
+                val tabInteraction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
                         .size(width = itemWidth, height = itemHeight)
+                        .sonoraPressScale(tabInteraction, pressedScale = 0.92f)
                         .clip(RoundedCornerShape(9.dp))
                         .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
+                            interactionSource = tabInteraction,
                             indication = null,
                             onClick = { onSelectTab(tab) },
                         ),
@@ -3211,4 +3282,77 @@ private fun AmbientWavesBackdrop(
             }
         },
     )
+}
+
+// Mirrors desktop button.rs belt animation: each click slides the icon out while a copy enters behind it.
+@Composable
+private fun BeltSkipIcon(
+    resId: Int,
+    contentDescription: String?,
+    tint: Color,
+    direction: Float,
+    clicks: Int,
+    modifier: Modifier = Modifier,
+) {
+    val belt = remember { Animatable(0f) }
+    LaunchedEffect(clicks) {
+        if (clicks > 0) {
+            belt.animateTo(
+                targetValue = clicks.toFloat(),
+                animationSpec = spring(
+                    dampingRatio = 1f,
+                    stiffness = 246.7f, // desktop Springs::BELT = spring(0.4, 0.)
+                    visibilityThreshold = 0.005f,
+                ),
+            )
+        }
+    }
+    val travelDp = direction * 20f
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        // Read belt.value only in graphicsLayer so sliding causes zero recompositions per frame.
+        Icon(
+            painter = painterResource(resId),
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier
+                .matchParentSize()
+                .graphicsLayer {
+                    val at = belt.value
+                    val moved = (at - kotlin.math.floor(at)).coerceIn(0f, 1f)
+                    if (moved > 0.005f && moved < 0.995f) {
+                        val s = 0.6f + 0.4f * moved
+                        scaleX = s
+                        scaleY = s
+                        alpha = moved * moved
+                        translationX = (travelDp * (moved - 1f)).dp.toPx()
+                    } else {
+                        alpha = 0f
+                    }
+                },
+        )
+        Icon(
+            painter = painterResource(resId),
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier
+                .matchParentSize()
+                .graphicsLayer {
+                    val at = belt.value
+                    val moved = (at - kotlin.math.floor(at)).coerceIn(0f, 1f)
+                    if (moved > 0.005f && moved < 0.995f) {
+                        val left = 1f - moved
+                        val s = 0.6f + 0.4f * left
+                        scaleX = s
+                        scaleY = s
+                        alpha = left * left
+                        translationX = (travelDp * moved).dp.toPx()
+                    } else {
+                        scaleX = 1f
+                        scaleY = 1f
+                        alpha = 1f
+                        translationX = 0f
+                    }
+                },
+        )
+    }
 }

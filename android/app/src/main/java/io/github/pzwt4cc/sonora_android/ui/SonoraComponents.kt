@@ -30,6 +30,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -69,6 +71,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Slider
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.HorizontalDivider
@@ -92,6 +96,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.composed
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
@@ -109,6 +114,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
@@ -2186,9 +2192,11 @@ internal fun MiniPlayer(
                     }
                 }
 
+                val miniPrevInteraction = remember { MutableInteractionSource() }
                 IconButton(
                     onClick = onPrevious,
-                    modifier = Modifier.size(32.dp),
+                    interactionSource = miniPrevInteraction,
+                    modifier = Modifier.size(32.dp).sonoraPressScale(miniPrevInteraction, pressedScale = 0.94f),
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_sonora_prev),
@@ -2198,22 +2206,26 @@ internal fun MiniPlayer(
                     )
                 }
 
+                val miniPlayInteraction = remember { MutableInteractionSource() }
                 IconButton(
                     onClick = onTogglePlayPause,
-                    modifier = Modifier.size(34.dp),
+                    interactionSource = miniPlayInteraction,
+                    modifier = Modifier.size(34.dp).sonoraPressScale(miniPlayInteraction, pressedScale = 0.94f),
                 ) {
                     Icon(
-                        painter = painterResource(if (isPlaying) R.drawable.ic_sonora_pause else R.drawable.ic_sonora_play),
+                        painter = painterResource(if (isPlaying) R.drawable.ic_sonora_pause_outline else R.drawable.ic_sonora_play_outline),
                         contentDescription = if (isPlaying) LocalAppStrings.current.pauseAction else LocalAppStrings.current.playAction,
                         tint = SonoraTextPrimary,
                         modifier = Modifier.size(18.dp),
                     )
                 }
 
+                val miniNextInteraction = remember { MutableInteractionSource() }
                 IconButton(
                     onClick = onNext,
                     enabled = canSkipNext,
-                    modifier = Modifier.size(32.dp),
+                    interactionSource = miniNextInteraction,
+                    modifier = Modifier.size(32.dp).sonoraPressScale(miniNextInteraction, pressedScale = 0.94f),
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_sonora_next),
@@ -2896,4 +2908,130 @@ internal fun SonoraDialogButtonRow(
             }
         }
     }
+}
+
+/**
+ * Crisp, non-bouncy press scale feedback for transport and toolbar controls.
+ */
+internal fun Modifier.sonoraPressScale(
+    interactionSource: MutableInteractionSource,
+    pressedScale: Float = 0.92f,
+): Modifier = composed {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) pressedScale else 1f,
+        animationSpec = if (pressed) {
+            spring(dampingRatio = 1f, stiffness = 3948f) // desktop Springs::PRESS
+        } else {
+            spring(dampingRatio = 0.85f, stiffness = 632f) // desktop Springs::RELEASE
+        },
+        label = "sonoraPressScale",
+    )
+    this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
+/**
+ * Round-thumb slider matching desktop Sonora, with optional default detent tick and gentle snap.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SonoraSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    defaultValue: Float? = null,
+    snapThresholdFraction: Float = 0.025f,
+    onValueChangeFinished: (() -> Unit)? = null,
+    activeTrackColor: Color = SonoraPrimary,
+    inactiveTrackColor: Color = SonoraMuted,
+    thumbColor: Color = SonoraPrimary,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val thumbScale by animateFloatAsState(
+        targetValue = if (pressed) 1.12f else 1f,
+        animationSpec = tween(durationMillis = if (pressed) 65 else 110, easing = FastOutSlowInEasing),
+        label = "sonoraSliderThumbScale",
+    )
+    val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1e-6f)
+    val defaultFraction = defaultValue
+        ?.takeIf { it in valueRange }
+        ?.let { ((it - valueRange.start) / span).coerceIn(0f, 1f) }
+    val currentFraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
+
+    Slider(
+        value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+        onValueChange = { raw ->
+            val snapped = if (defaultValue != null && defaultValue in valueRange && abs(raw - defaultValue) <= span * snapThresholdFraction) {
+                defaultValue
+            } else {
+                raw
+            }
+            onValueChange(snapped)
+        },
+        onValueChangeFinished = onValueChangeFinished,
+        valueRange = valueRange,
+        interactionSource = interactionSource,
+        modifier = modifier,
+        thumb = {
+            Box(
+                modifier = Modifier
+                    .size(16.dp)
+                    .graphicsLayer {
+                        scaleX = thumbScale
+                        scaleY = thumbScale
+                    }
+                    .clip(CircleShape)
+                    .background(thumbColor),
+            )
+        },
+        track = {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(16.dp),
+            ) {
+                val centerY = size.height / 2f
+                val strokePx = 4.dp.toPx()
+                drawLine(
+                    color = inactiveTrackColor,
+                    start = Offset(0f, centerY),
+                    end = Offset(size.width, centerY),
+                    strokeWidth = strokePx,
+                    cap = StrokeCap.Round,
+                )
+                val anchorFraction = if (defaultFraction != null && defaultFraction > 0.05f && defaultFraction < 0.95f) {
+                    defaultFraction
+                } else {
+                    0f
+                }
+                val activeStartX = size.width * minOf(anchorFraction, currentFraction)
+                val activeEndX = size.width * maxOf(anchorFraction, currentFraction)
+                if (activeEndX > activeStartX) {
+                    drawLine(
+                        color = activeTrackColor,
+                        start = Offset(activeStartX, centerY),
+                        end = Offset(activeEndX, centerY),
+                        strokeWidth = strokePx,
+                        cap = StrokeCap.Round,
+                    )
+                }
+                if (defaultFraction != null) {
+                    val tickX = size.width * defaultFraction
+                    val tickHalfH = 5.dp.toPx()
+                    drawLine(
+                        color = SonoraTextSecondary.copy(alpha = 0.65f),
+                        start = Offset(tickX, centerY - tickHalfH),
+                        end = Offset(tickX, centerY + tickHalfH),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+        },
+    )
 }
