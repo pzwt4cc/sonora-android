@@ -139,7 +139,58 @@ pub(crate) fn write_secret_state(
     write_secret_with_key(conn, state_key, plaintext, key.as_ref())
 }
 
-pub(crate) fn migrate_plaintext_secrets_once(conn: &Connection) {
+pub(crate) fn seal_bytes(plaintext: &[u8]) -> Result<Vec<u8>, String> {
+    let text = std::str::from_utf8(plaintext).map_err(|_| "invalid UTF-8 payload".to_string())?;
+    let Some(key) = current_key() else {
+        return Ok(plaintext.to_vec());
+    };
+    seal_with_key(text, &key).map(String::into_bytes)
+}
+
+pub(crate) fn open_bytes(stored: &[u8]) -> Result<Vec<u8>, String> {
+    let text = std::str::from_utf8(stored).map_err(|_| "invalid UTF-8 payload".to_string())?;
+    let key = current_key();
+    let (plain, _) = open_with_key(text, key.as_ref())
+        .ok_or_else(|| "cannot decrypt secret payload".to_string())?;
+    Ok(plain.into_bytes())
+}
+
+fn migrate_plaintext_file_with_key(path: &std::path::Path, key: &[u8; 32]) {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return;
+    };
+    if raw.starts_with(ENC_PREFIX) {
+        return;
+    }
+    let Ok(sealed) = seal_with_key(&raw, key) else {
+        return;
+    };
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(parent);
+    let tmp = path.with_extension("json.tmp");
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600);
+    }
+    if let Ok(mut file) = opts.open(&tmp) {
+        use std::io::Write as _;
+        if file.write_all(sealed.as_bytes()).is_ok() && file.sync_all().is_ok() {
+            let _ = std::fs::rename(&tmp, path);
+        } else {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+}
+
+pub(crate) fn migrate_plaintext_secrets_once(
+    conn: &Connection,
+    extra_secret_files: &[std::path::PathBuf],
+) {
     let Some(key) = current_key() else {
         return;
     };
@@ -165,6 +216,9 @@ pub(crate) fn migrate_plaintext_secrets_once(conn: &Connection) {
         if !v.starts_with(ENC_PREFIX) {
             let _ = open_and_migrate_with_key(conn, &k, &v, Some(&key));
         }
+    }
+    for path in extra_secret_files {
+        migrate_plaintext_file_with_key(path, &key);
     }
 }
 
@@ -224,5 +278,36 @@ mod tests {
             open_and_migrate_with_key(&conn, "provider_session:apple", &raw_after, Some(&key))
                 .unwrap();
         assert_eq!(read_again, legacy);
+    }
+
+    #[test]
+    fn plaintext_secret_file_migrates_and_bytes_roundtrip() {
+        let dir = std::env::temp_dir().join(format!(
+            "sonora_secret_file_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("spotify_oauth.json");
+        let legacy = r#"{"refresh_token":"super-secret-oauth"}"#;
+        std::fs::write(&path, legacy).unwrap();
+
+        let key = [0x55u8; 32];
+        let wrong_key = [0x11u8; 32];
+        migrate_plaintext_file_with_key(&path, &key);
+
+        let on_disk = std::fs::read_to_string(&path).unwrap();
+        assert!(on_disk.starts_with(ENC_PREFIX));
+        assert!(!on_disk.contains("super-secret-oauth"));
+
+        let (plain, needs_migration) = open_with_key(&on_disk, Some(&key)).unwrap();
+        assert_eq!(plain, legacy);
+        assert!(!needs_migration);
+        assert!(open_with_key(&on_disk, Some(&wrong_key)).is_none());
+        assert!(open_with_key(&on_disk, None).is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

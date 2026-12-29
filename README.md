@@ -136,7 +136,7 @@ Sonora Android supports 8 online/self-hosted providers plus local device playbac
 | **Local audio (`Offline`)** | None (`MediaStore`)                                      | Plays files stored on your device without network access.                                                                               |
 
 > [!NOTE]
-> Playback quality and catalog access follow each service's own plan and regional rules. Saved provider sessions and scrobbling tokens are stored locally in `state.sqlite` and encrypted with AES-256-GCM using a key wrapped in **Android Keystore**.
+> Playback quality and catalog access follow each service's own plan and regional rules. Saved provider sessions, scrobbling tokens (`state.sqlite`), and Spotify OAuth credentials (`spotify_oauth.json`) are stored locally and encrypted with AES-256-GCM using a key wrapped in **Android Keystore**.
 
 ## Translations
 

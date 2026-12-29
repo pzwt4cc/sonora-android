@@ -66,7 +66,7 @@ pub(crate) fn open_database(data_dir: &str) -> Result<rusqlite::Connection, Stri
         }
     };
     let conn = db.open().map_err(|err| format!("{err:#}"))?;
-    secret_store::migrate_plaintext_secrets_once(&conn);
+    secret_store::migrate_plaintext_secrets_once(&conn, &[dir.join(spotify::OAUTH_FILE)]);
     Ok(conn)
 }
 
@@ -77,7 +77,14 @@ pub fn core_version() -> String {
 
 #[uniffi::export]
 pub fn set_storage_encryption_key(key: Vec<u8>) -> bool {
-    secret_store::set_key(&key)
+    let ok = secret_store::set_key(&key);
+    if ok {
+        spotifyapis::auth::set_storage_codec(
+            secret_store::seal_bytes,
+            secret_store::open_bytes,
+        );
+    }
+    ok
 }
 
 #[uniffi::export]
