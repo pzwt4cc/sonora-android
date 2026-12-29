@@ -2672,9 +2672,14 @@ private fun SonoraScrubber(
     onSeekCommit: () -> Unit,
 ) {
     val barThickness by animateDpAsState(
-        targetValue = if (isSeeking) 6.dp else 3.dp,
+        targetValue = if (isSeeking) 4.5.dp else 3.dp,
         animationSpec = tween(durationMillis = 140),
         label = "scrubberThickness",
+    )
+    val thumbProgress by animateFloatAsState(
+        targetValue = if (isSeeking) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 550f),
+        label = "scrubberThumb",
     )
     val trackEmpty = SonoraTextSecondary.copy(alpha = 0.28f)
 
@@ -2709,7 +2714,7 @@ private fun SonoraScrubber(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(8.dp),
+                .height(16.dp),
         ) {
             val h = barThickness.toPx()
             val y = (size.height - h) * 0.5f
@@ -2743,6 +2748,15 @@ private fun SonoraScrubber(
                     topLeft = Offset(0f, y),
                     size = Size(fillWidth, h),
                     cornerRadius = corner,
+                )
+            }
+            if (thumbProgress > 0.01f) {
+                val r = 6.dp.toPx() * thumbProgress
+                val cx = fillWidth.coerceIn(r, (size.width - r).coerceAtLeast(r))
+                drawCircle(
+                    color = accentColor,
+                    radius = r,
+                    center = Offset(cx, size.height * 0.5f),
                 )
             }
         }
