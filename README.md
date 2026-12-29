@@ -86,7 +86,7 @@
 
 ## Features
 
-- **Local & Streaming Sources**: Play local audio (`MediaStore`) or connect **YouTube Music**, **TIDAL**, **Deezer**, **Subsonic**, **Jellyfin**, and **Plex** via [`crates/sonora-ffi`](crates/sonora-ffi).
+- **Local & Streaming Sources**: Play local audio (`MediaStore`) or connect **YouTube Music**, **Spotify**, **TIDAL**, **Deezer**, **SoundCloud**, **Subsonic**, **Jellyfin**, and **Plex** via [`crates/sonora-ffi`](crates/sonora-ffi).
 - **Search & Pinning**: Filter by **Tracks**, **Albums**, **Artists**, and **Playlists**, open artist/album pages, and pin favorites to Home.
 - **Fullscreen Player & Lyrics**: Ambient cover backdrop, dynamic cover accents, smooth mini-player transitions (with swipe-down to close), queue controls, and synced LRCLIB lyrics.
 - **Native Playback**: Foreground `Media3` / `ExoPlayer` service, media notification controls, pause-on-disconnect, in-app GitHub updates, and 20 languages (including RTL).
@@ -119,32 +119,51 @@ source ./env.sh
 
 The generated APK will be at `android/app/build/outputs/apk/debug/app-debug.apk`.
 
+## Streaming Services & Sign-In
+
+Sonora Android supports 8 online/self-hosted providers plus local device playback:
+
+| Service                     | Sign-In Method                                           | Requirements & Notes                                                                                                                    |
+| --------------------------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| **YouTube Music**           | In-app WebView (+ channel switcher) or **Guest mode**    | Works in guest mode without signing in; Google account enables your library and playlists.                                              |
+| **Spotify**                 | Browser OAuth (`127.0.0.1:8989/login` callback)          | **Spotify Premium is required** for streaming. Streams Ogg Vorbis decrypted locally on the fly.                                         |
+| **TIDAL**                   | Device authorization code                                | Active TIDAL account/subscription required by TIDAL for full playback. Supports up to `HI_RES_LOSSLESS` / `LOSSLESS` depending on plan. |
+| **Deezer**                  | In-app WebView or manual `arl` cookie                    | Account/subscription required by Deezer for full tracks and quality tiers (`FLAC_24` / `FLAC` / `MP3_320` / `MP3_128`).                 |
+| **SoundCloud**              | In-app WebView or manual `oauth_token` / `Cookie` header | SoundCloud account required. Full playback depends on your account's SoundCloud plan and region.                                        |
+| **Subsonic**                | Server URL, username, and password                       | Works with Subsonic/Navidrome-compatible servers (token + salt auth). Supports music folder filtering.                                  |
+| **Jellyfin**                | Server URL, username, and password                       | Connects directly to your Jellyfin server.                                                                                              |
+| **Plex**                    | Browser PIN authorization                                | Links your Plex account to access your music libraries.                                                                                 |
+| **Local audio (`Offline`)** | None (`MediaStore`)                                      | Plays files stored on your device without network access.                                                                               |
+
+> [!NOTE]
+> Playback quality and catalog access follow each service's own plan and regional rules. Saved provider sessions and scrobbling tokens are stored locally in `state.sqlite` and encrypted with AES-256-GCM using a key wrapped in **Android Keystore**.
+
 ## Translations
 
-Core UI, streaming, appearance, scrobbling, equalizer, and widget strings (512 keys) are translated for all 20 shipped locales. Android-specific extra feature strings (`ExtraFeaturesStrings.kt`, 119 keys) are currently available in English and Russian only and fall back to English for other locales.
+Core UI, streaming, appearance, scrobbling, equalizer, and widget strings (512 keys: `AppStrings.kt` 211, `StreamingStrings.kt` 56, `AppearanceStrings.kt` 63, `ScrobbleAndLibraryStrings.kt` 92, `EqStrings.kt` 77, `res/values*/strings.xml` 13) are translated for all 20 shipped locales. Android-specific extra feature strings (`ExtraFeaturesStrings.kt`, 120 keys) are currently available in English and Russian only and fall back to English for other locales.
 
 | Language                       | Translated | Coverage |
 | ------------------------------ | ---------- | -------- |
-| English (`en-US`)              | 631/631    | 100%     |
-| Deutsch (`de`)                 | 512/631    | 81%      |
-| Español (`es`)                 | 512/631    | 81%      |
-| Català (`ca`)                  | 512/631    | 81%      |
-| Français (`fr`)                | 512/631    | 81%      |
-| Italiano (`it`)                | 512/631    | 81%      |
-| Bahasa Indonesia (`id`)        | 512/631    | 81%      |
-| 日本語 (`ja`)                  | 512/631    | 81%      |
-| 한국어 (`ko`)                  | 512/631    | 81%      |
-| Русский (`ru`)                 | 631/631    | 100%     |
-| Українська (`uk`)              | 512/631    | 81%      |
-| Polski (`pl`)                  | 512/631    | 81%      |
-| Čeština (`cs`)                 | 512/631    | 81%      |
-| Português (Brasil) (`pt-BR`)   | 512/631    | 81%      |
-| Português (Portugal) (`pt-PT`) | 512/631    | 81%      |
-| 简体中文 (`zh-CN`)             | 512/631    | 81%      |
-| Türkçe (`tr`)                  | 512/631    | 81%      |
-| Shqip (`sq`)                   | 512/631    | 81%      |
-| Tiếng Việt (`vi`)              | 512/631    | 81%      |
-| فارسی (`fa`)                   | 512/631    | 81%      |
+| English (`en-US`)              | 632/632    | 100%     |
+| Deutsch (`de`)                 | 512/632    | 81%      |
+| Español (`es`)                 | 512/632    | 81%      |
+| Català (`ca`)                  | 512/632    | 81%      |
+| Français (`fr`)                | 512/632    | 81%      |
+| Italiano (`it`)                | 512/632    | 81%      |
+| Bahasa Indonesia (`id`)        | 512/632    | 81%      |
+| 日本語 (`ja`)                  | 512/632    | 81%      |
+| 한국어 (`ko`)                  | 512/632    | 81%      |
+| Русский (`ru`)                 | 632/632    | 100%     |
+| Українська (`uk`)              | 512/632    | 81%      |
+| Polski (`pl`)                  | 512/632    | 81%      |
+| Čeština (`cs`)                 | 512/632    | 81%      |
+| Português (Brasil) (`pt-BR`)   | 512/632    | 81%      |
+| Português (Portugal) (`pt-PT`) | 512/632    | 81%      |
+| 简体中文 (`zh-CN`)             | 512/632    | 81%      |
+| Türkçe (`tr`)                  | 512/632    | 81%      |
+| Shqip (`sq`)                   | 512/632    | 81%      |
+| Tiếng Việt (`vi`)              | 512/632    | 81%      |
+| فارسی (`fa`)                   | 512/632    | 81%      |
 
 ## Upstream & Credits
 
