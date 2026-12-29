@@ -209,6 +209,7 @@ internal class SonoraAppState(
     var nowPlayingTab by mutableStateOf(NowPlayingTab.Artwork)
     var activeCoverTint by mutableStateOf<CoverTint?>(null)
     var miniPlayerArtBounds by mutableStateOf<Rect?>(null)
+    var miniPlayerBounds by mutableStateOf<Rect?>(null)
     var searchQuery by mutableStateOf("")
     var searchExpanded by mutableStateOf(false)
     var searchHistory by mutableStateOf<List<String>>(emptyList())
@@ -218,6 +219,7 @@ internal class SonoraAppState(
     var mainSection by mutableStateOf(MainSection.Home)
     var selectedTab by mutableStateOf(LibraryTab.Tracks)
     var detailStack by mutableStateOf<List<LibraryDetail>>(emptyList())
+    var returnToNowPlayingOnDetailBack by mutableStateOf(false)
     val activeDetail: LibraryDetail? get() = detailStack.lastOrNull()
 
     var playlists by mutableStateOf<List<PlaylistRecord>>(emptyList())

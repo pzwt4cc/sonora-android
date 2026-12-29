@@ -671,19 +671,19 @@ internal fun RemoteTrackActionsDialog(
                         thickness = 0.5.dp,
                         modifier = Modifier.padding(vertical = 2.dp),
                     )
+                    if (onViewDetails != null) {
+                        DialogActionRow(
+                            iconRes = R.drawable.ic_sonora_info,
+                            label = s5.trackDetails,
+                            onClick = onViewDetails,
+                        )
+                    }
                     if (onCopyLink != null) {
                         DialogActionRow(
                             iconRes = R.drawable.ic_sonora_link,
                             label = strings.copyLinkAction,
                             trailingChevron = true,
                             onClick = onCopyLink,
-                        )
-                    }
-                    if (onViewDetails != null) {
-                        DialogActionRow(
-                            iconRes = R.drawable.ic_sonora_info,
-                            label = s5.trackDetails,
-                            onClick = onViewDetails,
                         )
                     }
                 }

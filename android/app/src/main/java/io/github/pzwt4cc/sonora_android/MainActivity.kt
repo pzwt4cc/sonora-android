@@ -231,7 +231,7 @@ private fun SonoraLibraryScreen(
 
     LaunchedEffect(openNowPlayingNonce, state.nowPlaying != null) {
         if (openNowPlayingNonce != handledNowPlayingNonce && state.nowPlaying != null) {
-            state.showNowPlaying = true
+            state.openNowPlaying()
             handledNowPlayingNonce = openNowPlayingNonce
         }
     }

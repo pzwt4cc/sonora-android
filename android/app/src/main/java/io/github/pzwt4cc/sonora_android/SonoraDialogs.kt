@@ -248,7 +248,7 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
             },
             onViewDetails = {
                 state.remoteTrackForMenu = null
-                state.detailStack = state.detailStack + LibraryDetail.RemoteSong(remoteMenuTrack)
+                state.openTrackDetails(LibraryDetail.RemoteSong(remoteMenuTrack))
             },
             onCopyLink = {
                 val target = remoteMenuTrack
@@ -352,37 +352,18 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
                 )
             },
             confirmButton = {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(
-                        shape = SonoraButtonShape,
-                        onClick = { state.editingRemotePlaylist = null },
-                        modifier = Modifier.height(38.dp),
-                    ) {
-                        Text(strings.cancelAction, color = SonoraTextSecondary, fontSize = 13.sp)
-                    }
-                    TextButton(
-                        shape = SonoraButtonShape,
-                        enabled = valid,
-                        modifier = Modifier.height(38.dp),
-                        onClick = {
-                            val target = editingRemotePl
-                            val trimmed = newName.trim()
-                            state.editingRemotePlaylist = null
-                            state.renameRemotePlaylistAction(target, trimmed)
-                        },
-                    ) {
-                        Text(
-                            text = strings.saveAction,
-                            fontSize = 13.sp,
-                            color = if (valid) SonoraPrimary else SonoraTextMuted,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
+                SonoraDialogButtonRow(
+                    dismissLabel = strings.cancelAction,
+                    onDismiss = { state.editingRemotePlaylist = null },
+                    confirmLabel = strings.saveAction,
+                    confirmEnabled = valid,
+                    onConfirm = {
+                        val target = editingRemotePl
+                        val trimmed = newName.trim()
+                        state.editingRemotePlaylist = null
+                        state.renameRemotePlaylistAction(target, trimmed)
+                    },
+                )
             },
         )
     }
@@ -614,7 +595,7 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
             },
             onViewDetails = {
                 state.trackForPlaylistDialog = null
-                state.detailStack = state.detailStack + LibraryDetail.LocalSong(addTrack)
+                state.openTrackDetails(LibraryDetail.LocalSong(addTrack))
             },
             onCreateNewClick = {
                 state.pendingTrackForNewPlaylist = addTrack
@@ -710,77 +691,55 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
                 )
             },
             confirmButton = {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(
-                        shape = SonoraButtonShape,
-                        onClick = { state.pendingPlaylistDelete = null },
-                        modifier = Modifier.height(38.dp),
-                    ) {
-                        Text(
-                            text = strings.cancelAction,
-                            color = SonoraTextSecondary,
-                            fontSize = 13.sp,
-                        )
-                    }
-                    TextButton(
-                        shape = SonoraButtonShape,
-                        modifier = Modifier.height(38.dp),
-                        onClick = {
-                            state.pendingPlaylistDelete = null
-                            when (pendingDelete) {
-                                is PendingPlaylistDelete.Local -> {
-                                    val pl = pendingDelete.playlist
-                                    scope.launch {
-                                        val (ok, updatedPins) = withContext(Dispatchers.IO) {
-                                            val deleted = deletePlaylist(dataDir, pl.id)
-                                            val pins = if (deleted) {
-                                                PinnedPlaylistsStore.removeLocal(context, pl.id)
-                                            } else {
-                                                null
-                                            }
-                                            deleted to pins
+                SonoraDialogButtonRow(
+                    dismissLabel = strings.cancelAction,
+                    onDismiss = { state.pendingPlaylistDelete = null },
+                    confirmLabel = state.s5.deleteAction,
+                    confirmColor = SonoraDanger,
+                    onConfirm = {
+                        state.pendingPlaylistDelete = null
+                        when (pendingDelete) {
+                            is PendingPlaylistDelete.Local -> {
+                                val pl = pendingDelete.playlist
+                                scope.launch {
+                                    val (ok, updatedPins) = withContext(Dispatchers.IO) {
+                                        val deleted = deletePlaylist(dataDir, pl.id)
+                                        val pins = if (deleted) {
+                                            PinnedPlaylistsStore.removeLocal(context, pl.id)
+                                        } else {
+                                            null
                                         }
-                                        if (ok && updatedPins != null) {
-                                            state.pinnedLocalIds = updatedPins
-                                            state.detailStack = state.detailStack.filterNot {
-                                                it is LibraryDetail.Playlist && it.id == pl.id
-                                            }
-                                        }
-                                        state.refreshPlaylists()
+                                        deleted to pins
                                     }
-                                }
-                                is PendingPlaylistDelete.Smart -> {
-                                    val sm = pendingDelete.playlist
-                                    state.detailStack = state.detailStack.filterNot {
-                                        it is LibraryDetail.SmartPlaylist && it.id == sm.id
-                                    }
-                                    scope.launch {
-                                        state.smartPlaylists = withContext(Dispatchers.IO) {
-                                            SmartPlaylistsStore.delete(context, sm.id)
+                                    if (ok && updatedPins != null) {
+                                        state.pinnedLocalIds = updatedPins
+                                        state.detailStack = state.detailStack.filterNot {
+                                            it is LibraryDetail.Playlist && it.id == pl.id
                                         }
                                     }
-                                }
-                                is PendingPlaylistDelete.ServerSmart -> {
-                                    state.deleteServerSmartPlaylistAction(pendingDelete.playlist)
-                                }
-                                is PendingPlaylistDelete.Remote -> {
-                                    state.deleteRemotePlaylistAction(pendingDelete.playlist)
+                                    state.refreshPlaylists()
                                 }
                             }
-                        },
-                    ) {
-                        Text(
-                            text = state.s5.deleteAction,
-                            fontWeight = FontWeight.SemiBold,
-                            color = SonoraDanger,
-                            fontSize = 13.sp,
-                        )
-                    }
-                }
+                            is PendingPlaylistDelete.Smart -> {
+                                val sm = pendingDelete.playlist
+                                state.detailStack = state.detailStack.filterNot {
+                                    it is LibraryDetail.SmartPlaylist && it.id == sm.id
+                                }
+                                scope.launch {
+                                    state.smartPlaylists = withContext(Dispatchers.IO) {
+                                        SmartPlaylistsStore.delete(context, sm.id)
+                                    }
+                                }
+                            }
+                            is PendingPlaylistDelete.ServerSmart -> {
+                                state.deleteServerSmartPlaylistAction(pendingDelete.playlist)
+                            }
+                            is PendingPlaylistDelete.Remote -> {
+                                state.deleteRemotePlaylistAction(pendingDelete.playlist)
+                            }
+                        }
+                    },
+                )
             },
         )
     }

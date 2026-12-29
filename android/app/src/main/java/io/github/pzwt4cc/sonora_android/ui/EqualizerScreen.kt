@@ -2634,15 +2634,14 @@ private fun SoundPickerDialog(
                 }
             }
         },
-        dismissButton = {
-            TextButton(shape = SonoraButtonShape, onClick = onSaveAs) {
-                Text(text = eqStrings.saveAs, color = SonoraTextPrimary)
-            }
-        },
         confirmButton = {
-            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
-                Text(text = cancelLabel, color = SonoraTextSecondary)
-            }
+            SonoraDialogButtonRow(
+                dismissLabel = cancelLabel,
+                onDismiss = onDismiss,
+                confirmLabel = eqStrings.saveAs,
+                confirmColor = SonoraTextPrimary,
+                onConfirm = onSaveAs,
+            )
         },
     )
 }
@@ -2710,19 +2709,15 @@ private fun ProfileNameDialog(
                 }
             }
         },
-        dismissButton = {
-            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
-                Text(text = cancelLabel, color = SonoraTextSecondary)
-            }
-        },
         confirmButton = {
-            TextButton(
-                shape = SonoraButtonShape,
-                enabled = text.isNotBlank(),
-                onClick = { onConfirm(text) },
-            ) {
-                Text(text = confirmLabel, color = SonoraTextPrimary)
-            }
+            SonoraDialogButtonRow(
+                dismissLabel = cancelLabel,
+                onDismiss = onDismiss,
+                confirmLabel = confirmLabel,
+                confirmEnabled = text.isNotBlank(),
+                confirmColor = SonoraTextPrimary,
+                onConfirm = { onConfirm(text) },
+            )
         },
     )
 }
@@ -2849,15 +2844,14 @@ private fun NumberInputDialog(
                 }
             }
         },
-        dismissButton = {
-            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
-                Text(text = cancelLabel, color = SonoraTextSecondary)
-            }
-        },
         confirmButton = {
-            TextButton(shape = SonoraButtonShape, onClick = ::submit) {
-                Text(text = confirmLabel, color = SonoraTextPrimary)
-            }
+            SonoraDialogButtonRow(
+                dismissLabel = cancelLabel,
+                onDismiss = onDismiss,
+                confirmLabel = confirmLabel,
+                confirmColor = SonoraTextPrimary,
+                onConfirm = ::submit,
+            )
         },
     )
 }

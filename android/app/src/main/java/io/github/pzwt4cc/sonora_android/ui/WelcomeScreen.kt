@@ -545,21 +545,12 @@ internal fun YoutubeSignInChoiceDialog(
             )
         },
         confirmButton = {
-            TextButton(shape = SonoraButtonShape, onClick = onSignIn) {
-                Text(
-                    text = s5.youtubeSignInOption,
-                    color = SonoraPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(shape = SonoraButtonShape, onClick = onUseGuest) {
-                Text(
-                    text = s5.youtubeGuestOption,
-                    color = SonoraTextSecondary,
-                )
-            }
+            SonoraDialogButtonRow(
+                dismissLabel = s5.youtubeGuestOption,
+                onDismiss = onUseGuest,
+                confirmLabel = s5.youtubeSignInOption,
+                onConfirm = onSignIn,
+            )
         },
     )
 }

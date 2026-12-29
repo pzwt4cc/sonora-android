@@ -197,6 +197,9 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                 isCoverExpanded = state.playWhenReady,
                 positionMsProvider = { state.positionMsState.longValue },
                 durationMs = state.durationMs,
+                lyricsDurationMs = localTrack?.durationMs?.takeIf { it > 0L }
+                    ?: activeRemote?.durationMs?.toLong()?.takeIf { it > 0L }
+                    ?: state.durationMs,
                 shuffleEnabled = effectiveShuffle,
                 repeatMode = state.repeatMode,
                 ambientBackdrop = state.settings.ambientBackdrop,
@@ -222,6 +225,8 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                 isObscured = state.showEqualizer || state.showDownloadsManager || state.showRadioOverlay || state.showSettings || state.showPlayHistory || state.showAccountScreen || state.authTargetProvider != null || state.coverViewerModel != null,
                 expandProgressProvider = { state.playerExpandAnim.value },
                 miniArtBounds = state.miniPlayerArtBounds,
+                miniPlayerBounds = state.miniPlayerBounds,
+                miniPlayerIsIsland = state.settings.playerBarIsland,
                 activeTab = state.nowPlayingTab,
                 onActiveTabChange = { state.nowPlayingTab = it },
                 onDismiss = { state.showNowPlaying = false },
@@ -231,6 +236,7 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                 },
                 onPrevious = state::skipPreviousTrack,
                 onNext = state::skipNextTrack,
+                canSkipNext = state.canSkipNextTrack(),
                 onSeekTo = { targetMs ->
                     state.controller?.seekTo(targetMs)
                     state.positionMsState.longValue = targetMs
@@ -430,17 +436,10 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                 } else {
                     null
                 },
-                onViewTrackDetails = if (!isRadio && (activeRemote != null || localTrack != null)) {
-                    {
-                        state.showNowPlaying = false
-                        if (activeRemote != null) {
-                            state.detailStack = state.detailStack + LibraryDetail.RemoteSong(activeRemote)
-                        } else if (localTrack != null) {
-                            state.detailStack = state.detailStack + LibraryDetail.LocalSong(localTrack)
-                        }
-                    }
-                } else {
-                    null
+                onOpenTrackMenu = when {
+                    !isRadio && activeRemote != null -> ({ state.remoteTrackForMenu = activeRemote })
+                    !isRadio && localTrack != null -> ({ state.trackForPlaylistDialog = localTrack })
+                    else -> null
                 },
             )
         }

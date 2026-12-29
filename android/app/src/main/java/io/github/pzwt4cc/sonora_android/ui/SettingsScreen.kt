@@ -57,7 +57,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -77,7 +76,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
@@ -1947,26 +1945,18 @@ internal fun SettingsScreen(
                 )
             },
             confirmButton = {
-                TextButton(
-                    shape = SonoraButtonShape,
-                    onClick = {
+                SonoraDialogButtonRow(
+                    dismissLabel = strings.cancelAction,
+                    onDismiss = { confirmRemoveDownloads = false },
+                    confirmLabel = s2.confirmContinue,
+                    confirmColor = SonoraDanger,
+                    onConfirm = {
                         confirmRemoveDownloads = false
                         onRemoveAllDownloads()
                         downloadsUsedBytes = 0L
                         usageRefreshNonce++
                     },
-                ) {
-                    Text(
-                        text = s2.confirmContinue,
-                        fontWeight = FontWeight.SemiBold,
-                        color = SonoraDanger,
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(shape = SonoraButtonShape, onClick = { confirmRemoveDownloads = false }) {
-                    Text(strings.cancelAction, color = SonoraTextSecondary)
-                }
+                )
             },
         )
     }
@@ -2077,9 +2067,7 @@ private fun LanguagePickerSheet(
         onDismiss = onDismiss,
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding(),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Surface(
@@ -2088,12 +2076,12 @@ private fun LanguagePickerSheet(
                 border = BorderStroke(1.dp, SonoraBorder),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 46.dp),
+                    .height(48.dp),
             ) {
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -2128,7 +2116,7 @@ private fun LanguagePickerSheet(
                     if (query.isNotEmpty()) {
                         IconButton(
                             onClick = { query = "" },
-                            modifier = Modifier.size(32.dp),
+                            modifier = Modifier.size(28.dp),
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_sonora_close),
@@ -2141,26 +2129,29 @@ private fun LanguagePickerSheet(
                 }
             }
 
-            if (filteredEntries.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 28.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = strings.languageNoneFound,
-                        fontSize = 14.sp,
-                        color = SonoraTextSecondary,
-                    )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 420.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(360.dp),
+            ) {
+                if (filteredEntries.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = 24.dp),
+                        contentAlignment = Alignment.TopCenter,
+                    ) {
+                        Text(
+                            text = strings.languageNoneFound,
+                            fontSize = 14.sp,
+                            color = SonoraTextSecondary,
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                     items(filteredEntries, key = { it.id }) { lang ->
                         val isSelected = lang == selectedLanguage
                         val label = if (lang == AppLanguage.System) {
@@ -2197,6 +2188,7 @@ private fun LanguagePickerSheet(
                         }
                     }
                 }
+                }
             }
         }
     }
@@ -2215,9 +2207,7 @@ private fun SettingsPickerSheet(
         sheetState = sheetState,
         containerColor = SonoraPopover,
         contentColor = SonoraTextPrimary,
-        dragHandle = {
-            BottomSheetDefaults.DragHandle(color = SonoraTextMuted.copy(alpha = 0.45f))
-        },
+        dragHandle = null,
     ) {
         Column(
             modifier = Modifier
@@ -2227,6 +2217,19 @@ private fun SettingsPickerSheet(
                 .padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp, bottom = 2.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 36.dp, height = 4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(SonoraTextMuted.copy(alpha = 0.45f)),
+                )
+            }
             Text(
                 text = title,
                 fontSize = 18.sp,
@@ -2402,6 +2405,7 @@ internal fun SettingsActionRow(
                 .clip(RoundedCornerShape(8.dp))
                 .background(SonoraSurface)
                 .border(1.dp, SonoraBorder, RoundedCornerShape(8.dp))
+                .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center,
         ) {

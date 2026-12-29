@@ -14,9 +14,16 @@ import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -849,14 +856,30 @@ internal fun SonoraAppEffects(
         }
     }
 
-    LaunchedEffect(state.controller, state.isPlaying) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isLifecycleStarted by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            isLifecycleStarted = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val hasSponsorSkip = state.validSponsorSegments.isNotEmpty()
+    LaunchedEffect(state.controller, state.isPlaying, isLifecycleStarted, hasSponsorSkip) {
         val mc = state.controller ?: return@LaunchedEffect
         state.positionMsState.longValue = mc.currentPosition.coerceAtLeast(0L)
         state.durationMs = mc.duration.takeIf { it > 0L }
             ?: mc.currentMediaItem?.mediaMetadata?.durationMs?.takeIf { it > 0L }
             ?: 0L
+        if (!state.isPlaying) return@LaunchedEffect
+        if (!isLifecycleStarted && !hasSponsorSkip) return@LaunchedEffect
+        val pollMs = if (isLifecycleStarted) 250L else 500L
         while (state.isPlaying) {
-            delay(250L)
+            delay(pollMs)
             state.positionMsState.longValue = mc.currentPosition.coerceAtLeast(0L)
             state.durationMs = mc.duration.takeIf { it > 0L }
                 ?: mc.currentMediaItem?.mediaMetadata?.durationMs?.takeIf { it > 0L }
@@ -1241,7 +1264,7 @@ internal fun SonoraAppEffects(
             !state.showAccountScreen &&
             state.authTargetProvider == null,
     ) {
-        state.detailStack = state.detailStack.dropLast(1)
+        state.popDetailBack()
     }
 
     BackHandler(
@@ -1280,7 +1303,7 @@ internal fun SonoraAppEffects(
             targetValue = target,
             animationSpec = spring(
                 dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = 340f,
+                stiffness = if (target == 0f) 520f else 360f,
                 visibilityThreshold = 0.0005f,
             ),
         )

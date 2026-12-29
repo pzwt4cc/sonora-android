@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.pzwt4cc.sonora_android.i18n.AppStrings
 import io.github.pzwt4cc.sonora_android.i18n.Stage4Strings
+import io.github.pzwt4cc.sonora_android.i18n.stage5StringsFor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -114,6 +115,12 @@ internal fun ScrobblingSection(
         }
     }
 
+    val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
     SettingsGroup(title = s4.scrobblingGroup) {
         if (services.isEmpty()) {
             listOf("lastfm", "librefm", "listenbrainz", "maloja", "tealfm").forEachIndexed { idx, id ->
@@ -160,7 +167,7 @@ internal fun ScrobblingSection(
         }
     }
 
-    val providerSlugs = remember {
+    val providerSlugs = remember(strings.providerOfflineLabel) {
         listOf(
             "local" to strings.providerOfflineLabel,
             "youtube" to "YouTube Music",
@@ -173,7 +180,7 @@ internal fun ScrobblingSection(
         )
     }
 
-    SettingsGroup(title = s4.scrobblingGroup) {
+    SettingsGroup(title = s5.scrobbleSourcesGroup) {
         providerSlugs.forEachIndexed { idx, (slug, name) ->
             if (idx > 0) SettingsDivider()
             val allowed = slug !in scrobbleProvidersDisabled
@@ -186,6 +193,7 @@ internal fun ScrobblingSection(
                 },
             )
         }
+    }
     }
 
     val targetId = connectingServiceId
@@ -601,10 +609,14 @@ private fun ScrobbleConnectDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                shape = SonoraButtonShape,
-                enabled = !isBusy,
-                onClick = {
+            SonoraDialogButtonRow(
+                dismissLabel = cancelLabel,
+                onDismiss = onDismiss,
+                dismissEnabled = !isBusy,
+                confirmLabel = s4.scrobbleConnect,
+                confirmEnabled = !isBusy,
+                confirmFilled = true,
+                onConfirm = {
                     isBusy = true
                     errorMsg = null
                     scope.launch {
@@ -657,25 +669,7 @@ private fun ScrobbleConnectDialog(
                         }
                     }
                 },
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = SonoraPrimary,
-                ) {
-                    Text(
-                        text = s4.scrobbleConnect,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = SonoraOnPrimary,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    )
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(shape = SonoraButtonShape, enabled = !isBusy, onClick = onDismiss) {
-                Text(cancelLabel, color = SonoraTextSecondary)
-            }
+            )
         },
     )
 }

@@ -396,10 +396,12 @@ private fun RadioStationEditorDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                shape = SonoraButtonShape,
-                enabled = name.isNotBlank() && validUrl,
-                onClick = {
+            SonoraDialogButtonRow(
+                dismissLabel = strings.cancelAction,
+                onDismiss = onDismiss,
+                confirmLabel = s4.saveAction,
+                confirmEnabled = name.isNotBlank() && validUrl,
+                onConfirm = {
                     onSave(
                         name.trim(),
                         streamUrl.trim(),
@@ -407,14 +409,7 @@ private fun RadioStationEditorDialog(
                         saveToServer,
                     )
                 },
-            ) {
-                Text(s4.saveAction, color = if (name.isNotBlank() && validUrl) SonoraPrimary else SonoraTextMuted)
-            }
-        },
-        dismissButton = {
-            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
-                Text(strings.cancelAction, color = SonoraTextSecondary)
-            }
+            )
         },
     )
 }
@@ -523,10 +518,12 @@ internal fun SubsonicMusicFoldersDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                shape = SonoraButtonShape,
-                enabled = !loading && !saving && error == null,
-                onClick = {
+            SonoraDialogButtonRow(
+                dismissLabel = strings.cancelAction,
+                onDismiss = onDismiss,
+                confirmLabel = s4.saveAction,
+                confirmEnabled = !loading && !saving && error == null,
+                onConfirm = {
                     saving = true
                     scope.launch {
                         withContext(Dispatchers.IO) {
@@ -537,14 +534,7 @@ internal fun SubsonicMusicFoldersDialog(
                         onDismiss()
                     }
                 },
-            ) {
-                Text(s4.saveAction, color = SonoraPrimary)
-            }
-        },
-        dismissButton = {
-            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
-                Text(strings.cancelAction, color = SonoraTextSecondary)
-            }
+            )
         },
     )
 }
@@ -886,35 +876,55 @@ internal fun AppLogsDialog(
             }
         },
         confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(
-                    shape = SonoraButtonShape,
-                    enabled = reportText != null,
-                    onClick = {
-                        val content = reportText ?: return@TextButton
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        cm?.setPrimaryClip(ClipData.newPlainText("Sonora Logs", content))
-                        Toast.makeText(context, s5.logsCopied, Toast.LENGTH_SHORT).show()
-                    },
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(s5.copyLogsAction, color = SonoraPrimary)
+                    TextButton(
+                        shape = SonoraButtonShape,
+                        enabled = reportText != null,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            val content = reportText ?: return@TextButton
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("Sonora Logs", content))
+                            Toast.makeText(context, s5.logsCopied, Toast.LENGTH_SHORT).show()
+                        },
+                    ) {
+                        Text(
+                            text = s5.copyLogsAction,
+                            color = if (reportText != null) SonoraPrimary else SonoraTextMuted,
+                            maxLines = 1,
+                        )
+                    }
+                    TextButton(
+                        shape = SonoraButtonShape,
+                        enabled = reportText != null,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            scope.launch(Dispatchers.IO) {
+                                AppLogger.shareBugReport(context, appVersion)
+                            }
+                        },
+                    ) {
+                        Text(
+                            text = s5.exportLogsAction,
+                            color = if (reportText != null) SonoraPrimary else SonoraTextMuted,
+                            maxLines = 1,
+                        )
+                    }
                 }
                 TextButton(
                     shape = SonoraButtonShape,
-                    enabled = reportText != null,
-                    onClick = {
-                        scope.launch(Dispatchers.IO) {
-                            AppLogger.shareBugReport(context, appVersion)
-                        }
-                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = onDismiss,
                 ) {
-                    Text(s5.exportLogsAction, color = SonoraPrimary)
+                    Text(s5.closeAction, color = SonoraTextSecondary, maxLines = 1)
                 }
-            }
-        },
-        dismissButton = {
-            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
-                Text(s5.closeAction, color = SonoraTextSecondary)
             }
         },
     )

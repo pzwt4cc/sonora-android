@@ -114,6 +114,12 @@ internal data class Stage5Strings(
     val errorBadRequest: String,
     val errorRateLimited: String,
     val errorServerUnavailable: String,
+    val scrobbleSourcesGroup: String,
+    val moreOptionsDesc: String,
+    val unknownTitle: String,
+    val channelMono: String,
+    val channelStereo: String,
+    val channelsCount: (Int) -> String,
 )
 
 private val Stage5En = Stage5Strings(
@@ -230,6 +236,12 @@ private val Stage5En = Stage5Strings(
     errorBadRequest = "Service rejected the request. Please try again.",
     errorRateLimited = "Too many requests. Wait a moment and try again.",
     errorServerUnavailable = "Service is temporarily unavailable. Try again later.",
+    scrobbleSourcesGroup = "Scrobble sources",
+    moreOptionsDesc = "More options",
+    unknownTitle = "Unknown Title",
+    channelMono = "Mono (1)",
+    channelStereo = "Stereo (2)",
+    channelsCount = { n -> "${n}ch" },
 )
 
 private val Stage5Ru = Stage5Strings(
@@ -346,6 +358,12 @@ private val Stage5Ru = Stage5Strings(
     errorBadRequest = "Сервис отклонил запрос. Попробуйте ещё раз.",
     errorRateLimited = "Слишком много запросов. Подождите немного и попробуйте снова.",
     errorServerUnavailable = "Сервис временно недоступен. Попробуйте позже.",
+    scrobbleSourcesGroup = "Источники скробблинга",
+    moreOptionsDesc = "Ещё",
+    unknownTitle = "Без названия",
+    channelMono = "Моно (1)",
+    channelStereo = "Стерео (2)",
+    channelsCount = { n -> "$n кан." },
 )
 
 internal fun stage5StringsFor(localeTag: String): Stage5Strings =

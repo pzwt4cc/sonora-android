@@ -142,7 +142,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                 lyricsProviderOrder = state.settings.lyricsProviderOrder,
                 enabledLyricsProviders = state.settings.enabledLyricsProviders,
                 bottomPadding = listBottomPadding,
-                onBack = { state.detailStack = state.detailStack.dropLast(1) },
+                onBack = state::popDetailBack,
                 onCoverClick = { model -> state.coverViewerModel = model },
                 onPlay = { state.playQueue(listOf(resolvedLocal), 0, toggleIfCurrent = true) },
                 onPlayNext = { state.playNextLocal(resolvedLocal) },
@@ -177,7 +177,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                 lyricsProviderOrder = state.settings.lyricsProviderOrder,
                 enabledLyricsProviders = state.settings.enabledLyricsProviders,
                 bottomPadding = listBottomPadding,
-                onBack = { state.detailStack = state.detailStack.dropLast(1) },
+                onBack = state::popDetailBack,
                 onCoverClick = { model -> state.coverViewerModel = model },
                 onPlay = { state.playRemoteTrack(listOf(detailRemoteSong), 0, toggleIfCurrent = true) },
                 onPlayNext = { state.playNextRemote(detailRemoteSong) },
@@ -1552,7 +1552,12 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                                 state.miniPlayerArtBounds = bounds
                             }
                         },
-                        onOpenNowPlaying = { state.showNowPlaying = true },
+                        onContainerBoundsChanged = { bounds ->
+                            if (bounds.width > 1f && bounds.height > 1f) {
+                                state.miniPlayerBounds = bounds
+                            }
+                        },
+                        onOpenNowPlaying = state::openNowPlaying,
                         onDismiss = state::dismissActiveTrack,
                         onPrevious = state::skipPreviousTrack,
                         onTogglePlayPause = {
@@ -1560,6 +1565,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                             if (mc.playWhenReady) mc.pause() else mc.play()
                         },
                         onNext = state::skipNextTrack,
+                        canSkipNext = state.canSkipNextTrack(),
                     )
                 }
             }
@@ -1569,6 +1575,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                     onSelectSection = { section ->
                         if (section != state.mainSection || state.detailStack.isNotEmpty() || state.searchQuery.isNotEmpty() || state.searchExpanded) {
                             state.mainSection = section
+                            state.returnToNowPlayingOnDetailBack = false
                             state.detailStack = emptyList()
                             state.searchQuery = ""
                             state.searchExpanded = false
