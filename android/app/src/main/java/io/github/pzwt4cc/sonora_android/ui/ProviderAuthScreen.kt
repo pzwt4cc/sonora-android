@@ -18,6 +18,7 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -1146,6 +1147,7 @@ private fun YoutubeChannelPickerDialog(
         titleContentColor = SonoraTextPrimary,
         textContentColor = SonoraTextSecondary,
         shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         title = {
             Text(
                 text = strings.chooseChannelTitle,
@@ -1200,10 +1202,14 @@ private fun YoutubeChannelPickerDialog(
                 }
             }
         },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
-                Text(strings.cancelAction, color = SonoraTextSecondary)
+        confirmButton = {
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
+                    Text(strings.cancelAction, color = SonoraTextSecondary)
+                }
             }
         },
     )

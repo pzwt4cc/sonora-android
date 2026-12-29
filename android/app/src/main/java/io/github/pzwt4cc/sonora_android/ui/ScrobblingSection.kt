@@ -357,6 +357,8 @@ private fun ScrobbleConnectDialog(
         AlertDialog(
             onDismissRequest = { if (!completingToken) onDismiss() },
             containerColor = SonoraPopover,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
             title = {
                 Text(
                     text = s4.formatScrobbleTitle(serviceName),
@@ -453,10 +455,14 @@ private fun ScrobbleConnectDialog(
                     )
                 }
             },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
-                    Text(cancelLabel, color = SonoraTextSecondary)
+            confirmButton = {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
+                        Text(cancelLabel, color = SonoraTextSecondary)
+                    }
                 }
             },
         )
@@ -469,6 +475,7 @@ private fun ScrobbleConnectDialog(
         titleContentColor = SonoraTextPrimary,
         textContentColor = SonoraTextSecondary,
         shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         title = {
             Text(
                 text = s4.formatScrobbleTitle(serviceName),

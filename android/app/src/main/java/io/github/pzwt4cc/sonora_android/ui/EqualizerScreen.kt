@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -109,6 +110,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -452,74 +454,49 @@ internal fun EqualizerScreen(
                                 .padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            Surface(
+                                shape = RoundedCornerShape(9.dp),
+                                color = SonoraSurface,
+                                border = BorderStroke(1.dp, SonoraBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .clickable { showSoundPicker = true },
                             ) {
-                                Surface(
-                                    shape = RoundedCornerShape(9.dp),
-                                    color = SonoraSurface,
-                                    border = BorderStroke(1.dp, SonoraBorder),
+                                Row(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(9.dp))
-                                        .clickable { showSoundPicker = true },
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    Row(
+                                    MiniCurveSketch(
+                                        points = current.responsePoints,
+                                        enabled = current.enabled,
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        MiniCurveSketch(
-                                            points = current.responsePoints,
-                                            enabled = current.enabled,
-                                            modifier = Modifier
-                                                .width(38.dp)
-                                                .height(18.dp),
+                                            .width(38.dp)
+                                            .height(18.dp),
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = eqStrings.sound,
+                                            fontSize = 11.sp,
+                                            color = SonoraTextMuted,
                                         )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = eqStrings.sound,
-                                                fontSize = 11.sp,
-                                                color = SonoraTextMuted,
-                                            )
-                                            Text(
-                                                text = soundLabel,
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = SonoraTextPrimary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_sonora_chevron_down_sm),
-                                            contentDescription = null,
-                                            tint = SonoraTextSecondary,
-                                            modifier = Modifier.size(16.dp),
+                                        Text(
+                                            text = soundLabel,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = SonoraTextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                }
-
-                                Surface(
-                                    shape = RoundedCornerShape(9.dp),
-                                    color = SonoraSurface,
-                                    border = BorderStroke(1.dp, SonoraBorder),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(9.dp))
-                                        .clickable { profileDialog = ProfileDialogMode.SaveAs },
-                                ) {
-                                    Text(
-                                        text = eqStrings.saveAs,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = SonoraTextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 14.dp),
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_sonora_chevron_down_sm),
+                                        contentDescription = null,
+                                        tint = SonoraTextSecondary,
+                                        modifier = Modifier.size(16.dp),
                                     )
                                 }
                             }
@@ -545,6 +522,33 @@ internal fun EqualizerScreen(
                                     onClick = { runAsync { eqSetAdvanced(dataDir, true) } },
                                     modifier = Modifier.weight(1f),
                                 )
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(9.dp),
+                                color = SonoraSurface,
+                                border = BorderStroke(1.dp, SonoraBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .clickable { profileDialog = ProfileDialogMode.SaveAs },
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 42.dp)
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = eqStrings.saveAs,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = SonoraTextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }
@@ -991,7 +995,6 @@ internal fun EqualizerScreen(
             state = current,
             presets = presets,
             eqStrings = eqStrings,
-            cancelLabel = appStrings.cancelAction,
             onSelectPreset = { id ->
                 showSoundPicker = false
                 selectedNodeIndex = null
@@ -1008,10 +1011,6 @@ internal fun EqualizerScreen(
             },
             onDeleteProfile = { index ->
                 runAsync { eqDeleteProfile(dataDir, index.toUInt()) }
-            },
-            onSaveAs = {
-                showSoundPicker = false
-                profileDialog = ProfileDialogMode.SaveAs
             },
             onDismiss = { showSoundPicker = false },
         )
@@ -1040,7 +1039,6 @@ internal fun EqualizerScreen(
         FilterKindDialog(
             selectedKindId = targetFilter.kindId,
             eqStrings = eqStrings,
-            cancelLabel = appStrings.cancelAction,
             onSelectKind = { newKindId ->
                 kindPickerFilterIndex = null
                 scope.launch {
@@ -1151,7 +1149,6 @@ internal fun EqualizerScreen(
             connectedDevices = connectedRouteDevices,
             selected = selectedRuleDevice,
             eqStrings = eqStrings,
-            cancelLabel = appStrings.cancelAction,
             onSelect = { choice ->
                 selectedRuleDevice = choice
                 showRuleDevicePicker = false
@@ -1166,7 +1163,6 @@ internal fun EqualizerScreen(
             presets = presets,
             selected = selectedRuleSound,
             eqStrings = eqStrings,
-            cancelLabel = appStrings.cancelAction,
             onSelect = { choice ->
                 selectedRuleSound = choice
                 showRuleSoundPicker = false
@@ -2490,34 +2486,63 @@ private fun SignalPathStrip(
 }
 
 @Composable
+private fun EqPickerDialog(
+    title: String,
+    onDismiss: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = SonoraPopover,
+            border = BorderStroke(1.dp, SonoraPopupBorderColor),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = title,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = SonoraTextPrimary,
+                )
+                content()
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
+                        Text(
+                            text = LocalAppStrings.current.cancelAction,
+                            color = SonoraTextSecondary,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SoundPickerDialog(
     state: EqStateSnapshot,
     presets: List<EqPresetItem>,
     eqStrings: EqStrings,
-    cancelLabel: String,
     onSelectPreset: (String) -> Unit,
     onSelectProfile: (Int) -> Unit,
     onRenameProfile: (Int, String) -> Unit,
     onDeleteProfile: (Int) -> Unit,
-    onSaveAs: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = SonoraPopover,
-        title = {
-            Text(
-                text = eqStrings.sound,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = SonoraTextPrimary,
-            )
-        },
-        text = {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 380.dp),
+    EqPickerDialog(title = eqStrings.sound, onDismiss = onDismiss) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 440.dp),
                 contentPadding = PaddingValues(vertical = 2.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -2632,18 +2657,8 @@ private fun SoundPickerDialog(
                         }
                     }
                 }
-            }
-        },
-        confirmButton = {
-            SonoraDialogButtonRow(
-                dismissLabel = cancelLabel,
-                onDismiss = onDismiss,
-                confirmLabel = eqStrings.saveAs,
-                confirmColor = SonoraTextPrimary,
-                onConfirm = onSaveAs,
-            )
-        },
-    )
+                }
+    }
 }
 
 @Composable
@@ -2666,6 +2681,8 @@ private fun ProfileNameDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         title = {
             Text(
                 text = when (mode) {
@@ -2726,26 +2743,14 @@ private fun ProfileNameDialog(
 private fun FilterKindDialog(
     selectedKindId: String,
     eqStrings: EqStrings,
-    cancelLabel: String,
     onSelectKind: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = SonoraPopover,
-        title = {
-            Text(
-                text = eqStrings.filters,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = SonoraTextPrimary,
-            )
-        },
-        text = {
+    EqPickerDialog(title = eqStrings.filters, onDismiss = onDismiss) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 360.dp)
+                    .heightIn(max = 440.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -2770,13 +2775,7 @@ private fun FilterKindDialog(
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
-                Text(text = cancelLabel, color = SonoraTextSecondary)
-            }
-        },
-    )
+    }
 }
 
 @Composable
@@ -2810,6 +2809,8 @@ private fun NumberInputDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         title = {
             Text(
                 text = "$title ($unit)",
@@ -3341,7 +3342,6 @@ private fun RuleDevicePickerDialog(
     connectedDevices: List<AudioRouteDevice>,
     selected: RuleDeviceChoice?,
     eqStrings: EqStrings,
-    cancelLabel: String,
     onSelect: (RuleDeviceChoice) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -3395,22 +3395,11 @@ private fun RuleDevicePickerDialog(
         list
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = SonoraPopover,
-        title = {
-            Text(
-                text = eqStrings.ruleDevice,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = SonoraTextPrimary,
-            )
-        },
-        text = {
+    EqPickerDialog(title = eqStrings.ruleDevice, onDismiss = onDismiss) {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 360.dp),
+                    .heightIn(max = 440.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 items(entries, key = { it.choice.deviceId ?: "__other__" }) { entry ->
@@ -3450,13 +3439,7 @@ private fun RuleDevicePickerDialog(
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
-                Text(text = cancelLabel, color = SonoraTextSecondary)
-            }
-        },
-    )
+    }
 }
 
 @Composable
@@ -3465,26 +3448,14 @@ private fun RuleSoundPickerDialog(
     presets: List<EqPresetItem>,
     selected: RuleSoundChoice?,
     eqStrings: EqStrings,
-    cancelLabel: String,
     onSelect: (RuleSoundChoice) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = SonoraPopover,
-        title = {
-            Text(
-                text = eqStrings.sound,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = SonoraTextPrimary,
-            )
-        },
-        text = {
+    EqPickerDialog(title = eqStrings.sound, onDismiss = onDismiss) {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 360.dp),
+                    .heightIn(max = 440.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 items(state.profiles, key = { "rule-prof-${it.index}" }) { profile ->
@@ -3587,11 +3558,5 @@ private fun RuleSoundPickerDialog(
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
-                Text(text = cancelLabel, color = SonoraTextSecondary)
-            }
-        },
-    )
+    }
 }

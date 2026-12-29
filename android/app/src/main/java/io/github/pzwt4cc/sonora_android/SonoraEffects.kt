@@ -1,5 +1,6 @@
 package io.github.pzwt4cc.sonora_android
 
+import io.github.pzwt4cc.sonora_android.ui.LibraryDetail
 import io.github.pzwt4cc.sonora_android.ui.NowPlayingTab
 import android.content.ComponentName
 import android.graphics.drawable.BitmapDrawable
@@ -1303,10 +1304,16 @@ internal fun SonoraAppEffects(
             targetValue = target,
             animationSpec = spring(
                 dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = if (target == 0f) 520f else 360f,
+                stiffness = if (target == 0f) 520f else 480f,
                 visibilityThreshold = 0.0005f,
             ),
         )
+        if (state.pendingDropSongDetailAfterExpand) {
+            state.pendingDropSongDetailAfterExpand = false
+            state.detailStack = state.detailStack.filterNot {
+                it is LibraryDetail.LocalSong || it is LibraryDetail.RemoteSong
+            }
+        }
     }
 
     LaunchedEffect(state.isNowPlayingMounted) {

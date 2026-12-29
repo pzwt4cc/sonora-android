@@ -1122,8 +1122,13 @@ internal fun SleepTimerDialog(
             }
         },
         confirmButton = {
-            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
-                Text(strings.closeAction, color = SonoraTextSecondary)
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
+                    Text(strings.closeAction, color = SonoraTextSecondary)
+                }
             }
         },
     )
@@ -1190,8 +1195,13 @@ internal fun AudioOutputDialog(
             }
         },
         confirmButton = {
-            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
-                Text(strings.closeAction, color = SonoraTextSecondary)
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
+                    Text(strings.closeAction, color = SonoraTextSecondary)
+                }
             }
         },
     )

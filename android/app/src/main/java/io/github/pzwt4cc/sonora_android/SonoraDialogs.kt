@@ -93,8 +93,13 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
                 )
             },
             confirmButton = {
-                TextButton(shape = SonoraButtonShape, onClick = { state.showYoutubeGuestLibraryModal = false }) {
-                    Text(state.s5.closeAction, color = SonoraPrimary)
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    TextButton(shape = SonoraButtonShape, onClick = { state.showYoutubeGuestLibraryModal = false }) {
+                        Text(state.s5.closeAction, color = SonoraPrimary)
+                    }
                 }
             },
         )

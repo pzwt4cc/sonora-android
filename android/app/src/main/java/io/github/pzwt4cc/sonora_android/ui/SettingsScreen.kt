@@ -53,10 +53,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -91,7 +93,9 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -105,6 +109,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -123,6 +128,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -724,11 +735,23 @@ internal fun SettingsScreen(
         }
     }
 
+    val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val fallbackSheetMaxHeight = (LocalConfiguration.current.screenHeightDp * 0.72f).dp
+    var rootHeightPx by remember { mutableIntStateOf(0) }
+    var searchBottomPx by remember { mutableIntStateOf(0) }
+    val sheetMaxHeight = if (rootHeightPx > 0 && searchBottomPx > 0 && searchBottomPx < rootHeightPx) {
+        (with(density) { (rootHeightPx - searchBottomPx).toDp() } - navBarInset - 8.dp).coerceAtLeast(320.dp)
+    } else {
+        fallbackSheetMaxHeight
+    }
+
     BackHandler(onBack = onBack)
 
+    CompositionLocalProvider(LocalSettingsSheetMaxHeight provides sheetMaxHeight) {
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .onGloballyPositioned { rootHeightPx = it.size.height }
             .background(SonoraBg)
             .clickable(enabled = false, onClick = {}),
     ) {
@@ -771,6 +794,7 @@ internal fun SettingsScreen(
                 border = BorderStroke(1.dp, SonoraBorder),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .onGloballyPositioned { searchBottomPx = (it.positionInRoot().y + it.size.height).roundToInt() }
                     .padding(horizontal = 14.dp, vertical = 4.dp),
             ) {
                 Row(
@@ -1797,10 +1821,12 @@ internal fun SettingsScreen(
             title = targetFamily.name,
             onDismiss = { variantPickerFamily = null },
         ) {
+            val maxListHeight = (LocalSettingsSheetMaxHeight.current - SETTINGS_SHEET_CHROME_DP).coerceAtLeast(280.dp)
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 420.dp),
+                    .heightIn(max = maxListHeight)
+                    .nestedScroll(rememberConsumeSheetScroll()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(targetFamily.variants, key = { it.id }) { variant ->
@@ -1929,6 +1955,8 @@ internal fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { confirmRemoveDownloads = false },
             containerColor = SonoraPopover,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
             title = {
                 Text(
                     text = s2.confirmRemoveDownloadsTitle,
@@ -1959,6 +1987,7 @@ internal fun SettingsScreen(
                 )
             },
         )
+    }
     }
 }
 
@@ -2067,7 +2096,9 @@ private fun LanguagePickerSheet(
         onDismiss = onDismiss,
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Surface(
@@ -2129,10 +2160,14 @@ private fun LanguagePickerSheet(
                 }
             }
 
+            val listHeight = (LocalSettingsSheetMaxHeight.current - SETTINGS_SHEET_CHROME_DP - 60.dp)
+                .coerceAtLeast(240.dp)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(360.dp),
+                    .weight(1f, fill = false)
+                    .height(listHeight)
+                    .nestedScroll(rememberConsumeSheetScroll()),
             ) {
                 if (filteredEntries.isEmpty()) {
                     Box(
@@ -2191,6 +2226,25 @@ private fun LanguagePickerSheet(
                 }
             }
         }
+    }
+}
+
+private val SETTINGS_SHEET_CHROME_DP = 92.dp
+private val LocalSettingsSheetMaxHeight = compositionLocalOf<Dp> { 560.dp }
+
+@Composable
+private fun rememberConsumeSheetScroll(): NestedScrollConnection = remember {
+    object : NestedScrollConnection {
+        override fun onPostScroll(
+            consumed: Offset,
+            available: Offset,
+            source: NestedScrollSource,
+        ): Offset = Offset(0f, available.y)
+
+        override suspend fun onPostFling(
+            consumed: Velocity,
+            available: Velocity,
+        ): Velocity = Velocity(0f, available.y)
     }
 }
 
@@ -2494,10 +2548,12 @@ private fun RadioOptionSheet(
         title = title,
         onDismiss = onDismiss,
     ) {
+        val maxListHeight = (LocalSettingsSheetMaxHeight.current - SETTINGS_SHEET_CHROME_DP).coerceAtLeast(280.dp)
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 460.dp),
+                .heightIn(max = maxListHeight)
+                .nestedScroll(rememberConsumeSheetScroll()),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(options, key = { it.first }) { (id, label, detail) ->
@@ -3098,10 +3154,12 @@ private fun WritingSystemsSheet(
         title = s3.romanizationWritingSystems,
         onDismiss = onDismiss,
     ) {
+        val maxListHeight = (LocalSettingsSheetMaxHeight.current - SETTINGS_SHEET_CHROME_DP).coerceAtLeast(280.dp)
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 460.dp),
+                .heightIn(max = maxListHeight)
+                .nestedScroll(rememberConsumeSheetScroll()),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(RomanizationScriptOption.entries, key = { it.id }) { script ->
@@ -3171,14 +3229,21 @@ private fun LyricsSourcesSheet(
     val enabledList = ordered.filter { it in enabledProviders }
     val disabledList = ordered.filter { it !in enabledProviders }
 
+    val sheetListHeight = (LocalSettingsSheetMaxHeight.current - SETTINGS_SHEET_CHROME_DP).coerceAtLeast(280.dp)
+    val consumeSheetScroll = rememberConsumeSheetScroll()
+
     SettingsPickerSheet(
         title = s3.lyricsSources,
         onDismiss = onDismiss,
     ) {
-        LazyColumn(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 520.dp),
+                .height(sheetListHeight)
+                .nestedScroll(consumeSheetScroll),
+        ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item(key = "word_synced_first") {
@@ -3329,6 +3394,7 @@ private fun LyricsSourcesSheet(
                     )
                 }
             }
+        }
         }
     }
 }
