@@ -1183,13 +1183,6 @@ private fun eqSwitchColors() = SwitchDefaults.colors(
 )
 
 @Composable
-private fun eqSliderColors() = SliderDefaults.colors(
-    thumbColor = SonoraPrimary,
-    activeTrackColor = SonoraPrimary,
-    inactiveTrackColor = SonoraMuted,
-)
-
-@Composable
 private fun ModeTabPill(
     label: String,
     selected: Boolean,
@@ -1746,12 +1739,12 @@ private fun ToneSliderRow(
                 color = SonoraTextSecondary,
             )
         }
-        Slider(
+        SonoraSlider(
             value = value,
             onValueChange = onValueChange,
             onValueChangeFinished = onValueChangeFinished,
             valueRange = -12f..12f,
-            colors = eqSliderColors(),
+            defaultValue = 0f,
         )
     }
 }
@@ -1842,7 +1835,7 @@ private fun PreampSection(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Slider(
+                    SonoraSlider(
                         value = localDb,
                         onValueChange = { v ->
                             dragging = true
@@ -1853,7 +1846,7 @@ private fun PreampSection(
                             onDragManual(localDb.toDouble())
                         },
                         valueRange = -30f..12f,
-                        colors = eqSliderColors(),
+                        defaultValue = 0f,
                         modifier = Modifier.weight(1f),
                     )
                     Surface(
@@ -2155,7 +2148,7 @@ private fun FilterRowCard(
                 val freqLogRange = ln(FILTER_MAX_HZ) - minFreqLog
                 val freqPos = ((ln(filter.frequency.coerceIn(FILTER_MIN_HZ, FILTER_MAX_HZ)) - minFreqLog) / freqLogRange).toFloat()
 
-                Slider(
+                SonoraSlider(
                     value = freqPos,
                     onValueChange = { t ->
                         val f = Math.E.pow(minFreqLog + t.toDouble() * freqLogRange)
@@ -2183,11 +2176,10 @@ private fun FilterRowCard(
                             true,
                         )
                     },
-                    colors = eqSliderColors(),
                 )
 
                 if (filter.hasGain) {
-                    Slider(
+                    SonoraSlider(
                         value = filter.gain.toFloat().coerceIn(-24f, 24f),
                         onValueChange = { g ->
                             val rounded = ((g * 10f).roundToInt() / 10.0).coerceIn(-24.0, 24.0)
@@ -2215,7 +2207,7 @@ private fun FilterRowCard(
                             )
                         },
                         valueRange = -24f..24f,
-                        colors = eqSliderColors(),
+                        defaultValue = 0f,
                     )
                 }
 
@@ -2229,7 +2221,7 @@ private fun FilterRowCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Slider(
+                    SonoraSlider(
                         value = wPos,
                         onValueChange = { t ->
                             val raw = Math.E.pow(wMinLog + t.toDouble() * wLogRange)
@@ -2257,7 +2249,6 @@ private fun FilterRowCard(
                                 true,
                             )
                         },
-                        colors = eqSliderColors(),
                         modifier = Modifier.weight(1f),
                     )
                     if (filter.allowsOctaves) {

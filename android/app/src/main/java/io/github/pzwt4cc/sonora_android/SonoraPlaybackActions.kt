@@ -1,6 +1,7 @@
 package io.github.pzwt4cc.sonora_android
 
 import io.github.pzwt4cc.sonora_android.ui.NowPlayingTab
+import io.github.pzwt4cc.sonora_android.ui.RADIO_PROVIDERS
 import android.net.Uri
 import android.widget.Toast
 import androidx.annotation.OptIn
@@ -348,11 +349,17 @@ internal fun SonoraAppState.playRemoteTrack(
             preloadedRemoteLoudness.clear()
             if (enableShuffle != null) {
                 remoteShuffleEnabled = enableShuffle
+                if (!enableShuffle) {
+                    remoteSmartShuffleEnabled = false
+                    remoteSmartPickIds = emptySet()
+                }
             }
             if (baseQueueOverride != null) {
                 remoteBaseQueue = baseQueueOverride
             } else if (!preserveBase) {
                 remoteBaseQueue = queue
+                remoteSmartPickIds = emptySet()
+                smartShuffleLastSeedId = null
             }
             activeRemoteQueue = nextActiveQueue
             activeRemoteIndex = startIndex
@@ -486,25 +493,47 @@ internal fun SonoraAppState.skipPreviousTrack() {
 internal fun SonoraAppState.toggleShuffle() {
     val mc = controller ?: return
     if (activeRemoteQueue.isNotEmpty() && activeRemoteIndex in activeRemoteQueue.indices) {
-        val nextShuffle = !remoteShuffleEnabled
-        remoteShuffleEnabled = nextShuffle
         val current = activeRemoteQueue[activeRemoteIndex]
-        if (nextShuffle) {
-            if (remoteBaseQueue.isEmpty()) {
-                remoteBaseQueue = activeRemoteQueue
+        val supportsSmart = current.provider in RADIO_PROVIDERS
+        when {
+            !remoteShuffleEnabled -> {
+                remoteShuffleEnabled = true
+                remoteSmartShuffleEnabled = false
+                remoteSmartPickIds = emptySet()
+                if (remoteBaseQueue.isEmpty()) {
+                    remoteBaseQueue = activeRemoteQueue
+                }
+                val head = activeRemoteQueue.take(activeRemoteIndex + 1)
+                val tail = activeRemoteQueue.drop(activeRemoteIndex + 1).shuffled()
+                activeRemoteQueue = head + tail
             }
-            val head = activeRemoteQueue.take(activeRemoteIndex + 1)
-            val tail = activeRemoteQueue.drop(activeRemoteIndex + 1).shuffled()
-            activeRemoteQueue = head + tail
-        } else if (remoteBaseQueue.isNotEmpty()) {
-            val currentPosInBase = remoteBaseQueue.indexOfFirst { it.id == current.id }
-            if (currentPosInBase >= 0) {
-                activeRemoteQueue = remoteBaseQueue
-                activeRemoteIndex = currentPosInBase
-            } else {
-                val remaining = remoteBaseQueue.filter { it.id != current.id }
-                activeRemoteQueue = listOf(current) + remaining
-                activeRemoteIndex = 0
+            supportsSmart && !remoteSmartShuffleEnabled -> {
+                remoteSmartShuffleEnabled = true
+                smartShuffleLastSeedId = null
+                smartShuffleFetchNonce++
+                val label = if (strings.localeTag.startsWith("ru", ignoreCase = true)) {
+                    "Умное перемешивание"
+                } else {
+                    "Smart Shuffle"
+                }
+                showInfoToast(label)
+            }
+            else -> {
+                remoteShuffleEnabled = false
+                remoteSmartShuffleEnabled = false
+                remoteSmartPickIds = emptySet()
+                smartShuffleLastSeedId = null
+                if (remoteBaseQueue.isNotEmpty()) {
+                    val currentPosInBase = remoteBaseQueue.indexOfFirst { it.id == current.id }
+                    if (currentPosInBase >= 0) {
+                        activeRemoteQueue = remoteBaseQueue
+                        activeRemoteIndex = currentPosInBase
+                    } else {
+                        val remaining = remoteBaseQueue.filter { it.id != current.id }
+                        activeRemoteQueue = listOf(current) + remaining
+                        activeRemoteIndex = 0
+                    }
+                }
             }
         }
     } else {
@@ -645,6 +674,8 @@ internal fun SonoraAppState.addToQueueRemoteBatch(tracks: List<RemoteTrack>) {
 }
 
 internal fun SonoraAppState.startRadioFromRemote(track: RemoteTrack) {
+    remoteSmartShuffleEnabled = false
+    remoteSmartPickIds = emptySet()
     playRemoteTrack(listOf(track), 0)
     val playJob = remotePlayJob
     scope.launch {

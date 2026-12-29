@@ -2523,18 +2523,15 @@ private fun CacheSizeSliderRow(
                 color = SonoraTextPrimary,
             )
         }
-        Slider(
+        SonoraSlider(
             value = sliderValue,
             onValueChange = { sliderValue = it },
             onValueChangeFinished = {
                 onValueChange(sliderValue.toInt().coerceIn(1, 64))
             },
             valueRange = 1f..64f,
-            colors = SliderDefaults.colors(
-                thumbColor = SonoraPrimary,
-                activeTrackColor = SonoraProgressBar,
-                inactiveTrackColor = SonoraMuted,
-            ),
+            defaultValue = 2f,
+            activeTrackColor = SonoraProgressBar,
         )
     }
 }

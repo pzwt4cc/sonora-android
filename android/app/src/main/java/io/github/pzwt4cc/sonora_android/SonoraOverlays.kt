@@ -201,6 +201,7 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                     ?: activeRemote?.durationMs?.toLong()?.takeIf { it > 0L }
                     ?: state.durationMs,
                 shuffleEnabled = effectiveShuffle,
+                smartShuffleEnabled = state.activeRemoteQueue.isNotEmpty() && state.remoteSmartShuffleEnabled,
                 repeatMode = state.repeatMode,
                 ambientBackdrop = state.settings.ambientBackdrop,
                 dynamicAccent = state.settings.dynamicAccent,
@@ -340,7 +341,7 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                                     val moved = mutable.removeAt(fromIdx)
                                     mutable.add(toIdx, moved)
                                     state.activeRemoteQueue = mutable
-                                    if (!state.remoteShuffleEnabled) {
+                                    if (!state.remoteShuffleEnabled && !state.remoteSmartShuffleEnabled) {
                                         state.remoteBaseQueue = mutable
                                     }
                                 }

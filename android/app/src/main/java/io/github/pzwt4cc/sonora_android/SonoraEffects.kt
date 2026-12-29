@@ -1037,6 +1037,55 @@ internal fun SonoraAppEffects(
     }
 
     LaunchedEffect(
+        state.remoteSmartShuffleEnabled,
+        state.activeRemoteIndex,
+        activeRemoteTrack?.id,
+        activeRemoteTrack?.provider,
+        state.smartShuffleFetchNonce,
+        state.canUseNetwork,
+        dataDir,
+    ) {
+        val current = activeRemoteTrack ?: return@LaunchedEffect
+        if (!state.remoteSmartShuffleEnabled || !state.canUseNetwork || current.provider !in RADIO_PROVIDERS) {
+            return@LaunchedEffect
+        }
+        val queueSnapshot = state.activeRemoteQueue
+        val idxSnapshot = state.activeRemoteIndex
+        val pickIdsSnapshot = state.remoteSmartPickIds
+        if (!needsSmartShuffleRefill(queueSnapshot, idxSnapshot, pickIdsSnapshot, { it.id })) {
+            return@LaunchedEffect
+        }
+        val ownSeeds = queueSnapshot.drop(idxSnapshot.coerceAtLeast(0))
+            .filter { it.id !in pickIdsSnapshot && it.provider == current.provider }
+            .map { it.id }
+        val seedId = ownSeeds.firstOrNull { it != state.smartShuffleLastSeedId } ?: current.id
+        state.smartShuffleLastSeedId = seedId
+        val candidates = if (state.upNextSeedId == seedId && state.upNextTracks.isNotEmpty()) {
+            state.upNextTracks
+        } else {
+            withContext(Dispatchers.IO) {
+                runCatching { fetchUpNextTracks(dataDir, current.provider, seedId) }
+                    .getOrDefault(emptyList())
+            }
+        }
+        if (!state.remoteSmartShuffleEnabled || candidates.isEmpty()) return@LaunchedEffect
+        val liveQueue = state.activeRemoteQueue
+        val liveIdx = state.activeRemoteIndex
+        if (liveQueue.getOrNull(liveIdx)?.id != current.id) return@LaunchedEffect
+        val (woven, updatedPickIds) = weaveSmartPicks(
+            queue = liveQueue,
+            currentIndex = liveIdx,
+            smartPickIds = state.remoteSmartPickIds,
+            candidates = candidates,
+            idOf = { it.id },
+        )
+        if (woven.size != liveQueue.size) {
+            state.activeRemoteQueue = woven
+            state.remoteSmartPickIds = updatedPickIds
+        }
+    }
+
+    LaunchedEffect(
         activeRemoteTrack?.id,
         activeRemoteTrack?.provider,
         state.settings.sponsorblock,
