@@ -6,17 +6,22 @@ import android.os.Build
 import android.os.Process
 import androidx.core.content.FileProvider
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 internal object AppLogger {
     private const val MAX_ENTRIES = 300
+    private const val MAX_LOG_FILES = 5
+    private val TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss.SSS", Locale.US)
+    private val STAMP_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.US)
     private val entries = ArrayDeque<String>(MAX_ENTRIES)
     private val lock = Any()
 
     fun log(tag: String, message: String) {
-        val ts = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())
+        val ts = LocalTime.now().format(TIME_FMT)
         synchronized(lock) {
             if (entries.size >= MAX_ENTRIES) {
                 entries.removeFirst()
@@ -44,7 +49,9 @@ internal object AppLogger {
                 .redirectErrorStream(true)
                 .start()
             val text = proc.inputStream.bufferedReader().use { it.readText() }
-            proc.waitFor()
+            if (!proc.waitFor(5, TimeUnit.SECONDS)) {
+                proc.destroyForcibly()
+            }
             text.trim()
         }.getOrDefault("")
         if (logcat.isNotBlank()) {
@@ -59,7 +66,11 @@ internal object AppLogger {
         return runCatching {
             val report = collectBugReport(context, appVersion)
             val dir = File(context.cacheDir, "logs").apply { mkdirs() }
-            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+            dir.listFiles { f -> f.isFile && f.name.startsWith("sonora-log-") }
+                ?.sortedByDescending { it.lastModified() }
+                ?.drop(MAX_LOG_FILES - 1)
+                ?.forEach { runCatching { it.delete() } }
+            val stamp = LocalDateTime.now().format(STAMP_FMT)
             val file = File(dir, "sonora-log-$stamp.txt")
             file.writeText(report)
             val uri = FileProvider.getUriForFile(

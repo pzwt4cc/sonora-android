@@ -72,7 +72,7 @@ internal object RadioStationsStore {
     ): List<RadioStationItem> {
         val cleanName = name.trim()
         val cleanUrl = streamUrl.trim()
-        if (cleanName.isEmpty() || cleanUrl.isEmpty()) return load(context)
+        if (cleanName.isEmpty() || !isAllowedHttpUrl(cleanUrl)) return load(context)
         val cleanHome = homepageUrl?.trim()?.ifEmpty { null }
         val current = load(context).toMutableList()
         val targetId = id?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
@@ -94,4 +94,11 @@ internal object RadioStationsStore {
         save(context, updated)
         return updated
     }
+}
+
+internal fun isAllowedHttpUrl(raw: String): Boolean {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return false
+    val scheme = android.net.Uri.parse(trimmed).scheme?.lowercase()
+    return scheme == "http" || scheme == "https"
 }

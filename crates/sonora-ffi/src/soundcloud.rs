@@ -634,6 +634,10 @@ fn parse_sc_track(item: &Value) -> Option<RemoteTrack> {
                 "t500x500",
             )
         });
+    let explicit = item
+        .pointer("/publisher_metadata/explicit")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     Some(RemoteTrack {
         id,
         title,
@@ -642,6 +646,7 @@ fn parse_sc_track(item: &Value) -> Option<RemoteTrack> {
         duration_ms,
         artwork_url,
         provider: "soundcloud".to_string(),
+        explicit,
     })
 }
 

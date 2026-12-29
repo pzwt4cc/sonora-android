@@ -31,7 +31,7 @@ use crate::provider::{
 };
 
 pub(crate) const REDIRECT_URI: &str = "http://127.0.0.1:8989/login";
-const OAUTH_FILE: &str = "spotify_oauth.json";
+pub(crate) const OAUTH_FILE: &str = "spotify_oauth.json";
 const DEVICE_ID_FILE: &str = "spotify_device_id";
 const SUCCESS_HTML: &str = r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sonora</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0e0e0f;color:#f5f5f5;font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}.c{text-align:center;padding:32px 28px;border:1px solid #262629;border-radius:16px;background:#161618;max-width:300px}.i{width:48px;height:48px;margin:0 auto 14px;border-radius:50%;background:#1db954;color:#0e0e0f;display:grid;place-items:center;font-size:26px;font-weight:700}h1{margin:0 0 6px;font-size:18px;font-weight:600}p{margin:0;color:#9a9aa2;font-size:14px}</style></head><body><div class="c"><div class="i">&#10003;</div><h1>Spotify connected</h1><p>You can return to Sonora.</p></div></body></html>"#;
 const REPLAYGAIN_LUFS: f32 = -18.0;
@@ -449,6 +449,7 @@ fn track_to_remote(track: TrackMsg) -> Option<RemoteTrack> {
         None => (String::new(), None),
     };
     let duration_ms = track.duration_ms.unwrap_or(0).max(0) as u64;
+    let explicit = track.explicit.unwrap_or(false);
     Some(RemoteTrack {
         id,
         title,
@@ -457,6 +458,7 @@ fn track_to_remote(track: TrackMsg) -> Option<RemoteTrack> {
         duration_ms,
         artwork_url,
         provider: "spotify".to_string(),
+        explicit,
     })
 }
 

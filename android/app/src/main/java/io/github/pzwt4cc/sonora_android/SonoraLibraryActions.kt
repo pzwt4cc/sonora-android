@@ -304,7 +304,7 @@ internal fun SonoraAppState.toggleRemoteFavorite(track: RemoteTrack) {
         val previousPending = pendingFavoriteRemoval
         if (previousPending != null) {
             scope.launch {
-                commitFavoriteRemoval(previousPending, restoreOnFailure = false)
+                commitFavoriteRemoval(previousPending, restoreOnFailure = true)
             }
         }
         pendingRemovalSeq += 1L
@@ -1281,11 +1281,12 @@ private suspend fun SonoraAppState.openResolvedMediaTarget(
                     durationMs = 0uL,
                     artworkUrl = null,
                     provider = provider,
+                    explicit = false,
                 )
             } else {
                 withContext(Dispatchers.IO) {
                     val res = runCatching { searchProvider(dataDir, provider, id) }.getOrNull()
-                    res?.tracks?.firstOrNull { it.id == id } ?: res?.tracks?.firstOrNull()
+                    res?.tracks?.firstOrNull { it.id == id }
                 } ?: RemoteTrack(
                     id = id,
                     title = id,
@@ -1294,6 +1295,7 @@ private suspend fun SonoraAppState.openResolvedMediaTarget(
                     durationMs = 0uL,
                     artworkUrl = null,
                     provider = provider,
+                    explicit = false,
                 )
             }
             playRemoteTrack(listOf(foundTrack), 0)

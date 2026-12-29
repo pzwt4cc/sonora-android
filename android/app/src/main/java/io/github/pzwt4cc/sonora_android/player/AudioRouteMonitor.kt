@@ -58,13 +58,14 @@ internal object AudioRouteMonitor {
     @Volatile
     var onPreferredDeviceLost: (() -> Unit)? = null
 
-    private var appContext: Context? = null
-    private var audioManager: AudioManager? = null
-    private var appDataDir: String? = null
-    private var lastNotifiedId: String? = null
-    private var lastVolumeBits: Int = -1
-    private var callback: AudioDeviceCallback? = null
-    private var volumeReceiver: BroadcastReceiver? = null
+    private val stateLock = Any()
+    @Volatile private var appContext: Context? = null
+    @Volatile private var audioManager: AudioManager? = null
+    @Volatile private var appDataDir: String? = null
+    @Volatile private var lastNotifiedId: String? = null
+    @Volatile private var lastVolumeBits: Int = -1
+    @Volatile private var callback: AudioDeviceCallback? = null
+    @Volatile private var volumeReceiver: BroadcastReceiver? = null
 
     fun ensureStarted(context: Context, dataDir: String) {
         val appCtx = context.applicationContext
@@ -117,18 +118,24 @@ internal object AudioRouteMonitor {
     }
 
     fun stop() {
-        val manager = audioManager
-        val cb = callback
+        val manager: AudioManager?
+        val cb: AudioDeviceCallback?
+        val ctx: Context?
+        val vr: BroadcastReceiver?
+        synchronized(stateLock) {
+            manager = audioManager
+            cb = callback
+            callback = null
+            ctx = appContext
+            vr = volumeReceiver
+            volumeReceiver = null
+        }
         if (manager != null && cb != null) {
             runCatching { manager.unregisterAudioDeviceCallback(cb) }
         }
-        callback = null
-        val ctx = appContext
-        val vr = volumeReceiver
         if (ctx != null && vr != null) {
             runCatching { ctx.unregisterReceiver(vr) }
         }
-        volumeReceiver = null
     }
 
     fun syncVolume() {

@@ -4,8 +4,10 @@ import android.content.Context
 import android.net.Uri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import uniffi.sonora_ffi.LyricsData
 import uniffi.sonora_ffi.LyricsQueryRequest
 import uniffi.sonora_ffi.fetchLyrics
@@ -27,10 +29,13 @@ internal data class LyricsLookupKey(
 
 internal data class LyricsCacheEntry(
     val data: LyricsData?,
+    val cachedAtMs: Long = System.currentTimeMillis(),
 )
 
 internal object LyricsLookupCache {
     private const val MAX_ENTRIES = 64
+    private const val NEGATIVE_TTL_MS = 10 * 60 * 1000L
+    private val fetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val lock = Any()
     private val cache = object : LinkedHashMap<LyricsLookupKey, LyricsCacheEntry>(MAX_ENTRIES, 0.75f, true) {
@@ -69,7 +74,14 @@ internal object LyricsLookupCache {
         )
     }
 
-    fun peek(key: LyricsLookupKey): LyricsCacheEntry? = synchronized(lock) { cache[key] }
+    fun peek(key: LyricsLookupKey): LyricsCacheEntry? = synchronized(lock) {
+        val entry = cache[key] ?: return null
+        if (entry.data == null && System.currentTimeMillis() - entry.cachedAtMs > NEGATIVE_TTL_MS) {
+            cache.remove(key)
+            return null
+        }
+        entry
+    }
 
     fun clear() {
         synchronized(lock) { cache.clear() }
@@ -87,67 +99,55 @@ internal object LyricsLookupCache {
         peek(key)?.let { return it.data }
 
         val created = CompletableDeferred<LyricsData?>()
-        val existing = inFlight.putIfAbsent(key, created)
-        if (existing != null) {
-            return try {
-                existing.await()
-            } catch (_: CancellationException) {
-                peek(key)?.data
-            }
-        }
-
-        return try {
-            val result = withContext(Dispatchers.IO) {
-                var localFd: Int? = null
-                if (key.localContentUri.isNotEmpty() && "Local" in key.enabledProviders) {
-                    runCatching {
-                        val pfd = context.contentResolver.openFileDescriptor(Uri.parse(key.localContentUri), "r")
-                        if (pfd != null) {
-                            localFd = try {
-                                pfd.detachFd()
-                            } catch (_: Throwable) {
-                                runCatching { pfd.close() }
-                                null
+        val deferred = inFlight.putIfAbsent(key, created) ?: created.also { target ->
+            val appCtx = context.applicationContext
+            fetchScope.launch {
+                try {
+                    var localFd: Int? = null
+                    if (key.localContentUri.isNotEmpty() && "Local" in key.enabledProviders) {
+                        runCatching {
+                            val pfd = appCtx.contentResolver.openFileDescriptor(Uri.parse(key.localContentUri), "r")
+                            if (pfd != null) {
+                                localFd = try {
+                                    pfd.detachFd()
+                                } catch (_: Throwable) {
+                                    runCatching { pfd.close() }
+                                    null
+                                }
                             }
                         }
                     }
+                    val usable = if (isLocal && !key.lookupLocal && localFd == null) {
+                        null
+                    } else {
+                        val request = LyricsQueryRequest(
+                            title = key.title,
+                            artist = key.artist,
+                            album = key.album.ifBlank { null },
+                            durationSecs = key.durationSecs,
+                            trackId = key.trackId.ifBlank { null },
+                            trackProvider = key.trackProvider.ifBlank { null },
+                            localFd = localFd,
+                            lookupLocal = key.lookupLocal,
+                            wordSyncedFirst = key.wordSyncedFirst,
+                            providerPriority = key.providerPriority,
+                            enabledProviders = key.enabledProviders,
+                        )
+                        runCatching {
+                            fetchLyrics(dataDir = dataDir, request = request)
+                        }.getOrNull()?.takeIf { it.lines.isNotEmpty() || it.isInstrumental }
+                    }
+                    synchronized(lock) {
+                        cache[key] = LyricsCacheEntry(usable)
+                    }
+                    target.complete(usable)
+                } catch (_: Throwable) {
+                    target.complete(null)
+                } finally {
+                    inFlight.remove(key, target)
                 }
-                if (isLocal && !key.lookupLocal && localFd == null) {
-                    return@withContext null
-                }
-                val request = LyricsQueryRequest(
-                    title = key.title,
-                    artist = key.artist,
-                    album = key.album.ifBlank { null },
-                    durationSecs = key.durationSecs,
-                    trackId = key.trackId.ifBlank { null },
-                    trackProvider = key.trackProvider.ifBlank { null },
-                    localFd = localFd,
-                    lookupLocal = key.lookupLocal,
-                    wordSyncedFirst = key.wordSyncedFirst,
-                    providerPriority = key.providerPriority,
-                    enabledProviders = key.enabledProviders,
-                )
-                runCatching {
-                    fetchLyrics(dataDir = dataDir, request = request)
-                }.getOrNull()
             }
-            val usable = result?.takeIf { it.lines.isNotEmpty() || it.isInstrumental }
-            if (usable != null) {
-                synchronized(lock) {
-                    cache[key] = LyricsCacheEntry(usable)
-                }
-            }
-            created.complete(usable)
-            usable
-        } catch (e: CancellationException) {
-            created.cancel(e)
-            throw e
-        } catch (t: Throwable) {
-            created.complete(null)
-            throw t
-        } finally {
-            inFlight.remove(key, created)
         }
+        return deferred.await()
     }
 }

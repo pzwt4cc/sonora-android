@@ -430,115 +430,92 @@ internal fun SonoraAppEffects(
                 runCatching { fetchProviderFavoriteAlbums(dataDir, providerSlug) }
             }
         }
-        val libResult = try {
-            withTimeoutOrNull(12_000L) { libDeferred.await() }
-        } catch (ce: CancellationException) {
-            libDeferred.cancel()
-            playlistsDeferred.cancel()
-            favIdsDeferred?.cancel()
-            throw ce
-        }
-        if (libResult == null) {
-            libDeferred.cancel()
-            playlistsDeferred.cancel()
-            favIdsDeferred?.cancel()
-            state.remoteLoading = false
-            state.remotePlaylistsLoading = false
-            if (!state.settings.offlineMode) {
-                state.isLocalFallback = true
-            } else {
-                state.remoteError = state.strings.remoteLoading
-            }
-            return@LaunchedEffect
-        }
-        val libFailure = libResult.exceptionOrNull()
-        if (libFailure != null) {
-            playlistsDeferred.cancel()
-            favIdsDeferred?.cancel()
-            val msg = formatSonoraError(libFailure, state.strings)
-            state.remoteLoading = false
-            state.remotePlaylistsLoading = false
-            if (!state.settings.offlineMode && isRemoteConnectivityFailure(libFailure)) {
-                if (state.remoteLibraryTracks.isNotEmpty()) {
-                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        try {
+            val libResult = withTimeoutOrNull(12_000L) { libDeferred.await() }
+            if (libResult == null) {
+                state.remoteLoading = false
+                state.remotePlaylistsLoading = false
+                if (!state.settings.offlineMode) {
+                    state.isLocalFallback = true
+                } else {
+                    state.remoteError = state.strings.remoteLoading
                 }
-                state.isLocalFallback = true
-            } else {
-                state.remoteError = msg
-                if (state.remoteLibraryTracks.isNotEmpty()) {
-                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                return@LaunchedEffect
+            }
+            val libFailure = libResult.exceptionOrNull()
+            if (libFailure != null) {
+                val msg = formatSonoraError(libFailure, state.strings)
+                state.remoteLoading = false
+                state.remotePlaylistsLoading = false
+                if (!state.settings.offlineMode && isRemoteConnectivityFailure(libFailure)) {
+                    if (state.remoteLibraryTracks.isNotEmpty()) {
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                    state.isLocalFallback = true
+                } else {
+                    state.remoteError = msg
+                    if (state.remoteLibraryTracks.isNotEmpty()) {
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+                return@LaunchedEffect
+            }
+            val fetchedTracks = libResult.getOrDefault(emptyList())
+            state.remoteLibraryTracks = fetchedTracks
+            if (providerSlug in LIBRARY_IS_FAVORITES_PROVIDERS) {
+                state.favoriteTrackKeys = fetchedTracks.mapTo(HashSet()) { favoriteTrackKey(it.provider, it.id) }
+                state.favoritesLoaded = true
+            }
+            state.remoteLoading = false
+            val playlistsResult = withTimeoutOrNull(8_000L) { playlistsDeferred.await() }
+            if (playlistsResult == null) {
+                state.remotePlaylistsLoading = false
+                if (fetchedTracks.isEmpty() && !state.settings.offlineMode) {
+                    state.isLocalFallback = true
+                }
+                return@LaunchedEffect
+            }
+            playlistsResult.onSuccess { fetchedPlaylists ->
+                state.remotePlaylists = fetchedPlaylists
+            }.onFailure { err ->
+                if (fetchedTracks.isEmpty() && !state.settings.offlineMode && isRemoteConnectivityFailure(err)) {
+                    state.isLocalFallback = true
                 }
             }
-            return@LaunchedEffect
-        }
-        val fetchedTracks = libResult.getOrDefault(emptyList())
-        state.remoteLibraryTracks = fetchedTracks
-        if (providerSlug in LIBRARY_IS_FAVORITES_PROVIDERS) {
-            state.favoriteTrackKeys = fetchedTracks.mapTo(HashSet()) { favoriteTrackKey(it.provider, it.id) }
-            state.favoritesLoaded = true
-        }
-        state.remoteLoading = false
-        val playlistsResult = try {
-            withTimeoutOrNull(8_000L) { playlistsDeferred.await() }
-        } catch (ce: CancellationException) {
-            playlistsDeferred.cancel()
-            favIdsDeferred?.cancel()
-            throw ce
-        }
-        if (playlistsResult == null) {
-            playlistsDeferred.cancel()
-            favIdsDeferred?.cancel()
             state.remotePlaylistsLoading = false
-            if (fetchedTracks.isEmpty() && !state.settings.offlineMode) {
-                state.isLocalFallback = true
-            }
-            return@LaunchedEffect
-        }
-        playlistsResult.onSuccess { fetchedPlaylists ->
-            state.remotePlaylists = fetchedPlaylists
-        }.onFailure { err ->
-            if (fetchedTracks.isEmpty() && !state.settings.offlineMode && isRemoteConnectivityFailure(err)) {
-                state.isLocalFallback = true
-            }
-        }
-        state.remotePlaylistsLoading = false
-        if (favIdsDeferred != null) {
-            val favResult = try {
-                withTimeoutOrNull(8_000L) { favIdsDeferred.await() }
-            } catch (ce: CancellationException) {
-                favIdsDeferred.cancel()
-                throw ce
-            }
-            if (favResult == null) {
-                favIdsDeferred.cancel()
-            } else {
-                favResult.onSuccess { ids ->
-                    val favSet = ids.mapTo(HashSet()) { favoriteTrackKey(providerSlug, it) }
-                    state.favoriteTrackKeys = favSet
-                    state.favoritesLoaded = true
-                    if (providerSlug == "youtube" && ids.isNotEmpty()) {
-                        state.remoteLibraryTracks = state.remoteLibraryTracks.filter {
-                            favoriteTrackKey(it.provider, it.id) in favSet
+            if (favIdsDeferred != null) {
+                val favResult = withTimeoutOrNull(8_000L) { favIdsDeferred.await() }
+                if (favResult != null) {
+                    favResult.onSuccess { ids ->
+                        val favSet = ids.mapTo(HashSet()) { favoriteTrackKey(providerSlug, it) }
+                        state.favoriteTrackKeys = favSet
+                        state.favoritesLoaded = true
+                        if (providerSlug == "youtube" && ids.isNotEmpty()) {
+                            val pendingRemoved = state.pendingFavoriteRemoval?.let {
+                                favoriteTrackKey(it.track.provider, it.track.id)
+                            }
+                            state.remoteLibraryTracks = state.remoteLibraryTracks.filter {
+                                val k = favoriteTrackKey(it.provider, it.id)
+                                k in favSet && k != pendingRemoved
+                            }
                         }
                     }
                 }
             }
-        }
-        if (favAlbumIdsDeferred != null) {
-            val favAlbumResult = try {
-                withTimeoutOrNull(8_000L) { favAlbumIdsDeferred.await() }
-            } catch (ce: CancellationException) {
-                favAlbumIdsDeferred.cancel()
-                throw ce
-            }
-            if (favAlbumResult == null) {
-                favAlbumIdsDeferred.cancel()
-            } else {
-                favAlbumResult.onSuccess { albums ->
-                    state.favoriteRemoteAlbums = albums
-                    state.favoriteAlbumKeys = albums.mapTo(HashSet()) { "$providerSlug:${it.id}" }
+            if (favAlbumIdsDeferred != null) {
+                val favAlbumResult = withTimeoutOrNull(8_000L) { favAlbumIdsDeferred.await() }
+                if (favAlbumResult != null) {
+                    favAlbumResult.onSuccess { albums ->
+                        state.favoriteRemoteAlbums = albums
+                        state.favoriteAlbumKeys = albums.mapTo(HashSet()) { "$providerSlug:${it.id}" }
+                    }
                 }
             }
+        } finally {
+            libDeferred.cancel()
+            playlistsDeferred.cancel()
+            favIdsDeferred?.cancel()
+            favAlbumIdsDeferred?.cancel()
         }
     }
 

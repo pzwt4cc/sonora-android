@@ -2,7 +2,7 @@
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex as SyncMutex, Weak};
+use std::sync::{Arc, Mutex as SyncMutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow};
@@ -675,11 +675,27 @@ fn cancel_logins(attempts: &mut Vec<Weak<PathBuf>>, path: &Path) {
     attempts.retain(|attempt| attempt.upgrade().is_some_and(|file| file.as_path() != path));
 }
 
+type StorageSealFn = fn(&[u8]) -> std::result::Result<Vec<u8>, String>;
+type StorageOpenFn = fn(&[u8]) -> std::result::Result<Vec<u8>, String>;
+
+static STORAGE_CODEC: OnceLock<(StorageSealFn, StorageOpenFn)> = OnceLock::new();
+
+/// Registers an optional codec for encrypting and decrypting the saved grant file.
+pub fn set_storage_codec(seal: StorageSealFn, open: StorageOpenFn) {
+    let _ = STORAGE_CODEC.set((seal, open));
+}
+
 fn saved(path: &Path) -> Result<Option<Stored>> {
     match std::fs::read(path) {
-        Ok(body) => serde_json::from_slice(&body)
-            .map(Some)
-            .context(AuthError::Credentials),
+        Ok(body) => {
+            let plain = match STORAGE_CODEC.get() {
+                Some((_, open)) => open(&body).map_err(|_| AuthError::Credentials)?,
+                None => body,
+            };
+            serde_json::from_slice(&plain)
+                .map(Some)
+                .context(AuthError::Credentials)
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error).context("cannot read the Spotify refresh grant"),
     }
@@ -700,7 +716,12 @@ fn write(path: &Path, stored: &Stored) -> Result<()> {
     }
     directory.recursive(true).create(parent)?;
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
-    temporary.write_all(&serde_json::to_vec(stored)?)?;
+    let encoded = serde_json::to_vec(stored)?;
+    let payload = match STORAGE_CODEC.get() {
+        Some((seal, _)) => seal(&encoded).map_err(|error| anyhow!(error))?,
+        None => encoded,
+    };
+    temporary.write_all(&payload)?;
     temporary.as_file().sync_all()?;
     temporary.persist(path)?;
     #[cfg(unix)]

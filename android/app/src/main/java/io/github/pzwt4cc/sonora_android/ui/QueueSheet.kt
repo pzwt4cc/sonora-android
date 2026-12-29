@@ -326,7 +326,7 @@ internal fun QueueDeck(
                                 modifier = Modifier.size(32.dp),
                             ) {
                                 Icon(
-                                    painter = painterResource(R.drawable.ic_sonora_chevron_down_sm),
+                                    painter = painterResource(R.drawable.ic_sonora_chevron_down),
                                     contentDescription = strings.moveDownDesc,
                                     tint = SonoraTextMuted,
                                     modifier = Modifier.size(16.dp),

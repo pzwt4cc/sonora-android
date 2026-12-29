@@ -493,7 +493,7 @@ internal fun EqualizerScreen(
                                         )
                                     }
                                     Icon(
-                                        painter = painterResource(R.drawable.ic_sonora_chevron_down_sm),
+                                        painter = painterResource(R.drawable.ic_sonora_chevron_down),
                                         contentDescription = null,
                                         tint = SonoraTextSecondary,
                                         modifier = Modifier.size(16.dp),
@@ -887,10 +887,20 @@ internal fun EqualizerScreen(
                             scope.launch {
                                 val loaded = withContext(Dispatchers.IO) {
                                     runCatching {
-                                        val content = context.contentResolver.openInputStream(uri)
-                                            ?.bufferedReader()
-                                            ?.use { it.readText() }
-                                            .orEmpty()
+                                        val maxApoBytes = 1024 * 1024
+                                        val content = context.contentResolver.openInputStream(uri)?.use { input ->
+                                            val out = java.io.ByteArrayOutputStream()
+                                            val buf = ByteArray(8 * 1024)
+                                            var total = 0
+                                            while (true) {
+                                                val n = input.read(buf)
+                                                if (n <= 0) break
+                                                total += n
+                                                if (total > maxApoBytes) error("APO file too large")
+                                                out.write(buf, 0, n)
+                                            }
+                                            out.toString(Charsets.UTF_8.name())
+                                        }.orEmpty()
                                         val fileName = uri.lastPathSegment
                                             ?.substringAfterLast('/')
                                             ?.substringBeforeLast('.')
@@ -1666,6 +1676,10 @@ private fun SimpleToneSection(
                     draggingBass = false
                     onCommitTone(localBass.toDouble(), localTreble.toDouble())
                 },
+                onReset = {
+                    localBass = 0f
+                    onCommitTone(0.0, localTreble.toDouble())
+                },
             )
 
             HorizontalDivider(color = SonoraRowDivider, thickness = 0.5.dp)
@@ -1682,6 +1696,10 @@ private fun SimpleToneSection(
                 onValueChangeFinished = {
                     draggingTreble = false
                     onCommitTone(localBass.toDouble(), localTreble.toDouble())
+                },
+                onReset = {
+                    localTreble = 0f
+                    onCommitTone(localBass.toDouble(), 0.0)
                 },
             )
 
@@ -1719,6 +1737,7 @@ private fun ToneSliderRow(
     unitDb: String,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit,
+    onReset: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(
@@ -1736,7 +1755,11 @@ private fun ToneSliderRow(
                 text = formatSignedDb(value.toDouble(), unitDb),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
-                color = SonoraTextSecondary,
+                color = if (value != 0f) SonoraTextPrimary else SonoraTextSecondary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .then(if (value != 0f) Modifier.clickable(onClick = onReset) else Modifier)
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
             )
         }
         SonoraSlider(
@@ -1745,6 +1768,7 @@ private fun ToneSliderRow(
             onValueChangeFinished = onValueChangeFinished,
             valueRange = -12f..12f,
             defaultValue = 0f,
+            snapThresholdFraction = 0.03125f, // desktop TONE_REST = 0.75 dB on 24 dB span
         )
     }
 }
@@ -2073,7 +2097,7 @@ private fun FilterRowCard(
                             modifier = Modifier.weight(1f),
                         )
                         Icon(
-                            painter = painterResource(R.drawable.ic_sonora_chevron_down_sm),
+                            painter = painterResource(R.drawable.ic_sonora_chevron_down),
                             contentDescription = null,
                             tint = SonoraTextSecondary,
                             modifier = Modifier.size(14.dp),
@@ -3244,7 +3268,7 @@ private fun DeviceRulesSection(
                             modifier = Modifier.weight(1f),
                         )
                         Icon(
-                            painter = painterResource(R.drawable.ic_sonora_chevron_down_sm),
+                            painter = painterResource(R.drawable.ic_sonora_chevron_down),
                             contentDescription = null,
                             tint = SonoraTextSecondary,
                             modifier = Modifier.size(14.dp),
@@ -3275,7 +3299,7 @@ private fun DeviceRulesSection(
                             modifier = Modifier.weight(1f),
                         )
                         Icon(
-                            painter = painterResource(R.drawable.ic_sonora_chevron_down_sm),
+                            painter = painterResource(R.drawable.ic_sonora_chevron_down),
                             contentDescription = null,
                             tint = SonoraTextSecondary,
                             modifier = Modifier.size(14.dp),

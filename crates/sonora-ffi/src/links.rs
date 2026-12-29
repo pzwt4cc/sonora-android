@@ -313,19 +313,26 @@ pub(crate) fn parse_media_link_impl(raw: &str) -> Option<ParsedMediaLink> {
     None
 }
 
-fn link_http_client() -> Result<reqwest::blocking::Client, SonoraError> {
-    reqwest::blocking::Client::builder()
-        .timeout(SONO_RS_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            if attempt.previous().len() >= 10 || attempt.url().scheme() != "https" {
-                attempt.stop()
-            } else {
-                attempt.follow()
-            }
-        }))
-        .build()
-        .map_err(|e| SonoraError::Network {
-            reason: format!("link client error: {e}"),
+fn link_http_client() -> Result<&'static reqwest::blocking::Client, SonoraError> {
+    static CLIENT: std::sync::OnceLock<Result<reqwest::blocking::Client, String>> =
+        std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::blocking::Client::builder()
+                .timeout(SONO_RS_TIMEOUT)
+                .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                    if attempt.previous().len() >= 10 || attempt.url().scheme() != "https" {
+                        attempt.stop()
+                    } else {
+                        attempt.follow()
+                    }
+                }))
+                .build()
+                .map_err(|e| format!("link client error: {e}"))
+        })
+        .as_ref()
+        .map_err(|reason| SonoraError::Network {
+            reason: reason.clone(),
         })
 }
 

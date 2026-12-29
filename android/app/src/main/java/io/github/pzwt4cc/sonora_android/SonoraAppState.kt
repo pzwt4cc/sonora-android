@@ -442,6 +442,9 @@ internal class SonoraAppState(
             }
         }.take(20)
     }
+    val activeRemoteQueueIds: Set<String> by derivedStateOf {
+        activeRemoteQueue.mapTo(HashSet(activeRemoteQueue.size)) { it.id }
+    }
     val remoteTrackByKey: Map<String, RemoteTrack> by derivedStateOf {
         buildMap {
             playHistory.forEach { entry ->
@@ -456,6 +459,7 @@ internal class SonoraAppState(
                             durationMs = entry.durationMs.coerceAtLeast(0L).toULong(),
                             artworkUrl = entry.artworkUri.takeIf { it.isNotBlank() },
                             provider = entry.provider,
+                            explicit = false,
                         ),
                     )
                 }

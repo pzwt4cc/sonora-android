@@ -14,6 +14,7 @@ import androidx.media3.datasource.cache.SimpleCache
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import uniffi.sonora_ffi.RemoteTrack
 import java.io.File
 import java.util.TreeSet
@@ -215,7 +216,7 @@ internal object SonoraMediaCache {
     fun removeCachedTrack(context: Context, key: String, initialCacheGb: Int = 2) {
         val cache = runCatching { getOrCreateCache(context, initialCacheGb) }.getOrNull() ?: return
         runCatching { cache.removeResource(key) }
-        _cacheVersion.value++
+        _cacheVersion.update { it + 1 }
     }
 
     fun clear(context: Context, initialCacheGb: Int = 2) {
@@ -224,7 +225,7 @@ internal object SonoraMediaCache {
         for (key in keys) {
             runCatching { cache.removeResource(key) }
         }
-        _cacheVersion.value++
+        _cacheVersion.update { it + 1 }
     }
 
     fun findCachedPlaybackKey(

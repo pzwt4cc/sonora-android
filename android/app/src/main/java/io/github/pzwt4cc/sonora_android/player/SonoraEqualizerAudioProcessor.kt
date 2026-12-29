@@ -19,7 +19,10 @@ import java.nio.ByteBuffer
 internal class SonoraEqualizerAudioProcessor(
     private val dataDir: String,
 ) : BaseAudioProcessor() {
+    @Volatile
     private var encodingCode: Int = 0
+    private var lastPassthrough: Boolean = true
+    private var lastPassthroughCheckNs: Long = 0L
 
     override fun onConfigure(
         inputAudioFormat: AudioProcessor.AudioFormat,
@@ -61,7 +64,14 @@ internal class SonoraEqualizerAudioProcessor(
         val channels = outputAudioFormat.channelCount
         if (code != 0 && channels > 0 && out.isDirect) {
             runCatching {
-                if (!eqAudioIsPassthrough()) {
+                val nowNs = System.nanoTime()
+                val passthrough = if (lastPassthrough && nowNs - lastPassthroughCheckNs < 100_000_000L) {
+                    true
+                } else {
+                    lastPassthroughCheckNs = nowNs
+                    eqAudioIsPassthrough().also { lastPassthrough = it }
+                }
+                if (!passthrough) {
                     val ptr = Pointer.nativeValue(Native.getDirectBufferPointer(out)).toULong()
                     eqAudioProcessPcmPtr(
                         ptr = ptr,

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use md5::{Digest as _, Md5};
 use reqwest::StatusCode;
 use reqwest::header::{AUTHORIZATION, USER_AGENT};
-use rusqlite::{OptionalExtension as _, params};
+use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -192,15 +192,7 @@ fn load_account(data_dir: &str, service: &str) -> StoredScrobbleAccount {
     let Ok(conn) = crate::open_database(data_dir) else {
         return StoredScrobbleAccount::default();
     };
-    let raw: Option<String> = conn
-        .query_row(
-            "SELECT value FROM app_state WHERE key = ?1",
-            params![account_key(service)],
-            |row| row.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten();
+    let raw = crate::secret_store::read_secret_state(&conn, &account_key(service));
     raw.and_then(|json| serde_json::from_str(&json).ok())
         .unwrap_or_default()
 }
@@ -212,13 +204,7 @@ fn save_account(
 ) -> Result<(), String> {
     let conn = crate::open_database(data_dir)?;
     let json = serde_json::to_string(account).map_err(|e| format!("serialize error: {e}"))?;
-    conn.execute(
-        "INSERT INTO app_state (key, value) VALUES (?1, ?2)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        params![account_key(service), json],
-    )
-    .map_err(|e| format!("SQLite error: {e}"))?;
-    Ok(())
+    crate::secret_store::write_secret_state(&conn, &account_key(service), &json)
 }
 
 fn delete_account(data_dir: &str, service: &str) -> bool {
