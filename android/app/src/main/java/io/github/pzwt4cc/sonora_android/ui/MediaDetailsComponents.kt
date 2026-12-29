@@ -78,6 +78,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -86,7 +87,9 @@ import androidx.compose.ui.util.lerp
 import coil.compose.AsyncImage
 import io.github.pzwt4cc.sonora_android.R
 import io.github.pzwt4cc.sonora_android.data.LocalTrack
+import io.github.pzwt4cc.sonora_android.data.LyricsLookupCache
 import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
+import io.github.pzwt4cc.sonora_android.i18n.stage3StringsFor
 import io.github.pzwt4cc.sonora_android.i18n.stage4StringsFor
 import io.github.pzwt4cc.sonora_android.i18n.stage5StringsFor
 import kotlinx.coroutines.Dispatchers
@@ -701,19 +704,14 @@ internal fun PlaylistEditorDialog(
                 )
             }
         },
-        dismissButton = {
-            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
-                Text(strings.cancelAction, color = SonoraTextSecondary)
-            }
-        },
         confirmButton = {
-            TextButton(
-                shape = SonoraButtonShape,
-                enabled = name.trim().isNotEmpty() && !copyingCover,
-                onClick = { onSave(name.trim(), description.trim(), coverPath) },
-            ) {
-                Text(s4.saveAction, color = SonoraPrimary, fontWeight = FontWeight.SemiBold)
-            }
+            SonoraDialogButtonRow(
+                dismissLabel = strings.cancelAction,
+                onDismiss = onDismiss,
+                confirmLabel = s4.saveAction,
+                confirmEnabled = name.trim().isNotEmpty() && !copyingCover,
+                onConfirm = { onSave(name.trim(), description.trim(), coverPath) },
+            )
         },
     )
 }
@@ -743,6 +741,7 @@ internal fun SongDetailView(
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
+    val s3 = remember(strings.localeTag) { stage3StringsFor(strings.localeTag) }
     val s4 = remember(strings.localeTag) { stage4StringsFor(strings.localeTag) }
     val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
 
@@ -772,40 +771,56 @@ internal fun SongDetailView(
         loadingInfo = false
     }
 
-    var lyricsData by remember(localTrack?.id, remoteTrack?.id) { mutableStateOf<LyricsData?>(null) }
-    var loadingLyrics by remember(localTrack?.id, remoteTrack?.id) { mutableStateOf(false) }
+    val lyricsLookupKey = remember(
+        title,
+        artist,
+        album,
+        durationMs,
+        localTrack?.id,
+        localTrack?.contentUri,
+        remoteTrack?.id,
+        remoteTrack?.provider,
+        lyricsForLocalFiles,
+        lyricsWordSyncedFirst,
+        lyricsProviderOrder,
+        enabledLyricsProviders,
+    ) {
+        LyricsLookupCache.buildKey(
+            title = title,
+            artist = artist,
+            album = album,
+            durationMs = durationMs,
+            trackId = remoteTrack?.id ?: localTrack?.id?.toString(),
+            trackProvider = remoteTrack?.provider ?: "offline",
+            localContentUri = localTrack?.contentUri,
+            lookupLocal = lyricsForLocalFiles,
+            wordSyncedFirst = lyricsWordSyncedFirst,
+            providerPriority = lyricsProviderOrder,
+            enabledProviders = enabledLyricsProviders,
+        )
+    }
+    val initialLyricsCache = remember(lyricsLookupKey) { LyricsLookupCache.peek(lyricsLookupKey) }
+    var lyricsData by remember(lyricsLookupKey) { mutableStateOf<LyricsData?>(initialLyricsCache?.data) }
+    var loadingLyrics by remember(lyricsLookupKey) { mutableStateOf(false) }
 
-    LaunchedEffect(localTrack?.id, remoteTrack?.id, lyricsEnabled) {
-        if (!lyricsEnabled || title.isBlank()) {
+    LaunchedEffect(lyricsLookupKey, lyricsEnabled, dataDir) {
+        if (!lyricsEnabled || title.isBlank() || enabledLyricsProviders.isEmpty()) {
             lyricsData = null
+            loadingLyrics = false
+            return@LaunchedEffect
+        }
+        val cached = LyricsLookupCache.peek(lyricsLookupKey)
+        if (cached != null) {
+            lyricsData = cached.data
+            loadingLyrics = false
             return@LaunchedEffect
         }
         loadingLyrics = true
-        lyricsData = withContext(Dispatchers.IO) {
-            runCatching {
-                val fd = localTrack?.let { tr ->
-                    runCatching {
-                        context.contentResolver.openFileDescriptor(tr.contentUri, "r")?.detachFd()
-                    }.getOrNull()
-                }
-                fetchLyrics(
-                    dataDir = dataDir,
-                    request = LyricsQueryRequest(
-                        title = title,
-                        artist = artist,
-                        album = album.takeIf { it.isNotBlank() },
-                        durationSecs = (durationMs / 1_000L).coerceAtLeast(0L).toULong(),
-                        trackId = remoteTrack?.id ?: localTrack?.id?.toString(),
-                        trackProvider = remoteTrack?.provider,
-                        localFd = fd,
-                        lookupLocal = lyricsForLocalFiles,
-                        wordSyncedFirst = lyricsWordSyncedFirst,
-                        providerPriority = lyricsProviderOrder,
-                        enabledProviders = enabledLyricsProviders.toList(),
-                    ),
-                )
-            }.getOrNull()
-        }
+        lyricsData = LyricsLookupCache.fetch(
+            context = context,
+            dataDir = dataDir,
+            key = lyricsLookupKey,
+        )
         loadingLyrics = false
     }
 
@@ -863,16 +878,16 @@ internal fun SongDetailView(
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = 16.dp,
+                top = 12.dp,
                 bottom = bottomPadding + 16.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "song_hero") {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Box(
                         modifier = Modifier
@@ -905,60 +920,81 @@ internal fun SongDetailView(
                         }
                     }
 
-                    Text(
-                        text = title.ifBlank { "Unknown Title" },
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = SonoraTextPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-
-                    if (artist.isNotBlank()) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
                         Text(
-                            text = artist,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = if (onArtistClick != null) SonoraPrimary else SonoraTextSecondary,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .then(if (onArtistClick != null) Modifier.clickable(onClick = onArtistClick) else Modifier)
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            text = title.ifBlank { s5.unknownTitle },
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = SonoraTextPrimary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                    }
-                    if (album.isNotBlank()) {
-                        Text(
-                            text = album,
-                            fontSize = 13.sp,
-                            color = if (onAlbumClick != null) SonoraTextSecondary else SonoraTextMuted,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .then(if (onAlbumClick != null) Modifier.clickable(onClick = onAlbumClick) else Modifier)
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
+                        if (artist.isNotBlank()) {
+                            Text(
+                                text = artist,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (onArtistClick != null) SonoraPrimary else SonoraTextSecondary,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .then(if (onArtistClick != null) Modifier.clickable(onClick = onArtistClick) else Modifier)
+                                    .padding(horizontal = 6.dp, vertical = 1.dp),
+                            )
+                        }
+                        if (album.isNotBlank()) {
+                            Text(
+                                text = album,
+                                fontSize = 13.sp,
+                                color = if (onAlbumClick != null) SonoraTextSecondary else SonoraTextMuted,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .then(if (onAlbumClick != null) Modifier.clickable(onClick = onAlbumClick) else Modifier)
+                                    .padding(horizontal = 6.dp, vertical = 1.dp),
+                            )
+                        }
                     }
 
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(top = 4.dp),
                     ) {
                         SongActionChip(
                             iconRes = R.drawable.ic_sonora_play,
                             label = strings.playAll,
                             accent = true,
                             onClick = onPlay,
+                            modifier = Modifier.fillMaxWidth(),
                         )
-                        SongActionChip(
-                            iconRes = R.drawable.ic_sonora_next,
-                            label = strings.playNextAction,
-                            onClick = onPlayNext,
-                        )
-                        SongActionChip(
-                            iconRes = R.drawable.ic_sonora_queue,
-                            label = strings.addToQueueAction,
-                            onClick = onAddToQueue,
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            SongActionChip(
+                                iconRes = R.drawable.ic_sonora_next,
+                                label = strings.playNextAction,
+                                onClick = onPlayNext,
+                                modifier = Modifier.weight(1f),
+                            )
+                            SongActionChip(
+                                iconRes = R.drawable.ic_sonora_queue,
+                                label = strings.addToQueueAction,
+                                onClick = onAddToQueue,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
             }
@@ -1004,9 +1040,9 @@ internal fun SongDetailView(
                                 info.bitDepth?.let { SongInfoRow(s5.fieldBitDepth, "$it-bit") }
                                 info.channels?.let { ch ->
                                     val chLabel = when (ch.toInt()) {
-                                        1 -> "Mono (1)"
-                                        2 -> "Stereo (2)"
-                                        else -> "${ch}ch"
+                                        1 -> s5.channelMono
+                                        2 -> s5.channelStereo
+                                        else -> s5.channelsCount(ch.toInt())
                                     }
                                     SongInfoRow(s5.fieldChannels, chLabel)
                                 }
@@ -1015,7 +1051,8 @@ internal fun SongDetailView(
                                 SongInfoRow(s5.fieldDuration, formatTrackDuration(durationMs))
                             }
                             localTrack?.filePath?.takeIf { it.isNotBlank() }?.let { path ->
-                                SongInfoRow(s5.fieldFilePath, path)
+                                val fileName = File(path).name.ifBlank { path }
+                                SongInfoRow(s5.fieldFilePath, fileName)
                             }
                         }
                     }
@@ -1125,6 +1162,13 @@ internal fun SongDetailView(
                                         color = SonoraPrimary,
                                     )
                                 }
+                                lyricsData?.isInstrumental == true && plainLyrics.isEmpty() -> {
+                                    Text(
+                                        text = s3.lyricsInstrumental,
+                                        fontSize = 13.sp,
+                                        color = SonoraTextSecondary,
+                                    )
+                                }
                                 plainLyrics.isEmpty() -> {
                                     Text(
                                         text = s5.noLyricsAvailable,
@@ -1176,19 +1220,22 @@ private fun SongActionChip(
     label: String,
     accent: Boolean = false,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Surface(
         shape = RoundedCornerShape(9.dp),
         color = if (accent) SonoraPrimary else SonoraSurface,
         border = if (accent) null else BorderStroke(1.dp, SonoraBorder),
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(9.dp))
             .clickable(onClick = onClick),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         ) {
             Icon(
                 painter = painterResource(iconRes),
@@ -1201,6 +1248,8 @@ private fun SongActionChip(
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 color = if (accent) SonoraOnPrimary else SonoraTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

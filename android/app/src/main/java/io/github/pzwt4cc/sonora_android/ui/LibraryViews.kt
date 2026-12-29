@@ -3215,39 +3215,14 @@ internal fun CreatePlaylistDialog(
             }
         },
         confirmButton = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(
-                    shape = SonoraButtonShape,
-                    onClick = onDismiss,
-                    modifier = Modifier.height(38.dp),
-                ) {
-                    Text(strings.cancelAction, color = SonoraTextSecondary, fontSize = 13.sp)
-                }
-                Surface(
-                    shape = RoundedCornerShape(7.dp),
-                    color = if (valid) SonoraPrimary else SonoraSurface,
-                    modifier = Modifier
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                        .clickable(enabled = valid) { onCreate(name.trim(), useRemote) },
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    ) {
-                        Text(
-                            text = strings.saveAction,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (valid) SonoraOnPrimary else SonoraTextMuted,
-                        )
-                    }
-                }
-            }
+            SonoraDialogButtonRow(
+                dismissLabel = strings.cancelAction,
+                onDismiss = onDismiss,
+                confirmLabel = strings.saveAction,
+                confirmEnabled = valid,
+                confirmFilled = true,
+                onConfirm = { onCreate(name.trim(), useRemote) },
+            )
         },
     )
 }
@@ -3303,6 +3278,9 @@ internal fun AddToPlaylistDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                val hasQueueActions = onPlayNext != null || onAddToQueue != null
+                val hasNavActions = onGoToAlbum != null || onGoToArtist != null
+                val hasMetaActions = onViewDetails != null || onEditTags != null
                 if (onPlayNext != null) {
                     DialogActionRow(
                         iconRes = R.drawable.ic_sonora_queue,
@@ -3317,32 +3295,57 @@ internal fun AddToPlaylistDialog(
                         onClick = onAddToQueue,
                     )
                 }
-                if (onGoToArtist != null) {
-                    DialogActionRow(
-                        iconRes = R.drawable.ic_sonora_artists,
-                        label = strings.goToArtistAction,
-                        onClick = onGoToArtist,
-                    )
+                if (hasNavActions) {
+                    if (hasQueueActions) {
+                        HorizontalDivider(
+                            color = SonoraRowDivider,
+                            thickness = 0.5.dp,
+                            modifier = Modifier.padding(vertical = 2.dp),
+                        )
+                    }
+                    if (onGoToAlbum != null) {
+                        DialogActionRow(
+                            iconRes = R.drawable.ic_sonora_albums,
+                            label = strings.goToAlbumAction,
+                            onClick = onGoToAlbum,
+                        )
+                    }
+                    if (onGoToArtist != null) {
+                        DialogActionRow(
+                            iconRes = R.drawable.ic_sonora_artists,
+                            label = strings.goToArtistAction,
+                            onClick = onGoToArtist,
+                        )
+                    }
                 }
-                if (onGoToAlbum != null) {
-                    DialogActionRow(
-                        iconRes = R.drawable.ic_sonora_albums,
-                        label = strings.goToAlbumAction,
-                        onClick = onGoToAlbum,
-                    )
+                if (hasMetaActions) {
+                    if (hasQueueActions || hasNavActions) {
+                        HorizontalDivider(
+                            color = SonoraRowDivider,
+                            thickness = 0.5.dp,
+                            modifier = Modifier.padding(vertical = 2.dp),
+                        )
+                    }
+                    if (onViewDetails != null) {
+                        DialogActionRow(
+                            iconRes = R.drawable.ic_sonora_info,
+                            label = s5.trackDetails,
+                            onClick = onViewDetails,
+                        )
+                    }
+                    if (onEditTags != null) {
+                        DialogActionRow(
+                            iconRes = R.drawable.ic_sonora_edit,
+                            label = s4.tagsEditTitle,
+                            onClick = onEditTags,
+                        )
+                    }
                 }
-                if (onViewDetails != null) {
-                    DialogActionRow(
-                        iconRes = R.drawable.ic_sonora_info,
-                        label = s5.trackDetails,
-                        onClick = onViewDetails,
-                    )
-                }
-                if (onEditTags != null) {
-                    DialogActionRow(
-                        iconRes = R.drawable.ic_sonora_edit,
-                        label = s4.tagsEditTitle,
-                        onClick = onEditTags,
+                if (hasQueueActions || hasNavActions || hasMetaActions) {
+                    HorizontalDivider(
+                        color = SonoraRowDivider,
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(vertical = 2.dp),
                     )
                 }
                 Surface(

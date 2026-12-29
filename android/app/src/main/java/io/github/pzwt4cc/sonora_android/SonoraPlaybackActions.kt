@@ -418,6 +418,20 @@ internal fun SonoraAppState.playRemoteQueueShuffled(queue: List<RemoteTrack>) {
     )
 }
 
+internal fun SonoraAppState.canSkipNextTrack(): Boolean {
+    localQueueVersionState.intValue
+    if (activeRemoteQueue.isEmpty()) {
+        val mc = controller ?: return false
+        return mc.hasNextMediaItem() ||
+            (repeatMode == Player.REPEAT_MODE_ALL && mc.mediaItemCount > 0) ||
+            (shuffleEnabled && mc.mediaItemCount > 1)
+    }
+    val nextIdx = activeRemoteIndex + 1
+    if (nextIdx in activeRemoteQueue.indices) return true
+    if (repeatMode == Player.REPEAT_MODE_ALL && activeRemoteQueue.isNotEmpty()) return true
+    return upNextTracks.any { sim -> activeRemoteQueue.none { it.id == sim.id } }
+}
+
 internal fun SonoraAppState.skipNextTrack() {
     val mc = controller ?: return
     if (activeRemoteQueue.isEmpty()) {
@@ -425,6 +439,13 @@ internal fun SonoraAppState.skipNextTrack() {
             mc.seekToNextMediaItem()
         } else if (mc.repeatMode == Player.REPEAT_MODE_ALL && mc.mediaItemCount > 0) {
             mc.seekToDefaultPosition(0)
+        } else if (mc.shuffleModeEnabled && mc.mediaItemCount > 1) {
+            val cur = mc.currentMediaItemIndex
+            val candidates = (0 until mc.mediaItemCount).filter { it != cur }
+            mc.seekToDefaultPosition(candidates.random())
+            if (mc.playbackState == Player.STATE_ENDED) {
+                mc.play()
+            }
         }
         return
     }

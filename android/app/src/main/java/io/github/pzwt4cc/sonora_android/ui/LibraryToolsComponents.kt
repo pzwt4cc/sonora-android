@@ -555,20 +555,16 @@ internal fun PlayHistoryScreen(
                 )
             },
             confirmButton = {
-                TextButton(
-                    shape = SonoraButtonShape,
-                    onClick = {
+                SonoraDialogButtonRow(
+                    dismissLabel = strings.cancelAction,
+                    onDismiss = { confirmClear = false },
+                    confirmLabel = s4.clearAction,
+                    confirmColor = SonoraDanger,
+                    onConfirm = {
                         confirmClear = false
                         onClearHistory()
                     },
-                ) {
-                    Text(s4.clearAction, color = SonoraDanger, fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                TextButton(shape = SonoraButtonShape, onClick = { confirmClear = false }) {
-                    Text(strings.cancelAction, color = SonoraTextSecondary)
-                }
+                )
             },
         )
     }
@@ -752,10 +748,13 @@ internal fun AudioTagEditorDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                shape = SonoraButtonShape,
-                enabled = !isLoading,
-                onClick = {
+            SonoraDialogButtonRow(
+                dismissLabel = strings.cancelAction,
+                onDismiss = onDismiss,
+                confirmLabel = s4.saveAction,
+                confirmEnabled = !isLoading,
+                confirmColor = SonoraTextPrimary,
+                onConfirm = {
                     val base = loaded ?: AudioTags(
                         title = "",
                         artists = emptyList(),
@@ -786,14 +785,7 @@ internal fun AudioTagEditorDialog(
                     )
                     onSave(track, updated)
                 },
-            ) {
-                Text(s4.saveAction, color = SonoraTextPrimary, fontWeight = FontWeight.SemiBold)
-            }
-        },
-        dismissButton = {
-            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
-                Text(strings.cancelAction, color = SonoraTextSecondary)
-            }
+            )
         },
     )
 }
@@ -1017,10 +1009,13 @@ internal fun SmartPlaylistEditorDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                shape = SonoraButtonShape,
-                enabled = valid,
-                onClick = {
+            SonoraDialogButtonRow(
+                dismissLabel = strings.cancelAction,
+                onDismiss = onDismiss,
+                confirmLabel = s4.saveAction,
+                confirmEnabled = valid,
+                confirmColor = SonoraTextPrimary,
+                onConfirm = {
                     val saved = SmartPlaylist(
                         id = initial?.id.orEmpty(),
                         name = name.trim(),
@@ -1030,18 +1025,7 @@ internal fun SmartPlaylistEditorDialog(
                     )
                     onSave(saved)
                 },
-            ) {
-                Text(
-                    text = s4.saveAction,
-                    color = if (valid) SonoraTextPrimary else SonoraTextMuted,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
-                Text(strings.cancelAction, color = SonoraTextSecondary)
-            }
+            )
         },
     )
 }

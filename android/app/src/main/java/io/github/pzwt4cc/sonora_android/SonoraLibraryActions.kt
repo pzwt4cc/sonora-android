@@ -723,9 +723,43 @@ internal fun SonoraAppState.togglePinLocalAlbum(album: LibraryAlbum) {
     }
 }
 
+internal fun SonoraAppState.openTrackDetails(
+    detail: LibraryDetail,
+    fromNowPlaying: Boolean = showNowPlaying,
+) {
+    showNowPlaying = false
+    detailStack = detailStack.filterNot {
+        it is LibraryDetail.LocalSong || it is LibraryDetail.RemoteSong
+    } + detail
+    returnToNowPlayingOnDetailBack = fromNowPlaying
+}
+
+internal fun SonoraAppState.popDetailBack() {
+    val popped = detailStack.lastOrNull()
+    detailStack = detailStack.dropLast(1)
+    if ((popped is LibraryDetail.LocalSong || popped is LibraryDetail.RemoteSong) && returnToNowPlayingOnDetailBack) {
+        returnToNowPlayingOnDetailBack = false
+        if (nowPlaying != null) {
+            showNowPlaying = true
+        }
+    } else {
+        returnToNowPlayingOnDetailBack = false
+    }
+}
+
+internal fun SonoraAppState.openNowPlaying() {
+    returnToNowPlayingOnDetailBack = false
+    detailStack = detailStack.filterNot {
+        it is LibraryDetail.LocalSong || it is LibraryDetail.RemoteSong
+    }
+    showNowPlaying = true
+}
+
 internal fun SonoraAppState.openLocalArtist(artistName: String) {
     val target = artistName.trim()
     if (target.isEmpty()) return
+    showNowPlaying = false
+    returnToNowPlayingOnDetailBack = false
     val found = artists.firstOrNull { it.name.equals(target, ignoreCase = true) }
         ?: artists.firstOrNull { it.name.contains(target, ignoreCase = true) }
     if (found != null) {
@@ -740,6 +774,8 @@ internal fun SonoraAppState.openLocalAlbum(
     artistName: String? = null,
     albumKey: String? = null,
 ) {
+    showNowPlaying = false
+    returnToNowPlayingOnDetailBack = false
     val byKey = albumKey?.let { k -> albums.firstOrNull { it.key == k } }
     val target = albumTitle.trim()
     val artist = artistName?.trim().orEmpty()
@@ -767,6 +803,8 @@ internal fun SonoraAppState.openRemoteArtist(
 ) {
     val target = artistName.trim()
     if (target.isEmpty() || providerSlug.isBlank()) return
+    showNowPlaying = false
+    returnToNowPlayingOnDetailBack = false
     val cached = if (providerSlug == activeProvider.slug) {
         remoteSearchResults.artists.firstOrNull { it.name.equals(target, ignoreCase = true) }
             ?: remoteSearchResults.artists.firstOrNull { it.name.contains(target, ignoreCase = true) }
@@ -808,6 +846,8 @@ internal fun SonoraAppState.openRemoteAlbum(
     val target = albumTitle.trim()
     val artist = artistName?.trim().orEmpty()
     if (target.isEmpty() || providerSlug.isBlank()) return
+    showNowPlaying = false
+    returnToNowPlayingOnDetailBack = false
     fun pickAlbum(list: List<RemoteAlbum>): RemoteAlbum? =
         (if (artist.isNotEmpty()) {
             list.firstOrNull {

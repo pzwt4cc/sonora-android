@@ -143,9 +143,35 @@ class PlaybackService : MediaSessionService() {
             super.removeListener(listener)
         }
 
+        private fun canShuffleNextLocal(): Boolean =
+            super.getShuffleModeEnabled() && super.getMediaItemCount() > 1
+
+        private fun seekNextLocal() {
+            if (super.hasNextMediaItem()) {
+                super.seekToNextMediaItem()
+            } else if (canShuffleNextLocal()) {
+                val cur = super.getCurrentMediaItemIndex()
+                val candidates = (0 until super.getMediaItemCount()).filter { it != cur }
+                super.seekToDefaultPosition(candidates.random())
+                if (super.getPlaybackState() == STATE_ENDED) {
+                    super.play()
+                }
+            }
+        }
+
         override fun getAvailableCommands(): Player.Commands {
             val base = super.getAvailableCommands()
-            val remote = remoteTransportDelegate?.takeIf { it.hasRemoteQueue() } ?: return base
+            val remote = remoteTransportDelegate?.takeIf { it.hasRemoteQueue() }
+            if (remote == null) {
+                return if (canShuffleNextLocal()) {
+                    base.buildUpon()
+                        .add(COMMAND_SEEK_TO_NEXT)
+                        .add(COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                        .build()
+                } else {
+                    base
+                }
+            }
             val builder = base.buildUpon()
             if (remote.canSkipNext()) {
                 builder.add(COMMAND_SEEK_TO_NEXT).add(COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
@@ -164,7 +190,7 @@ class PlaybackService : MediaSessionService() {
 
         override fun hasNextMediaItem(): Boolean =
             remoteTransportDelegate?.takeIf { it.hasRemoteQueue() }?.canSkipNext()
-                ?: super.hasNextMediaItem()
+                ?: (super.hasNextMediaItem() || canShuffleNextLocal())
 
         override fun hasPreviousMediaItem(): Boolean =
             remoteTransportDelegate?.takeIf { it.hasRemoteQueue() }?.canSkipPrevious()
@@ -172,12 +198,12 @@ class PlaybackService : MediaSessionService() {
 
         override fun seekToNext() {
             val remote = remoteTransportDelegate?.takeIf { it.hasRemoteQueue() }
-            if (remote != null) remote.onSkipNext() else super.seekToNext()
+            if (remote != null) remote.onSkipNext() else seekNextLocal()
         }
 
         override fun seekToNextMediaItem() {
             val remote = remoteTransportDelegate?.takeIf { it.hasRemoteQueue() }
-            if (remote != null) remote.onSkipNext() else super.seekToNextMediaItem()
+            if (remote != null) remote.onSkipNext() else seekNextLocal()
         }
 
         override fun seekToPrevious() {

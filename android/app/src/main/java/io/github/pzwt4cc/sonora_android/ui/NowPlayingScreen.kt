@@ -3,8 +3,10 @@ package io.github.pzwt4cc.sonora_android.ui
 import io.github.pzwt4cc.sonora_android.R
 import io.github.pzwt4cc.sonora_android.i18n.LocalAppStrings
 import io.github.pzwt4cc.sonora_android.i18n.Stage3Strings
+import io.github.pzwt4cc.sonora_android.data.LyricsLookupCache
 import io.github.pzwt4cc.sonora_android.i18n.eqStringsFor
 import io.github.pzwt4cc.sonora_android.i18n.stage3StringsFor
+import io.github.pzwt4cc.sonora_android.i18n.stage5StringsFor
 import io.github.pzwt4cc.sonora_android.player.AudioRouteDevice
 import io.github.pzwt4cc.sonora_android.player.AudioRouteMonitor
 
@@ -96,6 +98,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -105,12 +108,16 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -132,6 +139,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Constraints
@@ -146,7 +154,9 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -208,6 +218,38 @@ private data class ParsedInlineLine(
 
 private class BoundsHolder(var rect: Rect? = null)
 private class FloatHolder(var value: Float = 0f)
+
+private data class MorphingSheetShape(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+    val topCornerPx: Float,
+    val bottomCornerPx: Float,
+) : Shape {
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density,
+    ): Outline {
+        val t = topCornerPx.coerceAtLeast(0f)
+        val b = bottomCornerPx.coerceAtLeast(0f)
+        val rect = Rect(left, top, right.coerceAtLeast(left + 1f), bottom.coerceAtLeast(top + 1f))
+        return if (t > 0.5f || b > 0.5f) {
+            Outline.Rounded(
+                RoundRect(
+                    rect = rect,
+                    topLeft = CornerRadius(t, t),
+                    topRight = CornerRadius(t, t),
+                    bottomRight = CornerRadius(b, b),
+                    bottomLeft = CornerRadius(b, b),
+                ),
+            )
+        } else {
+            Outline.Rectangle(rect)
+        }
+    }
+}
 
 private val INLINE_STAMP_REGEX = Regex("<(\\d{1,2}:\\d{2}(?:[.:,]\\d{1,3})?)>")
 
@@ -432,6 +474,7 @@ internal fun NowPlayingScreen(
     isCoverExpanded: Boolean = isPlaying,
     positionMsProvider: () -> Long,
     durationMs: Long,
+    lyricsDurationMs: Long = durationMs,
     shuffleEnabled: Boolean,
     repeatMode: Int,
     ambientBackdrop: Boolean,
@@ -457,12 +500,15 @@ internal fun NowPlayingScreen(
     isObscured: Boolean = false,
     expandProgressProvider: () -> Float = { 1f },
     miniArtBounds: Rect? = null,
+    miniPlayerBounds: Rect? = null,
+    miniPlayerIsIsland: Boolean = false,
     activeTab: NowPlayingTab = NowPlayingTab.Artwork,
     onActiveTabChange: (NowPlayingTab) -> Unit = {},
     onDismiss: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
+    canSkipNext: Boolean = true,
     onSeekTo: (Long) -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
@@ -481,7 +527,7 @@ internal fun NowPlayingScreen(
     onToggleFavorite: (() -> Unit)? = null,
     onArtistClick: (() -> Unit)? = null,
     onAlbumClick: (() -> Unit)? = null,
-    onViewTrackDetails: (() -> Unit)? = null,
+    onOpenTrackMenu: (() -> Unit)? = null,
     onCoverLongClick: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -489,7 +535,19 @@ internal fun NowPlayingScreen(
     val view = LocalView.current
     val appStrings = LocalAppStrings.current
     val s3 = remember(appStrings.localeTag) { stage3StringsFor(appStrings.localeTag) }
+    val s5 = remember(appStrings.localeTag) { stage5StringsFor(appStrings.localeTag) }
     val eqStrings = remember(appStrings.localeTag) { eqStringsFor(appStrings.localeTag) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isLifecycleStarted by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            isLifecycleStarted = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val resolvedDataDir = remember(dataDir, context) { dataDir.ifBlank { context.filesDir.absolutePath } }
     var isSeeking by remember { mutableStateOf(false) }
     var sliderFraction by remember { mutableFloatStateOf(0f) }
@@ -500,32 +558,50 @@ internal fun NowPlayingScreen(
     } else {
         paletteProgressBar
     }
-    val lyricsFetchKey = remember(
-        state.mediaId,
+    val resolvedLyricsDurationMs = lyricsDurationMs.takeIf { it > 0L } ?: durationMs.coerceAtLeast(0L)
+    val lyricsLookupKey = remember(
+        state.title,
+        state.artist,
+        state.album,
+        resolvedLyricsDurationMs,
         trackId,
         trackProvider,
+        localContentUri,
         lyricsForLocalFiles,
         lyricsWordSyncedFirst,
         lyricsProviderOrder,
         enabledLyricsProviders,
     ) {
-        listOf(
-            state.mediaId,
-            trackId.orEmpty(),
-            trackProvider.orEmpty(),
-            lyricsForLocalFiles.toString(),
-            lyricsWordSyncedFirst.toString(),
-            lyricsProviderOrder.joinToString(","),
-            enabledLyricsProviders.sorted().joinToString(","),
+        LyricsLookupCache.buildKey(
+            title = state.title,
+            artist = state.artist,
+            album = state.album,
+            durationMs = resolvedLyricsDurationMs,
+            trackId = trackId,
+            trackProvider = trackProvider,
+            localContentUri = localContentUri,
+            lookupLocal = lyricsForLocalFiles,
+            wordSyncedFirst = lyricsWordSyncedFirst,
+            providerPriority = lyricsProviderOrder,
+            enabledProviders = enabledLyricsProviders,
         )
     }
-    var lyricsState by remember(lyricsFetchKey) { mutableStateOf<LyricsUiState>(LyricsUiState.Idle) }
+    var lyricsState by remember(lyricsLookupKey) {
+        val cached = LyricsLookupCache.peek(lyricsLookupKey)
+        mutableStateOf<LyricsUiState>(
+            when {
+                cached == null -> LyricsUiState.Idle
+                cached.data != null -> LyricsUiState.Loaded(cached.data)
+                else -> LyricsUiState.NotFound
+            },
+        )
+    }
     val dragScope = rememberCoroutineScope()
     var isDraggingSheet by remember { mutableStateOf(false) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     var dismissStartDragY by remember { mutableFloatStateOf(0f) }
     val coverSlotHolder = remember { BoundsHolder() }
-    val dragYHolder = remember { FloatHolder() }
+    val rootHeightPxHolder = remember { FloatHolder(2400f) }
     val snapBackAnim = remember { Animatable(0f) }
     val coverFlightShape = remember { RoundedCornerShape(12.dp) }
     val coverFlightCornerHolder = remember { FloatHolder() }
@@ -558,6 +634,18 @@ internal fun NowPlayingScreen(
     )
 
     val safeDuration = durationMs.coerceAtLeast(0L)
+    val currentExpandProvider by rememberUpdatedState(expandProgressProvider)
+    val effectiveExpandProgress: () -> Float = {
+        val baseP = currentExpandProvider().coerceIn(0f, 1f)
+        val dragDist = when {
+            !isOpen -> dismissStartDragY
+            isDraggingSheet -> dragOffsetY
+            else -> snapBackAnim.value
+        }.coerceAtLeast(0f)
+        val dragRangePx = (rootHeightPxHolder.value * 0.55f).coerceAtLeast(520f)
+        val dragP = (1f - dragDist / dragRangePx).coerceIn(0f, 1f)
+        (baseP * dragP).coerceIn(0f, 1f)
+    }
     val currentPositionProvider by rememberUpdatedState(positionMsProvider)
     val clampedPositionProvider = remember(safeDuration) {
         {
@@ -599,12 +687,17 @@ internal fun NowPlayingScreen(
         label = "panelProgress",
     )
 
-    LaunchedEffect(lyricsFetchKey, showLyrics, lyricsEnabled) {
+    LaunchedEffect(lyricsLookupKey, showLyrics, lyricsEnabled) {
         if (!lyricsEnabled) {
             lyricsState = LyricsUiState.Idle
             return@LaunchedEffect
         }
         if (!showLyrics) return@LaunchedEffect
+        val cached = LyricsLookupCache.peek(lyricsLookupKey)
+        if (cached != null) {
+            lyricsState = if (cached.data != null) LyricsUiState.Loaded(cached.data) else LyricsUiState.NotFound
+            return@LaunchedEffect
+        }
         if (lyricsState is LyricsUiState.Loaded || lyricsState is LyricsUiState.NotFound) {
             return@LaunchedEffect
         }
@@ -613,43 +706,12 @@ internal fun NowPlayingScreen(
             return@LaunchedEffect
         }
         lyricsState = LyricsUiState.Loading
-        val durationSecs = (safeDuration / 1000L).coerceAtLeast(0L).toULong()
-        val fetched = withContext(Dispatchers.IO) {
-            var localFd: Int? = null
-            if (localContentUri != null && "Local" in enabledLyricsProviders && trackProvider == "offline") {
-                runCatching {
-                    val pfd = context.contentResolver.openFileDescriptor(localContentUri, "r")
-                    if (pfd != null) {
-                        localFd = try {
-                            pfd.detachFd()
-                        } catch (err: Throwable) {
-                            runCatching { pfd.close() }
-                            null
-                        }
-                    }
-                }
-            }
-            val request = LyricsQueryRequest(
-                title = state.title,
-                artist = state.artist,
-                album = state.album.ifBlank { null },
-                durationSecs = durationSecs,
-                trackId = trackId,
-                trackProvider = trackProvider,
-                localFd = localFd,
-                lookupLocal = lyricsForLocalFiles,
-                wordSyncedFirst = lyricsWordSyncedFirst,
-                providerPriority = lyricsProviderOrder,
-                enabledProviders = enabledLyricsProviders.toList(),
-            )
-            runCatching {
-                fetchLyrics(
-                    dataDir = resolvedDataDir,
-                    request = request,
-                )
-            }.getOrNull()
-        }
-        lyricsState = if (fetched != null && (fetched.lines.isNotEmpty() || fetched.isInstrumental)) {
+        val fetched = LyricsLookupCache.fetch(
+            context = context,
+            dataDir = resolvedDataDir,
+            key = lyricsLookupKey,
+        )
+        lyricsState = if (fetched != null) {
             LyricsUiState.Loaded(fetched)
         } else {
             LyricsUiState.NotFound
@@ -676,6 +738,10 @@ internal fun NowPlayingScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                val h = coords.size.height.toFloat()
+                if (h > 1f) rootHeightPxHolder.value = h
+            }
             .then(
                 if (isOpen) {
                     Modifier.pointerInput(onDismiss) {
@@ -744,19 +810,62 @@ internal fun NowPlayingScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clipToBounds()
                 .graphicsLayer {
-                    val p = expandProgressProvider().coerceIn(0f, 1f)
-                    val currentY = when {
-                        !isOpen -> dismissStartDragY
-                        isDraggingSheet -> dragOffsetY
-                        else -> snapBackAnim.value
-                    }
-                    val dragDim = (1f - (currentY / 900f)).coerceIn(0.6f, 1f)
-                    alpha = ((p - 0.08f) / 0.92f).coerceIn(0f, 1f) * dragDim
+                    alpha = effectiveExpandProgress() * 0.45f
                 }
-                .background(SonoraBg),
+                .background(Color.Black),
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val p = effectiveExpandProgress()
+                    val mini = miniPlayerBounds
+                    if (mini != null && mini.width > 1f && mini.height > 1f && p < 0.999f) {
+                        val inv = 1f - p
+                        val targetCornerPx = if (miniPlayerIsIsland) 12.dp.toPx() else 0f
+                        val midPeak = (p * inv * 4f).coerceIn(0f, 1f) * 24.dp.toPx()
+                        val left = mini.left * inv
+                        val top = mini.top * inv
+                        val right = mini.right * inv + size.width * p
+                        val bottom = mini.bottom * inv + size.height * p
+                        val topCorner = targetCornerPx * inv + midPeak
+                        val bottomCorner = targetCornerPx * inv + (if (miniPlayerIsIsland) midPeak * 0.6f else 0f)
+                        translationY = 0f
+                        alpha = 1f
+                        shape = MorphingSheetShape(
+                            left = left,
+                            top = top,
+                            right = right,
+                            bottom = bottom,
+                            topCornerPx = topCorner,
+                            bottomCornerPx = bottomCorner,
+                        )
+                        clip = true
+                    } else if (mini == null && p < 0.999f) {
+                        translationY = (1f - p) * size.height
+                        alpha = 1f
+                        val cornerPx = ((1f - p) * 4f).coerceIn(0f, 1f) * 28.dp.toPx()
+                        shape = RoundedCornerShape(topStart = cornerPx, topEnd = cornerPx)
+                        clip = cornerPx > 0.5f
+                    } else {
+                        translationY = 0f
+                        alpha = 1f
+                        shape = RectangleShape
+                        clip = false
+                    }
+                },
         ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val p = effectiveExpandProgress()
+                        alpha = (p / 0.32f).coerceIn(0f, 1f)
+                    }
+                    .background(SonoraBg),
+            ) {
             if (ambientBackdrop) {
                 val ambientColors = remember(SonoraBg, paletteIsDark, coverTint) {
                     resolveAmbientColors(
@@ -790,24 +899,25 @@ internal fun NowPlayingScreen(
                         .fillMaxWidth()
                         .height(176.dp)
                         .graphicsLayer {
-                            alpha = (1f - panelProgress * 1.4f).coerceIn(0f, 1f)
+                            val p = effectiveExpandProgress()
+                            alpha = (1f - panelProgress * 1.4f).coerceIn(0f, 1f) * ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
                         },
                 )
             }
-        }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .offset {
-                    val y = when {
-                        !isOpen -> dismissStartDragY
-                        isDraggingSheet -> dragOffsetY
-                        else -> snapBackAnim.value
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = (1f - effectiveExpandProgress()).coerceIn(0f, 1f)
                     }
-                    dragYHolder.value = y
-                    IntOffset(0, y.roundToInt())
-                }
+                    .background(SonoraPopover),
+            )
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
@@ -819,7 +929,7 @@ internal fun NowPlayingScreen(
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
                     .graphicsLayer {
-                        val p = expandProgressProvider().coerceIn(0f, 1f)
+                        val p = effectiveExpandProgress()
                         alpha = ((p - 0.28f) / 0.72f).coerceIn(0f, 1f)
                         translationY = (1f - p) * 20.dp.toPx()
                     },
@@ -976,7 +1086,7 @@ internal fun NowPlayingScreen(
                         )
                     }
 
-                    if (onViewTrackDetails != null) {
+                    if (onOpenTrackMenu != null) {
                         Box(
                             modifier = Modifier
                                 .size(38.dp)
@@ -984,13 +1094,13 @@ internal fun NowPlayingScreen(
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
-                                    onClick = onViewTrackDetails,
+                                    onClick = onOpenTrackMenu,
                                 ),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                painter = painterResource(R.drawable.ic_sonora_info),
-                                contentDescription = null,
+                                painter = painterResource(R.drawable.ic_sonora_more_vert),
+                                contentDescription = s5.moreOptionsDesc,
                                 tint = SonoraTextSecondary,
                                 modifier = Modifier.size(19.dp),
                             )
@@ -1009,7 +1119,7 @@ internal fun NowPlayingScreen(
                 content = {
                     // Child 0: Cover art / LyricsDeck viewport
                     Box(modifier = Modifier.fillMaxSize()) {
-                        if (panelProgress < 0.99f) {
+                        run {
                             val coverAlpha = (1f - panelProgress * 1.4f).coerceIn(0f, 1f)
                             Box(
                                 modifier = Modifier
@@ -1022,14 +1132,14 @@ internal fun NowPlayingScreen(
                                         .fillMaxWidth()
                                         .aspectRatio(1f)
                                         .onGloballyPositioned { coords ->
-                                            coverSlotHolder.rect = coords.boundsInRoot().translate(0f, -dragYHolder.value)
+                                            coverSlotHolder.rect = coords.boundsInRoot()
                                         },
                                 ) {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .graphicsLayer {
-                                                val p = expandProgressProvider().coerceIn(0f, 1f)
+                                                val p = effectiveExpandProgress()
                                                 val mini = miniArtBounds
                                                 val slot = coverSlotHolder.rect
                                                 val canFly = mini != null && slot != null && slot.width > 1f && mini.width > 1f
@@ -1057,13 +1167,8 @@ internal fun NowPlayingScreen(
                                                 clip = true
                                                 if (canFly && p < 0.999f) {
                                                     val inv = 1f - p
-                                                    val currentY = when {
-                                                        !isOpen -> dismissStartDragY
-                                                        isDraggingSheet -> dragOffsetY
-                                                        else -> snapBackAnim.value
-                                                    }
                                                     translationX = (mini!!.center.x - slot!!.center.x) * inv
-                                                    translationY = (mini.center.y - slot.center.y - currentY) * inv
+                                                    translationY = (mini.center.y - slot.center.y) * inv
                                                 } else if (!canFly && p < 0.999f) {
                                                     translationY = (1f - p) * size.height * 0.35f
                                                     alpha = p
@@ -1071,7 +1176,7 @@ internal fun NowPlayingScreen(
                                             }
                                             .drawWithContent {
                                                 drawContent()
-                                                val p = expandProgressProvider().coerceIn(0f, 1f)
+                                                val p = effectiveExpandProgress()
                                                 if (p > 0.02f) {
                                                     val cornerPx = coverFlightCornerHolder.value.takeIf { it > 0f } ?: 12.dp.toPx()
                                                     drawRoundRect(
@@ -1082,7 +1187,7 @@ internal fun NowPlayingScreen(
                                                 }
                                             }
                                             .then(
-                                                if (onCoverLongClick != null) {
+                                                if (onCoverLongClick != null && !showPanel) {
                                                     Modifier.combinedClickable(
                                                         interactionSource = remember { MutableInteractionSource() },
                                                         indication = null,
@@ -1117,7 +1222,7 @@ internal fun NowPlayingScreen(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .graphicsLayer {
-                                        val p = expandProgressProvider().coerceIn(0f, 1f)
+                                        val p = effectiveExpandProgress()
                                         val cAlpha = ((p - 0.28f) / 0.72f).coerceIn(0f, 1f)
                                         alpha = ((panelProgress - 0.15f) / 0.85f).coerceIn(0f, 1f) * cAlpha
                                         translationY = (1f - p) * 28.dp.toPx()
@@ -1136,6 +1241,7 @@ internal fun NowPlayingScreen(
                                                 positionMsProvider = clampedPositionProvider,
                                                 isPlaying = isPlaying,
                                                 isSeeking = isSeeking,
+                                                isActive = isOpen && !isObscured && showLyrics && isLifecycleStarted,
                                                 totalDurationMs = safeDuration,
                                                 karaokeLyrics = karaokeLyrics,
                                                 blurLyrics = blurLyrics && panelProgress > 0.98f,
@@ -1166,7 +1272,7 @@ internal fun NowPlayingScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .graphicsLayer {
-                                val p = expandProgressProvider().coerceIn(0f, 1f)
+                                val p = effectiveExpandProgress()
                                 val cAlpha = ((p - 0.28f) / 0.72f).coerceIn(0f, 1f)
                                 alpha = (1f - panelProgress * 1.6f).coerceIn(0f, 1f) * cAlpha
                                 translationY = (1f - p) * 28.dp.toPx()
@@ -1270,7 +1376,7 @@ internal fun NowPlayingScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .graphicsLayer {
-                                val p = expandProgressProvider().coerceIn(0f, 1f)
+                                val p = effectiveExpandProgress()
                                 val cAlpha = ((p - 0.28f) / 0.72f).coerceIn(0f, 1f)
                                 alpha = (1f - 0.10f * panelProgress) * cAlpha
                                 translationY = (1f - p) * 32.dp.toPx()
@@ -1385,12 +1491,13 @@ internal fun NowPlayingScreen(
 
                         IconButton(
                             onClick = onNext,
+                            enabled = canSkipNext,
                             modifier = Modifier.size(48.dp).then(controlScaleModifier),
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_sonora_next),
                                 contentDescription = appStrings.nextTrackDesc,
-                                tint = SonoraTextPrimary,
+                                tint = if (canSkipNext) SonoraTextPrimary else SonoraTextMuted.copy(alpha = 0.4f),
                                 modifier = Modifier.size(28.dp),
                             )
                         }
@@ -1494,11 +1601,39 @@ internal fun NowPlayingScreen(
                 modifier = Modifier
                     .padding(top = 6.dp)
                     .graphicsLayer {
-                        val p = expandProgressProvider().coerceIn(0f, 1f)
+                        val p = effectiveExpandProgress()
                         alpha = ((p - 0.28f) / 0.72f).coerceIn(0f, 1f)
                         translationY = (1f - p) * 32.dp.toPx()
                     },
             )
+            }
+
+            if (miniPlayerIsIsland && miniPlayerBounds != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithContent {
+                            val p = effectiveExpandProgress()
+                            val mini = miniPlayerBounds
+                            if (p < 0.999f && mini.width > 1f && mini.height > 1f) {
+                                val inv = 1f - p
+                                val midPeak = (p * inv * 4f).coerceIn(0f, 1f) * 24.dp.toPx()
+                                val left = mini.left * inv
+                                val top = mini.top * inv
+                                val right = mini.right * inv + size.width * p
+                                val bottom = mini.bottom * inv + size.height * p
+                                val corner = 12.dp.toPx() * inv + midPeak
+                                drawRoundRect(
+                                    color = SonoraBorder.copy(alpha = inv * (p / 0.32f).coerceIn(0f, 1f)),
+                                    topLeft = Offset(left, top),
+                                    size = Size((right - left).coerceAtLeast(1f), (bottom - top).coerceAtLeast(1f)),
+                                    cornerRadius = CornerRadius(corner, corner),
+                                    style = Stroke(width = 1.dp.toPx()),
+                                )
+                            }
+                        },
+                )
+            }
         }
     }
 }
@@ -1546,6 +1681,7 @@ private fun LyricsDeck(
     positionMsProvider: () -> Long,
     isPlaying: Boolean,
     isSeeking: Boolean,
+    isActive: Boolean,
     totalDurationMs: Long,
     karaokeLyrics: Boolean,
     blurLyrics: Boolean,
@@ -1634,9 +1770,10 @@ private fun LyricsDeck(
             }
             var smoothPositionMs by remember(data) { mutableLongStateOf(positionMsProvider()) }
             val currentPosProvider by rememberUpdatedState(positionMsProvider)
-            LaunchedEffect(data, isPlaying, isSeeking, totalDurationMs) {
+            LaunchedEffect(data, isPlaying, isSeeking, isActive, totalDurationMs) {
                 val initial = currentPosProvider()
                 smoothPositionMs = initial
+                if (!isActive) return@LaunchedEffect
                 if (!isPlaying || isSeeking) {
                     snapshotFlow { currentPosProvider() }.collect { pos ->
                         smoothPositionMs = pos
@@ -1792,6 +1929,17 @@ private fun LyricsDeck(
                     modifier = Modifier
                         .fillMaxSize()
                         .nestedScroll(userScrollPauseConnection)
+                        .layout { measurable, constraints ->
+                            val padPx = 12.dp.roundToPx()
+                            val wideConstraints = constraints.copy(
+                                minWidth = (constraints.maxWidth + padPx * 2).coerceAtLeast(0),
+                                maxWidth = (constraints.maxWidth + padPx * 2).coerceAtLeast(0),
+                            )
+                            val placeable = measurable.measure(wideConstraints)
+                            layout(constraints.maxWidth, constraints.maxHeight) {
+                                placeable.place(-padPx, 0)
+                            }
+                        }
                         .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                         .drawWithContent {
                             drawContent()
@@ -1805,7 +1953,7 @@ private fun LyricsDeck(
                                 blendMode = BlendMode.DstIn,
                             )
                         },
-                    contentPadding = PaddingValues(top = 44.dp, bottom = 160.dp),
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 44.dp, bottom = 160.dp),
                     verticalArrangement = Arrangement.spacedBy((16f * scale).coerceAtLeast(12f).dp),
                 ) {
                     itemsIndexed(displayItems, key = { idx, item ->
@@ -1948,7 +2096,7 @@ private fun LyricsDeck(
                             start = if (line.voiceCounter) 18.dp else 0.dp,
                             end = if (line.voiceCounter) 0.dp else 18.dp,
                         )
-                        .then(if (blurDp > 0.1.dp) Modifier.blur(blurDp) else Modifier)
+                        .then(if (blurDp > 0.1.dp) Modifier.blur(blurDp, edgeTreatment = BlurredEdgeTreatment.Unbounded) else Modifier)
                         .graphicsLayer {
                             scaleX = lineScale
                             scaleY = lineScale
@@ -2527,7 +2675,7 @@ private fun NowPlayingVisualizer(
 
     LaunchedEffect(dataDir, active, isPlaying, isLifecycleStarted) {
         val showNow = active && isPlaying && isLifecycleStarted
-        if (!showNow && presence <= 0.002f) {
+        if (!isLifecycleStarted || (!showNow && presence <= 0.002f)) {
             leftBands.fill(0f)
             rightBands.fill(0f)
             presence = 0f

@@ -121,30 +121,30 @@ The generated APK will be at `android/app/build/outputs/apk/debug/app-debug.apk`
 
 ## Translations
 
-Core UI, streaming, appearance, scrobbling, equalizer, and widget strings (512 keys) are translated for all 20 shipped locales. Android-specific extra feature strings (`ExtraFeaturesStrings.kt`, 113 keys) are currently available in English and Russian only and fall back to English for other locales.
+Core UI, streaming, appearance, scrobbling, equalizer, and widget strings (512 keys) are translated for all 20 shipped locales. Android-specific extra feature strings (`ExtraFeaturesStrings.kt`, 119 keys) are currently available in English and Russian only and fall back to English for other locales.
 
 | Language                       | Translated | Coverage |
 | ------------------------------ | ---------- | -------- |
-| English (`en-US`)              | 625/625    | 100%     |
-| Deutsch (`de`)                 | 512/625    | 82%      |
-| Español (`es`)                 | 512/625    | 82%      |
-| Català (`ca`)                  | 512/625    | 82%      |
-| Français (`fr`)                | 512/625    | 82%      |
-| Italiano (`it`)                | 512/625    | 82%      |
-| Bahasa Indonesia (`id`)        | 512/625    | 82%      |
-| 日本語 (`ja`)                  | 512/625    | 82%      |
-| 한국어 (`ko`)                  | 512/625    | 82%      |
-| Русский (`ru`)                 | 625/625    | 100%     |
-| Українська (`uk`)              | 512/625    | 82%      |
-| Polski (`pl`)                  | 512/625    | 82%      |
-| Čeština (`cs`)                 | 512/625    | 82%      |
-| Português (Brasil) (`pt-BR`)   | 512/625    | 82%      |
-| Português (Portugal) (`pt-PT`) | 512/625    | 82%      |
-| 简体中文 (`zh-CN`)             | 512/625    | 82%      |
-| Türkçe (`tr`)                  | 512/625    | 82%      |
-| Shqip (`sq`)                   | 512/625    | 82%      |
-| Tiếng Việt (`vi`)              | 512/625    | 82%      |
-| فارسی (`fa`)                   | 512/625    | 82%      |
+| English (`en-US`)              | 631/631    | 100%     |
+| Deutsch (`de`)                 | 512/631    | 81%      |
+| Español (`es`)                 | 512/631    | 81%      |
+| Català (`ca`)                  | 512/631    | 81%      |
+| Français (`fr`)                | 512/631    | 81%      |
+| Italiano (`it`)                | 512/631    | 81%      |
+| Bahasa Indonesia (`id`)        | 512/631    | 81%      |
+| 日本語 (`ja`)                  | 512/631    | 81%      |
+| 한국어 (`ko`)                  | 512/631    | 81%      |
+| Русский (`ru`)                 | 631/631    | 100%     |
+| Українська (`uk`)              | 512/631    | 81%      |
+| Polski (`pl`)                  | 512/631    | 81%      |
+| Čeština (`cs`)                 | 512/631    | 81%      |
+| Português (Brasil) (`pt-BR`)   | 512/631    | 81%      |
+| Português (Portugal) (`pt-PT`) | 512/631    | 81%      |
+| 简体中文 (`zh-CN`)             | 512/631    | 81%      |
+| Türkçe (`tr`)                  | 512/631    | 81%      |
+| Shqip (`sq`)                   | 512/631    | 81%      |
+| Tiếng Việt (`vi`)              | 512/631    | 81%      |
+| فارسی (`fa`)                   | 512/631    | 81%      |
 
 ## Upstream & Credits
 

@@ -1973,6 +1973,7 @@ internal fun MiniPlayer(
     progressProvider: () -> Float,
     artworkAlphaProvider: () -> Float = { 1f },
     onArtworkBoundsChanged: ((Rect) -> Unit)? = null,
+    onContainerBoundsChanged: ((Rect) -> Unit)? = null,
     isIsland: Boolean = false,
     bottomNavInset: Boolean = false,
     isFavorite: Boolean = false,
@@ -1982,6 +1983,7 @@ internal fun MiniPlayer(
     onPrevious: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
+    canSkipNext: Boolean = true,
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -2067,6 +2069,15 @@ internal fun MiniPlayer(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .then(
+                if (onContainerBoundsChanged != null) {
+                    Modifier.onGloballyPositioned { coords ->
+                        onContainerBoundsChanged(coords.boundsInRoot())
+                    }
+                } else {
+                    Modifier
+                },
+            )
             .offset { IntOffset(0, currentOffsetY.roundToInt()) }
             .graphicsLayer {
                 alpha = (1f - (currentOffsetY / (dismissDistancePx * 2f))).coerceIn(0.25f, 1f)
@@ -2194,12 +2205,13 @@ internal fun MiniPlayer(
 
                 IconButton(
                     onClick = onNext,
+                    enabled = canSkipNext,
                     modifier = Modifier.size(32.dp),
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_sonora_next),
                         contentDescription = LocalAppStrings.current.nextTrackDesc,
-                        tint = SonoraTextPrimary,
+                        tint = if (canSkipNext) SonoraTextPrimary else SonoraTextMuted.copy(alpha = 0.4f),
                         modifier = Modifier.size(17.dp),
                     )
                 }
@@ -2787,5 +2799,84 @@ internal fun ProviderProfileCard(
         }
 
         trailing?.invoke()
+    }
+}
+
+
+@Composable
+internal fun SonoraDialogButtonRow(
+    dismissLabel: String,
+    onDismiss: () -> Unit,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    dismissEnabled: Boolean = true,
+    confirmEnabled: Boolean = true,
+    confirmColor: Color = SonoraPrimary,
+    confirmFilled: Boolean = false,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TextButton(
+            shape = SonoraButtonShape,
+            enabled = dismissEnabled,
+            onClick = onDismiss,
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 40.dp),
+        ) {
+            Text(
+                text = dismissLabel,
+                color = if (dismissEnabled) SonoraTextSecondary else SonoraTextMuted,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (confirmFilled) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = if (confirmEnabled) confirmColor else SonoraSurface,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 40.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = confirmEnabled, onClick = onConfirm),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                ) {
+                    Text(
+                        text = confirmLabel,
+                        color = if (confirmEnabled) SonoraOnPrimary else SonoraTextMuted,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        } else {
+            TextButton(
+                shape = SonoraButtonShape,
+                enabled = confirmEnabled,
+                onClick = onConfirm,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 40.dp),
+            ) {
+                Text(
+                    text = confirmLabel,
+                    color = if (confirmEnabled) confirmColor else SonoraTextMuted,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
