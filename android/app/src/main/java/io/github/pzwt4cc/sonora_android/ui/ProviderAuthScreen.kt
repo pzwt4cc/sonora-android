@@ -101,6 +101,9 @@ import uniffi.sonora_ffi.saveYoutubeSession
 import uniffi.sonora_ffi.signInJellyfin
 import uniffi.sonora_ffi.signInSubsonic
 import uniffi.sonora_ffi.startPlexPinAuth
+import uniffi.sonora_ffi.cancelSpotifyOauth
+import uniffi.sonora_ffi.pollSpotifyOauth
+import uniffi.sonora_ffi.startSpotifyOauth
 import uniffi.sonora_ffi.startTidalDeviceAuth
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -361,6 +364,7 @@ internal fun ProviderAuthScreen(
                     dataDir = dataDir,
                     onSuccess = onSuccess,
                 )
+                MusicProviderOption.Spotify,
                 MusicProviderOption.Tidal,
                 MusicProviderOption.Plex -> ChallengeBrowserSignInContent(
                     provider = provider,
@@ -1227,6 +1231,7 @@ private fun ChallengeBrowserSignInContent(
     var challenge by remember(provider) { mutableStateOf<AuthStartChallenge?>(null) }
     var errorMessage by remember(provider) { mutableStateOf<String?>(null) }
     var autoOpenedUrl by remember(provider) { mutableStateOf<String?>(null) }
+    var retryNonce by remember(provider) { mutableIntStateOf(0) }
     val resumeTrigger = remember(provider) { Channel<Unit>(Channel.CONFLATED) }
 
     fun openExternalBrowser(url: String) {
@@ -1238,9 +1243,25 @@ private fun ChallengeBrowserSignInContent(
         }
     }
 
-    LaunchedEffect(provider) {
+    var completed by remember(provider) { mutableStateOf(false) }
+    DisposableEffect(provider) {
+        onDispose {
+            if (provider == MusicProviderOption.Spotify && !completed) {
+                Thread { runCatching { cancelSpotifyOauth(dataDir) } }.start()
+            }
+        }
+    }
+
+    LaunchedEffect(provider, retryNonce) {
+        challenge = null
+        errorMessage = null
+        autoOpenedUrl = null
         val started = withContext(Dispatchers.IO) {
+            if (provider == MusicProviderOption.Spotify && retryNonce > 0) {
+                runCatching { cancelSpotifyOauth(dataDir) }
+            }
             when (provider) {
+                MusicProviderOption.Spotify -> startSpotifyOauth(dataDir)
                 MusicProviderOption.Tidal -> startTidalDeviceAuth()
                 MusicProviderOption.Plex -> startPlexPinAuth(dataDir)
                 else -> null
@@ -1281,12 +1302,14 @@ private fun ChallengeBrowserSignInContent(
             }
             val polled = withContext(Dispatchers.IO) {
                 when (provider) {
+                    MusicProviderOption.Spotify -> pollSpotifyOauth(dataDir)
                     MusicProviderOption.Tidal -> pollTidalDeviceAuth(dataDir, active.pollId)
                     MusicProviderOption.Plex -> pollPlexPinAuth(dataDir, active.pollId, active.code)
                     else -> null
                 }
             } ?: break
             if (polled.ok) {
+                completed = true
                 onSuccess()
                 break
             } else if (!polled.pending) {
@@ -1373,7 +1396,26 @@ private fun ChallengeBrowserSignInContent(
                         )
                     }
 
-                    if (active != null) {
+                    if (errorMessage != null) {
+                        Surface(
+                            shape = RoundedCornerShape(7.dp),
+                            color = SonoraTextPrimary,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .clickable { retryNonce++ },
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = strings.retryAction,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = SonoraBg,
+                                )
+                            }
+                        }
+                    } else if (active != null) {
                         Surface(
                             shape = RoundedCornerShape(7.dp),
                             color = SonoraTextPrimary,

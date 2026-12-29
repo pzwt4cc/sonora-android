@@ -273,7 +273,7 @@ async fn request_at(
             // Repeating the same metadata read on HTTP/2 can hit the same frame budget.
             static HTTP1: OnceCell<Client> = OnceCell::const_new();
             let client = HTTP1
-                .get_or_try_init(|| async { api_client().http1_only().build() })
+                .get_or_try_init(|| async { api_client(true).http1_only().build() })
                 .await?;
             response_bytes(build(client).send().await?).await
         }
@@ -320,12 +320,37 @@ async fn response_bytes(response: Response) -> Result<Bytes> {
     Ok(body.into())
 }
 
-fn api_client() -> reqwest::ClientBuilder {
-    Client::builder()
+#[cfg(target_os = "android")]
+fn android_tls(http1_only: bool) -> rustls::ClientConfig {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let mut tls = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .expect("valid default TLS protocol versions")
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    tls.alpn_protocols = if http1_only {
+        vec![b"http/1.1".to_vec()]
+    } else {
+        vec![b"h2".to_vec(), b"http/1.1".to_vec()]
+    };
+    tls
+}
+
+fn api_client(http1_only: bool) -> reqwest::ClientBuilder {
+    initialize_tls();
+    let builder = Client::builder()
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(API_TIMEOUT)
-        .timeout(API_TIMEOUT)
+        .timeout(API_TIMEOUT);
+    #[cfg(target_os = "android")]
+    let builder = builder.use_preconfigured_tls(android_tls(http1_only));
+    let _ = http1_only;
+    builder
 }
 
 /// Builds and sends a request using the shared Spotify client.
@@ -334,7 +359,7 @@ pub(crate) async fn request(
 ) -> reqwest::Result<Response> {
     initialize_tls();
     let client = HTTP
-        .get_or_try_init(|| async { api_client().build() })
+        .get_or_try_init(|| async { api_client(false).build() })
         .await?;
     build(client).send().await
 }
@@ -351,11 +376,13 @@ pub fn media_client() -> Result<&'static Client> {
     initialize_tls();
     MEDIA
         .get_or_init(|| {
-            Client::builder()
+            let builder = Client::builder()
                 .https_only(true)
                 .connect_timeout(Duration::from_secs(5))
-                .read_timeout(Duration::from_secs(8))
-                .build()
+                .read_timeout(Duration::from_secs(8));
+            #[cfg(target_os = "android")]
+            let builder = builder.use_preconfigured_tls(android_tls(false));
+            builder.build()
         })
         .as_ref()
         .map_err(|error| anyhow::anyhow!("cannot build the Spotify media client: {error}"))
