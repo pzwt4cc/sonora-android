@@ -10,6 +10,7 @@ mod provider;
 mod romanize;
 mod scrobble;
 mod soundcloud;
+mod spotify;
 #[path = "../../sound/src/spectrum/mod.rs"]
 #[allow(dead_code, unused_imports)]
 mod spectrum;
@@ -234,6 +235,21 @@ pub fn exchange_spotify_oauth_code(
     code_verifier: String,
 ) -> AuthActionResult {
     auth::exchange_spotify_oauth_code_impl(&data_dir, &code, &redirect_uri, &code_verifier)
+}
+
+#[uniffi::export]
+pub fn start_spotify_oauth(data_dir: String) -> AuthStartChallenge {
+    spotify::start_oauth(&data_dir)
+}
+
+#[uniffi::export]
+pub fn poll_spotify_oauth(data_dir: String) -> AuthActionResult {
+    spotify::poll_oauth(&data_dir)
+}
+
+#[uniffi::export]
+pub fn cancel_spotify_oauth(data_dir: String) {
+    spotify::cancel_oauth(&data_dir);
 }
 
 #[uniffi::export]

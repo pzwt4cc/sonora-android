@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use sha1::Sha1;
 
 use crate::auth::{
-    PLEX_API, PLEX_PRODUCT, SPOTIFY_CLIENT_ID, SPOTIFY_TOKEN_URL, StoredSession,
+    PLEX_API, PLEX_PRODUCT, StoredSession,
     TIDAL_APP_CLIENT_ID, TIDAL_APP_CLIENT_SECRET, TIDAL_DEVICE_CLIENT_ID,
     TIDAL_DEVICE_CLIENT_SECRET, TIDAL_SCOPE, TIDAL_TOKEN_URL, YoutubeAccountOption,
     extract_youtube_cookies, http_client, jellyfin_auth_header, load_session, now_secs,
@@ -39,7 +39,6 @@ const YT_PLAYLISTS_SEARCH_PARAMS: &str = "EgWKAQIoAQ%3D%3D";
 const YT_CHROME_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36";
 const BROWSER_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15";
 
-const SPOTIFY_API: &str = "https://api.spotify.com/v1";
 const APPLE_API: &str = "https://amp-api.music.apple.com/v1";
 const DEEZER_PUBLIC_API: &str = "https://api.deezer.com";
 const DEEZER_GW_URL: &str = "https://www.deezer.com/ajax/gw-light.php";
@@ -220,18 +219,7 @@ pub(crate) fn fetch_provider_library_impl(
     match (provider, session) {
         ("youtube", StoredSession::Youtube { guest: true, .. }) => Ok(Vec::new()),
         ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => youtube_library(client, &cookies, authuser, page_id.as_deref()),
-        (
-            "spotify",
-            StoredSession::Spotify {
-                access_token,
-                refresh_token,
-                expires_at,
-            },
-        ) => {
-            let token =
-                spotify_valid_token(client, data_dir, access_token, refresh_token, expires_at)?;
-            spotify_library(client, &token)
-        }
+        ("spotify", StoredSession::Spotify { .. }) => crate::spotify::library(data_dir),
         ("apple", StoredSession::Apple { user_token }) => apple_library(client, &user_token),
         ("deezer", StoredSession::Deezer { arl }) => deezer_library(client, &arl),
         (
@@ -301,6 +289,7 @@ pub(crate) fn fetch_provider_playlists_impl(
         ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
             youtube_playlists(client, &cookies, authuser, page_id.as_deref())
         }
+        ("spotify", StoredSession::Spotify { .. }) => crate::spotify::playlists(data_dir),
         ("deezer", StoredSession::Deezer { arl }) => deezer_playlists(client, &arl),
         (
             "tidal",
@@ -365,6 +354,9 @@ pub(crate) fn fetch_provider_playlist_tracks_impl(
     match (provider, session) {
         ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
             youtube_playlist_tracks(client, &cookies, authuser, page_id.as_deref(), playlist_id)
+        }
+        ("spotify", StoredSession::Spotify { .. }) => {
+            crate::spotify::playlist_tracks(data_dir, playlist_id)
         }
         ("deezer", StoredSession::Deezer { arl }) => deezer_playlist_tracks(client, &arl, playlist_id),
         (
@@ -765,21 +757,7 @@ pub(crate) fn search_provider_impl(
         ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
             youtube_search_all(client, &cookies, authuser, page_id.as_deref(), trimmed)
         }
-        (
-            "spotify",
-            StoredSession::Spotify {
-                access_token,
-                refresh_token,
-                expires_at,
-            },
-        ) => {
-            let token =
-                spotify_valid_token(client, data_dir, access_token, refresh_token, expires_at)?;
-            Ok(RemoteSearchResults {
-                tracks: spotify_search(client, &token, trimmed)?,
-                ..Default::default()
-            })
-        }
+        ("spotify", StoredSession::Spotify { .. }) => crate::spotify::search_all(data_dir, trimmed),
         ("apple", StoredSession::Apple { user_token }) => Ok(RemoteSearchResults {
             tracks: apple_search(client, &user_token, trimmed)?,
             ..Default::default()
@@ -862,6 +840,7 @@ pub(crate) fn fetch_provider_album_tracks_impl(
         ("youtube", StoredSession::Youtube { cookies, authuser, page_id, .. }) => {
             youtube_album_tracks(client, &cookies, authuser, page_id.as_deref(), aid)
         }
+        ("spotify", StoredSession::Spotify { .. }) => crate::spotify::album_tracks(data_dir, aid),
         ("deezer", StoredSession::Deezer { .. }) => deezer_album_tracks(client, aid),
         (
             "tidal",
@@ -1068,7 +1047,10 @@ pub(crate) fn resolve_track_stream_impl(
         ) => jellyfin_stream(&server, &user_id, &token, &device_id, tid, transcode_format, transcode_bitrate),
         ("deezer", StoredSession::Deezer { arl }) => deezer_stream(client, &arl, tid, stream_quality),
         ("plex", StoredSession::Plex { token, .. }) => plex_stream(client, data_dir, &token, tid),
-        ("spotify", _) | ("apple", _) => Err(SonoraError::UnsupportedProvider {
+        ("spotify", StoredSession::Spotify { .. }) => {
+            crate::spotify::stream(data_dir, tid, stream_quality)
+        }
+        ("apple", _) => Err(SonoraError::UnsupportedProvider {
             provider: format!("{provider} uses encrypted/DRM streams not yet supported on Android"),
         }),
         _ => Err(SonoraError::UnsupportedProvider {
@@ -1095,6 +1077,7 @@ pub(crate) fn fetch_provider_favorite_ids_impl(
                 .map(|t| t.id)
                 .collect())
         }
+        ("spotify", StoredSession::Spotify { .. }) => crate::spotify::favorite_ids(data_dir),
         ("deezer", StoredSession::Deezer { arl }) => {
             Ok(deezer_favorite_ids(client, &arl)?)
         }
@@ -4600,126 +4583,7 @@ fn parse_duration_label_ms(raw: &str) -> Option<u64> {
 
 // ---------- Spotify ----------
 
-fn spotify_valid_token(
-    client: &reqwest::blocking::Client,
-    data_dir: &str,
-    access_token: String,
-    refresh_token: String,
-    expires_at: u64,
-) -> Result<String, SonoraError> {
-    let now = now_secs().max(0) as u64;
-    if now + 60 < expires_at && !access_token.is_empty() {
-        return Ok(access_token);
-    }
-    let resp = client
-        .post(SPOTIFY_TOKEN_URL)
-        .form(&[
-            ("grant_type", "refresh_token"),
-            ("client_id", SPOTIFY_CLIENT_ID),
-            ("refresh_token", refresh_token.as_str()),
-        ])
-        .send()
-        .map_err(|e| SonoraError::Network {
-            reason: format!("Spotify refresh failed: {e}"),
-        })?;
-    if !resp.status().is_success() {
-        return Err(SonoraError::AuthExpired {
-            reason: format!("Spotify refresh rejected ({})", resp.status()),
-        });
-    }
-    let body: Value = resp.json().map_err(|e| SonoraError::Parse {
-        reason: format!("invalid Spotify refresh JSON: {e}"),
-    })?;
-    let new_access = body
-        .get("access_token")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SonoraError::AuthExpired {
-            reason: "Spotify refresh missing access_token".to_string(),
-        })?
-        .to_string();
-    let new_refresh = body
-        .get("refresh_token")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or(refresh_token);
-    let expires_in = body
-        .get("expires_in")
-        .and_then(Value::as_u64)
-        .unwrap_or(3600);
-    let new_expires_at = now.saturating_add(expires_in);
-    let _ = save_session(
-        data_dir,
-        "spotify",
-        StoredSession::Spotify {
-            access_token: new_access.clone(),
-            refresh_token: new_refresh,
-            expires_at: new_expires_at,
-        },
-    );
-    Ok(new_access)
-}
-
-fn spotify_library(
-    client: &reqwest::blocking::Client,
-    token: &str,
-) -> Result<Vec<RemoteTrack>, SonoraError> {
-    let resp = client
-        .get(format!("{SPOTIFY_API}/me/tracks"))
-        .query(&[("limit", "50")])
-        .bearer_auth(token)
-        .send()
-        .map_err(|e| SonoraError::Network {
-            reason: format!("Spotify library request failed: {e}"),
-        })?;
-    let status = resp.status();
-    if status.as_u16() == 401 {
-        return Err(SonoraError::AuthExpired {
-            reason: "Spotify token unauthorized".to_string(),
-        });
-    }
-    if !status.is_success() {
-        return Err(SonoraError::Network {
-            reason: format!("Spotify returned {status}"),
-        });
-    }
-    let body: Value = resp.json().map_err(|e| SonoraError::Parse {
-        reason: format!("Spotify JSON error: {e}"),
-    })?;
-    Ok(parse_spotify_items(&body, true))
-}
-
-fn spotify_search(
-    client: &reqwest::blocking::Client,
-    token: &str,
-    query: &str,
-) -> Result<Vec<RemoteTrack>, SonoraError> {
-    let resp = client
-        .get(format!("{SPOTIFY_API}/search"))
-        .query(&[("type", "track"), ("limit", "50"), ("q", query)])
-        .bearer_auth(token)
-        .send()
-        .map_err(|e| SonoraError::Network {
-            reason: format!("Spotify search failed: {e}"),
-        })?;
-    let status = resp.status();
-    if status.as_u16() == 401 {
-        return Err(SonoraError::AuthExpired {
-            reason: "Spotify token unauthorized".to_string(),
-        });
-    }
-    if !status.is_success() {
-        return Err(SonoraError::Network {
-            reason: format!("Spotify search returned {status}"),
-        });
-    }
-    let body: Value = resp.json().map_err(|e| SonoraError::Parse {
-        reason: format!("Spotify search JSON error: {e}"),
-    })?;
-    Ok(parse_spotify_items(&body, false))
-}
-
+#[cfg(test)]
 fn parse_spotify_items(body: &Value, wrapped_saved: bool) -> Vec<RemoteTrack> {
     let items = if wrapped_saved {
         body.get("items").and_then(Value::as_array)

@@ -511,6 +511,9 @@ pub(crate) fn has_provider_session_impl(data_dir: &str, provider: &str) -> bool 
 }
 
 pub(crate) fn delete_provider_session_impl(data_dir: &str, provider: &str) -> bool {
+    if provider == "spotify" {
+        crate::spotify::forget_session(data_dir);
+    }
     let Ok(conn) = crate::open_database(data_dir) else {
         return false;
     };

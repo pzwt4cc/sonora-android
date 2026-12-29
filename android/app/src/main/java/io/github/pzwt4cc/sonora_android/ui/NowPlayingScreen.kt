@@ -1939,7 +1939,7 @@ private fun LyricsDeck(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Icon(
-                        painter = painterResource(R.drawable.ic_sonora_guitar),
+                        painter = painterResource(R.drawable.ic_sonora_audio_lines),
                         contentDescription = null,
                         tint = SonoraTextSecondary,
                         modifier = Modifier.size(32.dp),

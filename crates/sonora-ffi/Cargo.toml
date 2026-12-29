@@ -2,7 +2,7 @@
 name = "sonora-ffi"
 version.workspace = true
 edition = "2024"
-license.workspace = true
+license = "GPL-3.0-or-later"
 
 [lib]
 crate-type = ["cdylib"]
@@ -12,9 +12,13 @@ name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
 
 [dependencies]
+aes.workspace = true
+anyhow.workspace = true
 base64.workspace = true
 blowfish.workspace = true
+bytes.workspace = true
 cbc.workspace = true
+ctr.workspace = true
 deunicode.workspace = true
 flate2.workspace = true
 kakasi.workspace = true
@@ -23,6 +27,7 @@ log.workspace = true
 md-5.workspace = true
 pinyin.workspace = true
 reqwest.workspace = true
+ring.workspace = true
 roxmltree.workspace = true
 rtrb.workspace = true
 rusqlite.workspace = true
@@ -32,7 +37,9 @@ serde.workspace = true
 serde_json.workspace = true
 sha1.workspace = true
 sha2.workspace = true
+spotifyapis.workspace = true
 storage.workspace = true
+tokio.workspace = true
 uniffi.workspace = true
 webpki-roots = "1.0.12"
 
