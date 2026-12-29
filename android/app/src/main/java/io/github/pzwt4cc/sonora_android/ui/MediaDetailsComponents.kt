@@ -532,8 +532,13 @@ internal fun AboutArtistDialog(
             }
         },
         confirmButton = {
-            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
-                Text(s5.closeAction, color = SonoraPrimary)
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
+                    Text(s5.closeAction, color = SonoraPrimary)
+                }
             }
         },
     )
@@ -1514,8 +1519,13 @@ internal fun BatchAddToPlaylistDialog(
             }
         },
         confirmButton = {
-            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
-                Text(strings.cancelAction, color = SonoraTextSecondary)
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
+                    Text(strings.cancelAction, color = SonoraTextSecondary)
+                }
             }
         },
     )

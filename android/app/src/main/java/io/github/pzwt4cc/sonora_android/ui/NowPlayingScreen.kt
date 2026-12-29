@@ -70,6 +70,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -831,7 +832,7 @@ internal fun NowPlayingScreen(
                         val right = mini.right * inv + size.width * p
                         val bottom = mini.bottom * inv + size.height * p
                         val topCorner = targetCornerPx * inv + midPeak
-                        val bottomCorner = targetCornerPx * inv + (if (miniPlayerIsIsland) midPeak * 0.6f else 0f)
+                        val bottomCorner = targetCornerPx * inv + (if (miniPlayerIsIsland) midPeak else 0f)
                         translationY = 0f
                         alpha = 1f
                         shape = MorphingSheetShape(
@@ -860,59 +861,56 @@ internal fun NowPlayingScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
-                        val p = effectiveExpandProgress()
-                        alpha = (p / 0.32f).coerceIn(0f, 1f)
-                    }
-                    .background(SonoraBg),
-            ) {
-            if (ambientBackdrop) {
-                val ambientColors = remember(SonoraBg, paletteIsDark, coverTint) {
-                    resolveAmbientColors(
-                        background = SonoraBg,
-                        isDark = paletteIsDark,
-                        coverTint = coverTint,
-                    )
-                }
-                AmbientWavesBackdrop(
-                    ambientColors = ambientColors,
-                    stageBackground = SonoraBg,
-                    paletteIsDark = paletteIsDark,
-                    panelProgressProvider = { panelProgress },
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-
-            if (dataDir.isNotEmpty()) {
-                val resolvedVisualizerStyle = remember(visualizerStyle) {
-                    VisualizerStyleOption.fromId(visualizerStyle)
-                }
-                NowPlayingVisualizer(
-                    dataDir = dataDir,
-                    style = resolvedVisualizerStyle,
-                    isOpen = isOpen && !isObscured && resolvedTab == NowPlayingTab.Artwork,
-                    isPlaying = isPlaying,
-                    accentColor = accentColor,
-                    paletteIsDark = paletteIsDark,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(176.dp)
-                        .graphicsLayer {
-                            val p = effectiveExpandProgress()
-                            alpha = (1f - panelProgress * 1.4f).coerceIn(0f, 1f) * ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
-                        },
-                )
-            }
+                    .background(SonoraPopover),
+            )
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        alpha = (1f - effectiveExpandProgress()).coerceIn(0f, 1f)
+                        val p = effectiveExpandProgress()
+                        alpha = ((p - 0.25f) / 0.65f).coerceIn(0f, 1f)
                     }
-                    .background(SonoraPopover),
-            )
+                    .background(SonoraBg),
+            ) {
+                if (ambientBackdrop) {
+                    val ambientColors = remember(SonoraBg, paletteIsDark, coverTint) {
+                        resolveAmbientColors(
+                            background = SonoraBg,
+                            isDark = paletteIsDark,
+                            coverTint = coverTint,
+                        )
+                    }
+                    AmbientWavesBackdrop(
+                        ambientColors = ambientColors,
+                        stageBackground = SonoraBg,
+                        paletteIsDark = paletteIsDark,
+                        panelProgressProvider = { panelProgress },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                if (dataDir.isNotEmpty()) {
+                    val resolvedVisualizerStyle = remember(visualizerStyle) {
+                        VisualizerStyleOption.fromId(visualizerStyle)
+                    }
+                    NowPlayingVisualizer(
+                        dataDir = dataDir,
+                        style = resolvedVisualizerStyle,
+                        isOpen = isOpen && !isObscured && resolvedTab == NowPlayingTab.Artwork,
+                        isPlaying = isPlaying,
+                        accentColor = accentColor,
+                        paletteIsDark = paletteIsDark,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(176.dp)
+                            .graphicsLayer {
+                                val p = effectiveExpandProgress()
+                                alpha = (1f - panelProgress * 1.4f).coerceIn(0f, 1f) * ((p - 0.38f) / 0.62f).coerceIn(0f, 1f)
+                            },
+                    )
+                }
             }
 
             Column(
@@ -1373,13 +1371,17 @@ internal fun NowPlayingScreen(
 
                     // Child 2: Scrubber + clocks + playback controls
                     Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .graphicsLayer {
                                 val p = effectiveExpandProgress()
-                                val cAlpha = ((p - 0.28f) / 0.72f).coerceIn(0f, 1f)
+                                val cAlpha = ((p - 0.38f) / 0.54f).coerceIn(0f, 1f)
                                 alpha = (1f - 0.10f * panelProgress) * cAlpha
-                                translationY = (1f - p) * 32.dp.toPx()
+                                translationY = (1f - p) * 24.dp.toPx()
                             },
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
@@ -1407,6 +1409,7 @@ internal fun NowPlayingScreen(
                         safeDuration = safeDuration,
                         showTimeLeft = showTimeLeft,
                     )
+                    }
 
                     Spacer(modifier = Modifier.height(12.dp))
 
@@ -1415,6 +1418,16 @@ internal fun NowPlayingScreen(
                         scaleX = s
                         scaleY = s
                     }
+                    val secondaryControlFadeModifier = Modifier.graphicsLayer {
+                        val p = effectiveExpandProgress()
+                        alpha = ((p - 0.50f) / 0.35f).coerceIn(0f, 1f)
+                    }
+                    var prevRestX by remember { mutableFloatStateOf(0f) }
+                    var prevRestY by remember { mutableFloatStateOf(0f) }
+                    var playRestX by remember { mutableFloatStateOf(0f) }
+                    var playRestY by remember { mutableFloatStateOf(0f) }
+                    var nextRestX by remember { mutableFloatStateOf(0f) }
+                    var nextRestY by remember { mutableFloatStateOf(0f) }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1434,7 +1447,7 @@ internal fun NowPlayingScreen(
                         )
                         IconButton(
                             onClick = onToggleShuffle,
-                            modifier = Modifier.size(44.dp).then(controlScaleModifier),
+                            modifier = Modifier.size(44.dp).then(controlScaleModifier).then(secondaryControlFadeModifier),
                         ) {
                             Box(modifier = Modifier.fillMaxSize()) {
                                 Icon(
@@ -1465,7 +1478,31 @@ internal fun NowPlayingScreen(
 
                         IconButton(
                             onClick = onPrevious,
-                            modifier = Modifier.size(48.dp).then(controlScaleModifier),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .onGloballyPositioned { coords ->
+                                    if (effectiveExpandProgress() >= 0.999f) {
+                                        val c = coords.boundsInRoot().center
+                                        prevRestX = c.x
+                                        prevRestY = c.y
+                                    }
+                                }
+                                .graphicsLayer {
+                                    val p = effectiveExpandProgress()
+                                    val inv = 1f - p
+                                    val mini = miniPlayerBounds
+                                    val baseScale = 1f - 0.16f * panelProgress
+                                    val s = baseScale * (1f + inv * ((17f / 28f) - 1f))
+                                    scaleX = s
+                                    scaleY = s
+                                    if (mini != null && prevRestX > 0f && prevRestY > 0f) {
+                                        val targetX = mini.right - 4.dp.toPx() - 32.dp.toPx() - 34.dp.toPx() - 16.dp.toPx()
+                                        val targetY = mini.top + 2.dp.toPx() + (mini.height - 2.dp.toPx()) / 2f
+                                        translationX = inv * (targetX - prevRestX)
+                                        translationY = inv * (targetY - prevRestY)
+                                    }
+                                    alpha = if (mini != null) 1f - 0.10f * panelProgress else (1f - 0.10f * panelProgress) * ((p - 0.20f) / 0.50f).coerceIn(0f, 1f)
+                                },
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_sonora_prev),
@@ -1477,22 +1514,90 @@ internal fun NowPlayingScreen(
 
                         IconButton(
                             onClick = onTogglePlayPause,
-                            modifier = Modifier.size(56.dp).then(controlScaleModifier),
+                            modifier = Modifier
+                                .size(56.dp)
+                                .onGloballyPositioned { coords ->
+                                    if (effectiveExpandProgress() >= 0.999f) {
+                                        val c = coords.boundsInRoot().center
+                                        playRestX = c.x
+                                        playRestY = c.y
+                                    }
+                                }
+                                .graphicsLayer {
+                                    val p = effectiveExpandProgress()
+                                    val inv = 1f - p
+                                    val mini = miniPlayerBounds
+                                    val baseScale = 1f - 0.16f * panelProgress
+                                    val s = baseScale * (1f + inv * ((18f / 30f) - 1f))
+                                    scaleX = s
+                                    scaleY = s
+                                    if (mini != null && playRestX > 0f && playRestY > 0f) {
+                                        val targetX = mini.right - 4.dp.toPx() - 32.dp.toPx() - 17.dp.toPx()
+                                        val targetY = mini.top + 2.dp.toPx() + (mini.height - 2.dp.toPx()) / 2f
+                                        translationX = inv * (targetX - playRestX)
+                                        translationY = inv * (targetY - playRestY)
+                                    }
+                                    alpha = if (mini != null) 1f - 0.10f * panelProgress else (1f - 0.10f * panelProgress) * ((p - 0.20f) / 0.50f).coerceIn(0f, 1f)
+                                },
                         ) {
-                            Icon(
-                                painter = painterResource(
-                                    if (isCoverExpanded) R.drawable.ic_sonora_pause_outline else R.drawable.ic_sonora_play_outline,
-                                ),
-                                contentDescription = if (isCoverExpanded) appStrings.pauseAction else appStrings.playAction,
-                                tint = SonoraTextPrimary,
-                                modifier = Modifier.size(30.dp),
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    painter = painterResource(
+                                        if (isCoverExpanded) R.drawable.ic_sonora_pause_outline else R.drawable.ic_sonora_play_outline,
+                                    ),
+                                    contentDescription = if (isCoverExpanded) appStrings.pauseAction else appStrings.playAction,
+                                    tint = SonoraTextPrimary,
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .graphicsLayer {
+                                            val p = effectiveExpandProgress()
+                                            alpha = ((p - 0.10f) / 0.25f).coerceIn(0f, 1f)
+                                        },
+                                )
+                                Icon(
+                                    painter = painterResource(
+                                        if (isCoverExpanded) R.drawable.ic_sonora_pause else R.drawable.ic_sonora_play,
+                                    ),
+                                    contentDescription = null,
+                                    tint = SonoraTextPrimary,
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .graphicsLayer {
+                                            val p = effectiveExpandProgress()
+                                            alpha = ((0.35f - p) / 0.25f).coerceIn(0f, 1f)
+                                        },
+                                )
+                            }
                         }
 
                         IconButton(
                             onClick = onNext,
                             enabled = canSkipNext,
-                            modifier = Modifier.size(48.dp).then(controlScaleModifier),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .onGloballyPositioned { coords ->
+                                    if (effectiveExpandProgress() >= 0.999f) {
+                                        val c = coords.boundsInRoot().center
+                                        nextRestX = c.x
+                                        nextRestY = c.y
+                                    }
+                                }
+                                .graphicsLayer {
+                                    val p = effectiveExpandProgress()
+                                    val inv = 1f - p
+                                    val mini = miniPlayerBounds
+                                    val baseScale = 1f - 0.16f * panelProgress
+                                    val s = baseScale * (1f + inv * ((17f / 28f) - 1f))
+                                    scaleX = s
+                                    scaleY = s
+                                    if (mini != null && nextRestX > 0f && nextRestY > 0f) {
+                                        val targetX = mini.right - 4.dp.toPx() - 16.dp.toPx()
+                                        val targetY = mini.top + 2.dp.toPx() + (mini.height - 2.dp.toPx()) / 2f
+                                        translationX = inv * (targetX - nextRestX)
+                                        translationY = inv * (targetY - nextRestY)
+                                    }
+                                    alpha = if (mini != null) 1f - 0.10f * panelProgress else (1f - 0.10f * panelProgress) * ((p - 0.20f) / 0.50f).coerceIn(0f, 1f)
+                                },
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_sonora_next),
@@ -1515,7 +1620,7 @@ internal fun NowPlayingScreen(
                         )
                         IconButton(
                             onClick = onCycleRepeat,
-                            modifier = Modifier.size(44.dp).then(controlScaleModifier),
+                            modifier = Modifier.size(44.dp).then(controlScaleModifier).then(secondaryControlFadeModifier),
                         ) {
                             Box(modifier = Modifier.fillMaxSize()) {
                                 Icon(
@@ -1608,6 +1713,88 @@ internal fun NowPlayingScreen(
             )
             }
 
+            if (miniPlayerBounds != null && miniPlayerBounds.width > 1f && miniPlayerBounds.height > 1f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .layout { measurable, constraints ->
+                            val targetW = miniPlayerBounds.width.roundToInt().coerceAtLeast(1)
+                            val targetH = miniPlayerBounds.height.roundToInt().coerceAtLeast(1)
+                            val placeable = measurable.measure(
+                                Constraints.fixed(targetW, targetH),
+                            )
+                            layout(constraints.maxWidth, constraints.maxHeight) {
+                                placeable.place(
+                                    miniPlayerBounds.left.roundToInt(),
+                                    miniPlayerBounds.top.roundToInt(),
+                                )
+                            }
+                        }
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Spacer(modifier = Modifier.size(36.dp))
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .graphicsLayer {
+                                        val p = effectiveExpandProgress()
+                                        alpha = ((0.34f - p) / 0.26f).coerceIn(0f, 1f)
+                                        translationY = -p * 10.dp.toPx()
+                                    },
+                                verticalArrangement = Arrangement.spacedBy(1.dp),
+                            ) {
+                                Text(
+                                    text = state.title,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = SonoraTextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = state.artist,
+                                    fontSize = 11.5.sp,
+                                    color = SonoraTextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (onToggleFavorite != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .graphicsLayer {
+                                            val p = effectiveExpandProgress()
+                                            alpha = ((0.30f - p) / 0.22f).coerceIn(0f, 1f)
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        painter = painterResource(
+                                            if (isFavorite) R.drawable.ic_sonora_heart_filled else R.drawable.ic_sonora_heart,
+                                        ),
+                                        contentDescription = null,
+                                        tint = if (isFavorite) SonoraPrimary else SonoraTextMuted,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(98.dp))
+                        }
+                    }
+                }
+            }
+
             if (miniPlayerIsIsland && miniPlayerBounds != null) {
                 Box(
                     modifier = Modifier
@@ -1622,13 +1809,18 @@ internal fun NowPlayingScreen(
                                 val top = mini.top * inv
                                 val right = mini.right * inv + size.width * p
                                 val bottom = mini.bottom * inv + size.height * p
-                                val corner = 12.dp.toPx() * inv + midPeak
+                                val strokePx = 1.dp.toPx()
+                                val half = strokePx * 0.5f
+                                val corner = (12.dp.toPx() * inv + midPeak - half).coerceAtLeast(0f)
                                 drawRoundRect(
-                                    color = SonoraBorder.copy(alpha = inv * (p / 0.32f).coerceIn(0f, 1f)),
-                                    topLeft = Offset(left, top),
-                                    size = Size((right - left).coerceAtLeast(1f), (bottom - top).coerceAtLeast(1f)),
+                                    color = SonoraBorder.copy(alpha = SonoraBorder.alpha * inv),
+                                    topLeft = Offset(left + half, top + half),
+                                    size = Size(
+                                        (right - left - strokePx).coerceAtLeast(1f),
+                                        (bottom - top - strokePx).coerceAtLeast(1f),
+                                    ),
                                     cornerRadius = CornerRadius(corner, corner),
-                                    style = Stroke(width = 1.dp.toPx()),
+                                    style = Stroke(width = strokePx),
                                 )
                             }
                         },
@@ -1718,13 +1910,21 @@ private fun LyricsDeck(
         }
 
         LyricsUiState.NotFound -> {
-            Box(
+            Column(
                 modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_sonora_mic_off),
+                    contentDescription = null,
+                    tint = SonoraTextSecondary,
+                    modifier = Modifier.size(32.dp),
+                )
+                Spacer(modifier = Modifier.height(10.dp))
                 Text(
                     text = s3.lyricsMissing,
-                    fontSize = 14.sp,
+                    fontSize = 15.sp,
                     color = SonoraTextSecondary,
                 )
             }
@@ -1739,7 +1939,7 @@ private fun LyricsDeck(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Icon(
-                        painter = painterResource(R.drawable.ic_sonora_music_note),
+                        painter = painterResource(R.drawable.ic_sonora_guitar),
                         contentDescription = null,
                         tint = SonoraTextSecondary,
                         modifier = Modifier.size(32.dp),

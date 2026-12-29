@@ -2,6 +2,7 @@ package io.github.pzwt4cc.sonora_android.data
 
 import android.content.Context
 import android.net.Uri
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -88,7 +89,11 @@ internal object LyricsLookupCache {
         val created = CompletableDeferred<LyricsData?>()
         val existing = inFlight.putIfAbsent(key, created)
         if (existing != null) {
-            return existing.await()
+            return try {
+                existing.await()
+            } catch (_: CancellationException) {
+                peek(key)?.data
+            }
         }
 
         return try {
@@ -128,11 +133,16 @@ internal object LyricsLookupCache {
                 }.getOrNull()
             }
             val usable = result?.takeIf { it.lines.isNotEmpty() || it.isInstrumental }
-            synchronized(lock) {
-                cache[key] = LyricsCacheEntry(usable)
+            if (usable != null) {
+                synchronized(lock) {
+                    cache[key] = LyricsCacheEntry(usable)
+                }
             }
             created.complete(usable)
             usable
+        } catch (e: CancellationException) {
+            created.cancel(e)
+            throw e
         } catch (t: Throwable) {
             created.complete(null)
             throw t

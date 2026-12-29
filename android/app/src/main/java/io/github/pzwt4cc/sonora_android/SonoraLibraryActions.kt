@@ -723,10 +723,25 @@ internal fun SonoraAppState.togglePinLocalAlbum(album: LibraryAlbum) {
     }
 }
 
+private fun LibraryDetail.isArtistOrAlbumDetail(): Boolean =
+    this is LibraryDetail.Artist ||
+        this is LibraryDetail.Album ||
+        this is LibraryDetail.RemoteArtist ||
+        this is LibraryDetail.RemoteAlbum
+
+private fun SonoraAppState.pushNavDetail(detail: LibraryDetail, replaceArtistAlbum: Boolean) {
+    detailStack = if (replaceArtistAlbum) {
+        detailStack.filterNot { it.isArtistOrAlbumDetail() } + detail
+    } else {
+        detailStack + detail
+    }
+}
+
 internal fun SonoraAppState.openTrackDetails(
     detail: LibraryDetail,
     fromNowPlaying: Boolean = showNowPlaying,
 ) {
+    pendingDropSongDetailAfterExpand = false
     showNowPlaying = false
     detailStack = detailStack.filterNot {
         it is LibraryDetail.LocalSong || it is LibraryDetail.RemoteSong
@@ -736,19 +751,23 @@ internal fun SonoraAppState.openTrackDetails(
 
 internal fun SonoraAppState.popDetailBack() {
     val popped = detailStack.lastOrNull()
-    detailStack = detailStack.dropLast(1)
-    if ((popped is LibraryDetail.LocalSong || popped is LibraryDetail.RemoteSong) && returnToNowPlayingOnDetailBack) {
+    if ((popped is LibraryDetail.LocalSong || popped is LibraryDetail.RemoteSong) &&
+        returnToNowPlayingOnDetailBack &&
+        nowPlaying != null
+    ) {
         returnToNowPlayingOnDetailBack = false
-        if (nowPlaying != null) {
-            showNowPlaying = true
-        }
+        pendingDropSongDetailAfterExpand = true
+        showNowPlaying = true
     } else {
+        pendingDropSongDetailAfterExpand = false
         returnToNowPlayingOnDetailBack = false
+        detailStack = detailStack.dropLast(1)
     }
 }
 
 internal fun SonoraAppState.openNowPlaying() {
     returnToNowPlayingOnDetailBack = false
+    pendingDropSongDetailAfterExpand = false
     detailStack = detailStack.filterNot {
         it is LibraryDetail.LocalSong || it is LibraryDetail.RemoteSong
     }
@@ -758,12 +777,14 @@ internal fun SonoraAppState.openNowPlaying() {
 internal fun SonoraAppState.openLocalArtist(artistName: String) {
     val target = artistName.trim()
     if (target.isEmpty()) return
+    val fromNowPlaying = showNowPlaying
+    pendingDropSongDetailAfterExpand = false
     showNowPlaying = false
     returnToNowPlayingOnDetailBack = false
     val found = artists.firstOrNull { it.name.equals(target, ignoreCase = true) }
         ?: artists.firstOrNull { it.name.contains(target, ignoreCase = true) }
     if (found != null) {
-        detailStack = detailStack + LibraryDetail.Artist(found.key)
+        pushNavDetail(LibraryDetail.Artist(found.key), replaceArtistAlbum = fromNowPlaying)
     } else {
         Toast.makeText(context, strings.noArtistsFound, Toast.LENGTH_SHORT).show()
     }
@@ -774,6 +795,8 @@ internal fun SonoraAppState.openLocalAlbum(
     artistName: String? = null,
     albumKey: String? = null,
 ) {
+    val fromNowPlaying = showNowPlaying
+    pendingDropSongDetailAfterExpand = false
     showNowPlaying = false
     returnToNowPlayingOnDetailBack = false
     val byKey = albumKey?.let { k -> albums.firstOrNull { it.key == k } }
@@ -791,7 +814,7 @@ internal fun SonoraAppState.openLocalAlbum(
                 ?: albums.firstOrNull { it.title.contains(t, ignoreCase = true) }
         }
     if (found != null) {
-        detailStack = detailStack + LibraryDetail.Album(found.key)
+        pushNavDetail(LibraryDetail.Album(found.key), replaceArtistAlbum = fromNowPlaying)
     } else {
         Toast.makeText(context, strings.noAlbumsFound, Toast.LENGTH_SHORT).show()
     }
@@ -803,6 +826,8 @@ internal fun SonoraAppState.openRemoteArtist(
 ) {
     val target = artistName.trim()
     if (target.isEmpty() || providerSlug.isBlank()) return
+    val fromNowPlaying = showNowPlaying
+    pendingDropSongDetailAfterExpand = false
     showNowPlaying = false
     returnToNowPlayingOnDetailBack = false
     val cached = if (providerSlug == activeProvider.slug) {
@@ -810,7 +835,7 @@ internal fun SonoraAppState.openRemoteArtist(
             ?: remoteSearchResults.artists.firstOrNull { it.name.contains(target, ignoreCase = true) }
     } else null
     if (cached != null) {
-        detailStack = detailStack + LibraryDetail.RemoteArtist(cached)
+        pushNavDetail(LibraryDetail.RemoteArtist(cached), replaceArtistAlbum = fromNowPlaying)
         return
     }
     resolvingDetailJob?.cancel()
@@ -831,7 +856,7 @@ internal fun SonoraAppState.openRemoteArtist(
             }
         }
         if (match != null) {
-            detailStack = detailStack + LibraryDetail.RemoteArtist(match)
+            pushNavDetail(LibraryDetail.RemoteArtist(match), replaceArtistAlbum = fromNowPlaying)
         } else {
             Toast.makeText(context, strings.noArtistsFound, Toast.LENGTH_SHORT).show()
         }
@@ -846,6 +871,8 @@ internal fun SonoraAppState.openRemoteAlbum(
     val target = albumTitle.trim()
     val artist = artistName?.trim().orEmpty()
     if (target.isEmpty() || providerSlug.isBlank()) return
+    val fromNowPlaying = showNowPlaying
+    pendingDropSongDetailAfterExpand = false
     showNowPlaying = false
     returnToNowPlayingOnDetailBack = false
     fun pickAlbum(list: List<RemoteAlbum>): RemoteAlbum? =
@@ -865,7 +892,7 @@ internal fun SonoraAppState.openRemoteAlbum(
         }
     } else null
     if (cached != null) {
-        detailStack = detailStack + LibraryDetail.RemoteAlbum(cached)
+        pushNavDetail(LibraryDetail.RemoteAlbum(cached), replaceArtistAlbum = fromNowPlaying)
         return
     }
     resolvingDetailJob?.cancel()
@@ -876,7 +903,7 @@ internal fun SonoraAppState.openRemoteAlbum(
             res?.albums?.let(::pickAlbum)
         }
         if (match != null) {
-            detailStack = detailStack + LibraryDetail.RemoteAlbum(match)
+            pushNavDetail(LibraryDetail.RemoteAlbum(match), replaceArtistAlbum = fromNowPlaying)
         } else {
             Toast.makeText(context, strings.noAlbumsFound, Toast.LENGTH_SHORT).show()
         }

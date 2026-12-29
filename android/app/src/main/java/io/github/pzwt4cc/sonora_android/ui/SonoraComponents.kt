@@ -1971,6 +1971,7 @@ internal fun MiniPlayer(
     state: NowPlayingState,
     isPlaying: Boolean,
     progressProvider: () -> Float,
+    progressBarVisible: Boolean = true,
     artworkAlphaProvider: () -> Float = { 1f },
     onArtworkBoundsChanged: ((Rect) -> Unit)? = null,
     onContainerBoundsChanged: ((Rect) -> Unit)? = null,
@@ -2092,12 +2093,18 @@ internal fun MiniPlayer(
                 .fillMaxWidth()
                 .then(if (bottomNavInset) Modifier.navigationBarsPadding() else Modifier),
         ) {
+            val progressBarAlpha by animateFloatAsState(
+                targetValue = if (progressBarVisible) 1f else 0f,
+                animationSpec = tween(durationMillis = if (progressBarVisible) 90 else 0),
+                label = "miniProgressAlpha",
+            )
             val trackBgColor = SonoraMuted
             val trackFillColor = SonoraProgressBar
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(2.dp),
+                    .height(2.dp)
+                    .graphicsLayer { alpha = progressBarAlpha },
             ) {
                 drawRect(color = trackBgColor)
                 val p = progressProvider().coerceIn(0f, 1f)
@@ -2526,8 +2533,13 @@ internal fun LikeDestinationDialog(
             }
         },
         confirmButton = {
-            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
-                Text(strings.closeAction, color = SonoraTextSecondary)
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
+                    Text(strings.closeAction, color = SonoraTextSecondary)
+                }
             }
         },
     )
@@ -2666,8 +2678,13 @@ internal fun AddRemoteTrackToPlaylistDialog(
             }
         },
         confirmButton = {
-            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
-                Text(strings.closeAction, color = SonoraTextSecondary)
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
+                    Text(strings.closeAction, color = SonoraTextSecondary)
+                }
             }
         },
     )

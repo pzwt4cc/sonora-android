@@ -220,6 +220,7 @@ internal class SonoraAppState(
     var selectedTab by mutableStateOf(LibraryTab.Tracks)
     var detailStack by mutableStateOf<List<LibraryDetail>>(emptyList())
     var returnToNowPlayingOnDetailBack by mutableStateOf(false)
+    var pendingDropSongDetailAfterExpand by mutableStateOf(false)
     val activeDetail: LibraryDetail? get() = detailStack.lastOrNull()
 
     var playlists by mutableStateOf<List<PlaylistRecord>>(emptyList())

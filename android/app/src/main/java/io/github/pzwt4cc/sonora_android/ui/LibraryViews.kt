@@ -3425,8 +3425,13 @@ internal fun AddToPlaylistDialog(
             }
         },
         confirmButton = {
-            TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
-                Text(strings.closeAction, color = SonoraTextSecondary)
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
+                    Text(strings.closeAction, color = SonoraTextSecondary)
+                }
             }
         },
     )

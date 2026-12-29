@@ -1540,6 +1540,7 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                                 0f
                             }
                         },
+                        progressBarVisible = !state.isNowPlayingMounted,
                         artworkAlphaProvider = {
                             val hide = state.isNowPlayingMounted &&
                                 state.nowPlayingTab == NowPlayingTab.Artwork &&
