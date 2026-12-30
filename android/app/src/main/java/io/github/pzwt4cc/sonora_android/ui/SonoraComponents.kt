@@ -67,10 +67,11 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.window.Dialog
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Slider
 import androidx.compose.material3.CircularProgressIndicator
@@ -79,12 +80,15 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -1676,51 +1680,34 @@ internal fun RemoteTrackRow(
                 onClick = onClick,
                 onLongClick = onLongClick,
             )
-            .padding(start = if (showIndex && !selected) 6.dp else 14.dp, end = 14.dp, top = verticalPad, bottom = verticalPad),
+            .padding(start = if (showIndex) 6.dp else 14.dp, end = 14.dp, top = verticalPad, bottom = verticalPad),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (selected) {
+        if (showIndex) {
             Box(
-                modifier = Modifier
-                    .padding(end = 10.dp)
-                    .size(20.dp)
-                    .clip(CircleShape)
-                    .background(SonoraPrimary),
+                modifier = Modifier.width(22.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_sonora_check),
-                    contentDescription = null,
-                    tint = SonoraOnPrimary,
-                    modifier = Modifier.size(12.dp),
-                )
-            }
-        } else if (showIndex) {
-            if (isCurrent && isPlaying) {
-                Box(
-                    modifier = Modifier.width(22.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
+                when {
+                    selected -> SelectionCheckBadge()
+                    isCurrent && isPlaying -> Box(
                         modifier = Modifier
                             .size(6.dp)
                             .clip(CircleShape)
                             .background(SonoraPrimary),
                     )
+                    else -> Text(
+                        text = "$index",
+                        style = TextStyle(
+                            fontSize = 11.sp,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = if (isCurrent) SonoraPrimary else SonoraTextMuted,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
-            } else {
-                Text(
-                    text = "$index",
-                    style = TextStyle(
-                        fontSize = 11.sp,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    color = if (isCurrent) SonoraPrimary else SonoraTextMuted,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.width(22.dp),
-                )
             }
             Spacer(modifier = Modifier.width(6.dp))
         } else if (isCurrent && isPlaying) {
@@ -1734,13 +1721,30 @@ internal fun RemoteTrackRow(
         }
 
         if (showCover) {
-            AlbumArt(
-                uri = artworkUri,
+            val artCorner = if (compact) 5.dp else 6.dp
+            Box(
                 modifier = Modifier.size(coverSize),
-                cornerRadius = if (compact) 5.dp else 6.dp,
-                iconSize = if (compact) 15.dp else 18.dp,
-                isActive = isCurrent,
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                AlbumArt(
+                    uri = artworkUri,
+                    modifier = Modifier.fillMaxSize(),
+                    cornerRadius = artCorner,
+                    iconSize = if (compact) 15.dp else 18.dp,
+                    isActive = isCurrent,
+                )
+                if (selected && !showIndex) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(artCorner))
+                            .background(Color.Black.copy(alpha = 0.42f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        SelectionCheckBadge()
+                    }
+                }
+            }
             Spacer(modifier = Modifier.width(12.dp))
         }
 
@@ -1837,14 +1841,39 @@ internal fun RemoteTrackRow(
                 onClick = onMenuClick,
                 modifier = Modifier.size(30.dp),
             ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_sonora_ellipsis),
-                    contentDescription = LocalAppStrings.current.trackActionsTitle,
-                    tint = SonoraTextMuted,
-                    modifier = Modifier.size(16.dp),
-                )
+                if (selected && !showIndex && !showCover) {
+                    SelectionCheckBadge()
+                } else {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_sonora_ellipsis),
+                        contentDescription = LocalAppStrings.current.trackActionsTitle,
+                        tint = SonoraTextMuted,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
+        } else if (selected && !showIndex && !showCover) {
+            Spacer(modifier = Modifier.width(8.dp))
+            SelectionCheckBadge()
         }
+    }
+}
+
+@Composable
+private fun SelectionCheckBadge() {
+    Box(
+        modifier = Modifier
+            .size(20.dp)
+            .clip(CircleShape)
+            .background(SonoraPrimary),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_sonora_check),
+            contentDescription = null,
+            tint = SonoraOnPrimary,
+            modifier = Modifier.size(12.dp),
+        )
     }
 }
 
@@ -1885,51 +1914,34 @@ internal fun TrackRow(
                 onClick = onClick,
                 onLongClick = onLongClick,
             )
-            .padding(start = if (showIndex && !selected) 6.dp else 14.dp, end = 14.dp, top = verticalPad, bottom = verticalPad),
+            .padding(start = if (showIndex) 6.dp else 14.dp, end = 14.dp, top = verticalPad, bottom = verticalPad),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (selected) {
+        if (showIndex) {
             Box(
-                modifier = Modifier
-                    .padding(end = 10.dp)
-                    .size(20.dp)
-                    .clip(CircleShape)
-                    .background(SonoraPrimary),
+                modifier = Modifier.width(22.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_sonora_check),
-                    contentDescription = null,
-                    tint = SonoraOnPrimary,
-                    modifier = Modifier.size(12.dp),
-                )
-            }
-        } else if (showIndex) {
-            if (isCurrent && isPlaying) {
-                Box(
-                    modifier = Modifier.width(22.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
+                when {
+                    selected -> SelectionCheckBadge()
+                    isCurrent && isPlaying -> Box(
                         modifier = Modifier
                             .size(6.dp)
                             .clip(CircleShape)
                             .background(SonoraPrimary),
                     )
+                    else -> Text(
+                        text = "$index",
+                        style = TextStyle(
+                            fontSize = 11.sp,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = if (isCurrent) SonoraPrimary else SonoraTextMuted,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
-            } else {
-                Text(
-                    text = "$index",
-                    style = TextStyle(
-                        fontSize = 11.sp,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    color = if (isCurrent) SonoraPrimary else SonoraTextMuted,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.width(22.dp),
-                )
             }
             Spacer(modifier = Modifier.width(6.dp))
         } else if (isCurrent && isPlaying) {
@@ -1943,13 +1955,30 @@ internal fun TrackRow(
         }
 
         if (showCover) {
-            AlbumArt(
-                uri = track.albumArtUri,
+            val artCorner = if (compact) 5.dp else 6.dp
+            Box(
                 modifier = Modifier.size(coverSize),
-                cornerRadius = if (compact) 5.dp else 6.dp,
-                iconSize = if (compact) 15.dp else 18.dp,
-                isActive = isCurrent,
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                AlbumArt(
+                    uri = track.albumArtUri,
+                    modifier = Modifier.fillMaxSize(),
+                    cornerRadius = artCorner,
+                    iconSize = if (compact) 15.dp else 18.dp,
+                    isActive = isCurrent,
+                )
+                if (selected && !showIndex) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(artCorner))
+                            .background(Color.Black.copy(alpha = 0.42f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        SelectionCheckBadge()
+                    }
+                }
+            }
             Spacer(modifier = Modifier.width(12.dp))
         }
 
@@ -1991,13 +2020,20 @@ internal fun TrackRow(
                 onClick = onMenuClick,
                 modifier = Modifier.size(30.dp),
             ) {
-                Icon(
-                    painter = painterResource(trailingIconRes),
-                    contentDescription = trailingContentDescription,
-                    tint = SonoraTextMuted,
-                    modifier = Modifier.size(16.dp),
-                )
+                if (selected && !showIndex && !showCover) {
+                    SelectionCheckBadge()
+                } else {
+                    Icon(
+                        painter = painterResource(trailingIconRes),
+                        contentDescription = trailingContentDescription,
+                        tint = SonoraTextMuted,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
+        } else if (selected && !showIndex && !showCover) {
+            Spacer(modifier = Modifier.width(8.dp))
+            SelectionCheckBadge()
         }
     }
 }
@@ -2533,7 +2569,7 @@ internal fun LikeDestinationDialog(
             it.id == "VLLM" || it.id == "LM" || it.id == "FEmusic_liked_videos"
         }
     }
-    AlertDialog(
+    SonoraModalDialog(
         modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
@@ -2664,7 +2700,7 @@ internal fun AddRemoteTrackToPlaylistDialog(
     val filtered = remember(playlists) {
         playlists.filterNot { isSystemRemotePlaylist(it.provider, it.id) }
     }
-    AlertDialog(
+    SonoraModalDialog(
         modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
@@ -2672,7 +2708,7 @@ internal fun AddRemoteTrackToPlaylistDialog(
         textContentColor = SonoraTextSecondary,
         shape = RoundedCornerShape(12.dp),
         title = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(
                     text = strings.addToPlaylistTitle,
                     fontSize = 17.sp,
@@ -2870,6 +2906,72 @@ internal fun ProviderProfileCard(
     }
 }
 
+
+@Composable
+internal fun SonoraModalDialog(
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    containerColor: Color = SonoraPopover,
+    titleContentColor: Color = SonoraTextPrimary,
+    textContentColor: Color = SonoraTextSecondary,
+    shape: Shape = RoundedCornerShape(12.dp),
+    title: (@Composable () -> Unit)? = null,
+    text: (@Composable () -> Unit)? = null,
+    confirmButton: @Composable () -> Unit,
+) {
+    Dialog(onDismissRequest = onDismissRequest) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(modifier),
+            shape = shape,
+            color = containerColor,
+            contentColor = titleContentColor,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (title != null) {
+                    Box(modifier = Modifier.padding(bottom = 4.dp)) {
+                        CompositionLocalProvider(LocalContentColor provides titleContentColor) {
+                            ProvideTextStyle(
+                                TextStyle(
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    lineHeight = 20.sp,
+                                ),
+                            ) {
+                                title()
+                            }
+                        }
+                    }
+                }
+                if (text != null) {
+                    CompositionLocalProvider(LocalContentColor provides textContentColor) {
+                        ProvideTextStyle(
+                            TextStyle(
+                                fontSize = 13.sp,
+                                lineHeight = 20.sp,
+                            ),
+                        ) {
+                            text()
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                ) {
+                    confirmButton()
+                }
+            }
+        }
+    }
+}
 
 @Composable
 internal fun SonoraDialogButtonRow(

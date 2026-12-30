@@ -53,7 +53,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -3054,7 +3053,7 @@ internal fun CreatePlaylistDialog(
     }
     val valid = name.trim().isNotEmpty()
 
-    AlertDialog(
+    SonoraModalDialog(
         modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
@@ -3147,13 +3146,17 @@ internal fun CreatePlaylistDialog(
                     }
                 }
                 if (!useRemote && (onImportPlaylist != null || onImportFolder != null)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         if (onImportPlaylist != null) {
                             Surface(
                                 shape = RoundedCornerShape(7.dp),
                                 color = SonoraSurface,
                                 border = BorderStroke(1.dp, SonoraBorder),
                                 modifier = Modifier
+                                    .fillMaxWidth()
                                     .clip(RoundedCornerShape(7.dp))
                                     .clickable {
                                         onDismiss()
@@ -3185,6 +3188,7 @@ internal fun CreatePlaylistDialog(
                                 color = SonoraSurface,
                                 border = BorderStroke(1.dp, SonoraBorder),
                                 modifier = Modifier
+                                    .fillMaxWidth()
                                     .clip(RoundedCornerShape(7.dp))
                                     .clickable {
                                         onDismiss()
@@ -3247,7 +3251,7 @@ internal fun AddToPlaylistDialog(
     val trackUri = track.contentUri.toString()
     val trackIdStr = track.id.toString()
 
-    AlertDialog(
+    SonoraModalDialog(
         modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
@@ -3255,7 +3259,7 @@ internal fun AddToPlaylistDialog(
         textContentColor = SonoraTextSecondary,
         shape = RoundedCornerShape(12.dp),
         title = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(
                     text = strings.addToPlaylistTitle,
                     fontSize = 17.sp,

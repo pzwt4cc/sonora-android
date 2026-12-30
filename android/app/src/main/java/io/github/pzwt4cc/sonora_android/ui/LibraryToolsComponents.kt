@@ -35,7 +35,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -536,7 +535,7 @@ internal fun PlayHistoryScreen(
     }
 
     if (confirmClear) {
-        AlertDialog(
+        SonoraModalDialog(
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
             onDismissRequest = { confirmClear = false },
@@ -629,7 +628,7 @@ internal fun AudioTagEditorDialog(
         unfocusedLabelColor = SonoraTextMuted,
     )
 
-    AlertDialog(
+    SonoraModalDialog(
         modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
@@ -826,7 +825,7 @@ internal fun SmartPlaylistEditorDialog(
 
     val valid = name.trim().isNotEmpty()
 
-    AlertDialog(
+    SonoraModalDialog(
         modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,

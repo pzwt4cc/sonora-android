@@ -58,7 +58,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -2516,18 +2515,21 @@ private fun EqPickerDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
                     text = title,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = SonoraTextPrimary,
+                    modifier = Modifier.padding(bottom = 4.dp),
                 )
                 content()
                 Box(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     TextButton(shape = SonoraButtonShape, onClick = onDismiss) {
@@ -2693,7 +2695,7 @@ private fun ProfileNameDialog(
             },
         )
     }
-    AlertDialog(
+    SonoraModalDialog(
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
         shape = RoundedCornerShape(12.dp),
@@ -2821,7 +2823,7 @@ private fun NumberInputDialog(
         }
     }
 
-    AlertDialog(
+    SonoraModalDialog(
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
         shape = RoundedCornerShape(12.dp),

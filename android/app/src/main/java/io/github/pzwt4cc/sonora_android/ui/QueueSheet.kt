@@ -58,7 +58,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -86,6 +85,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -498,7 +498,7 @@ internal fun RemoteTrackActionsDialog(
     val showDownloadIcon = isDownloading || (isDownloaded && onRemoveDownload != null) || onDownload != null
     val hasPlaylistSection = onAddToPlaylist != null || onRemoveFromPlaylist != null
     val hasNavSection = onGoToAlbum != null || onGoToArtist != null || onStartRadio != null
-    AlertDialog(
+    SonoraModalDialog(
         modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
@@ -506,7 +506,7 @@ internal fun RemoteTrackActionsDialog(
         textContentColor = SonoraTextSecondary,
         shape = RoundedCornerShape(12.dp),
         title = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(
                     text = track.title,
                     fontSize = 16.sp,
@@ -732,7 +732,7 @@ internal fun RemoteCollectionActionsDialog(
     val s2 = remember(strings.localeTag) { stage2StringsFor(strings.localeTag) }
     val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
     val hasQueueSection = onStartRadio != null || onPlayNext != null || onAddToQueue != null
-    AlertDialog(
+    SonoraModalDialog(
         modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
@@ -1062,7 +1062,7 @@ internal fun SleepTimerDialog(
             "%d:%02d".format(mins, secs)
         }
     }
-    AlertDialog(
+    SonoraModalDialog(
         modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,
@@ -1070,18 +1070,30 @@ internal fun SleepTimerDialog(
         textContentColor = SonoraTextSecondary,
         shape = RoundedCornerShape(12.dp),
         title = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            val isCountdown = mode is SleepTimerMode.Countdown
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(
                     text = strings.sleepTimerTitle,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
                 if (statusText != null) {
                     Text(
                         text = statusText,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
+                        style = TextStyle(
+                            fontSize = if (isCountdown) 15.sp else 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                        ),
                         color = SonoraProgressBar,
+                        maxLines = 1,
                     )
                 }
             }
@@ -1148,7 +1160,7 @@ internal fun AudioOutputDialog(
     LaunchedEffect(Unit) {
         AudioRouteMonitor.refreshDevices()
     }
-    AlertDialog(
+    SonoraModalDialog(
         modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
         containerColor = SonoraPopover,

@@ -77,7 +77,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
@@ -340,7 +339,7 @@ internal enum class MusicProviderOption(val slug: String, val displayName: Strin
 }
 
 internal data class SonoraSettingsState(
-    val hideShortTracks: Boolean = false,
+    val hideShortTracks: Boolean = true,
     val showTrackNumbers: Boolean = true,
     val compactTrackList: Boolean = false,
     val showListCovers: Boolean = true,
@@ -429,7 +428,7 @@ internal object SonoraPrefs {
             editor.apply()
         }
         return SonoraSettingsState(
-            hideShortTracks = prefs.getBoolean(KEY_HIDE_SHORT, false),
+            hideShortTracks = prefs.getBoolean(KEY_HIDE_SHORT, true),
             showTrackNumbers = prefs.getBoolean(KEY_TRACK_NUMBERS, true),
             compactTrackList = prefs.getBoolean(KEY_COMPACT_LIST, false),
             showListCovers = prefs.getBoolean(KEY_SHOW_LIST_COVERS, true),
@@ -1360,7 +1359,7 @@ internal fun SettingsScreen(
     }
 
     if (confirmRemoveDownloads) {
-        AlertDialog(
+        SonoraModalDialog(
             onDismissRequest = { confirmRemoveDownloads = false },
             containerColor = SonoraPopover,
             shape = RoundedCornerShape(12.dp),

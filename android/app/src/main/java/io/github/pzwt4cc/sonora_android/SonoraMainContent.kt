@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateTo
 import androidx.compose.animation.core.snap
@@ -829,6 +830,13 @@ private fun SonoraRemoteLibrarySection(
     )
 }
 
+private class SelectionBarSnapshot(
+    var count: Int = 0,
+    var allSelected: Boolean = false,
+    var showAddToPlaylist: Boolean = false,
+    var showRemoveFromPlaylist: Boolean = false,
+)
+
 @Composable
 private fun BoxScope.SonoraBottomDock(
     state: SonoraAppState,
@@ -853,112 +861,122 @@ private fun BoxScope.SonoraBottomDock(
     val detailSmartTracks = remember(detailSmartPlaylist, state.visibleTracks, state.playCounts) {
         detailSmartPlaylist?.let { SmartPlaylistsStore.evaluate(it, state.visibleTracks, state.playCounts) } ?: emptyList()
     }
+    val selectionSnapshot = remember { SelectionBarSnapshot() }
+    val dockEaseOut = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+    val hasBottomBar = showBottomNav || state.hasTrackSelection
+    val renderSelectionBar: @Composable () -> Unit = {
+        val isLocalSelection = state.selectedLocalTrackIds.isNotEmpty()
+        val localPool = when {
+            detailAlbum != null -> detailAlbum.tracks
+            detailArtist != null -> detailArtist.tracks
+            detailPlaylist != null -> detailPlaylistTracks
+            detailSmartPlaylist != null -> detailSmartTracks
+            else -> state.filteredTracks
+        }
+        val remotePool = when {
+            detailRemotePlaylist != null || detailRemoteAlbum != null || detailRemoteArtist != null ->
+                state.activeRemoteDetailTracks
+            else -> state.displayedRemoteTracks
+        }
+        val selectedLocal = remember(localPool, state.visibleTracks, state.selectedLocalTrackIds) {
+            if (state.selectedLocalTrackIds.isEmpty()) {
+                emptyList()
+            } else {
+                val inPool = localPool.filter { it.id in state.selectedLocalTrackIds }
+                inPool.ifEmpty { state.visibleTracks.filter { it.id in state.selectedLocalTrackIds } }
+            }
+        }
+        val selectedRemote = remember(state.selectedRemoteTracks) {
+            state.selectedRemoteTracks.values.toList()
+        }
+        val selectedCount = if (isLocalSelection) selectedLocal.size else selectedRemote.size
+        val allSelected = if (isLocalSelection) {
+            localPool.isNotEmpty() && localPool.all { it.id in state.selectedLocalTrackIds }
+        } else {
+            remotePool.isNotEmpty() && remotePool.all { "${it.provider}:${it.id}" in state.selectedRemoteTracks }
+        }
+        val showAddToPlaylist = isLocalSelection && selectedLocal.isNotEmpty()
+        val showRemoveFromPlaylist = showAddToPlaylist && detailPlaylist != null
+        if (selectedCount > 0) {
+            selectionSnapshot.count = selectedCount
+            selectionSnapshot.allSelected = allSelected
+            selectionSnapshot.showAddToPlaylist = showAddToPlaylist
+            selectionSnapshot.showRemoveFromPlaylist = showRemoveFromPlaylist
+        }
+        MultiSelectActionBar(
+            selectedCount = selectionSnapshot.count,
+            allSelected = selectionSnapshot.allSelected,
+            modifier = Modifier.navigationBarsPadding(),
+            onClear = state::clearTrackSelection,
+            onSelectAll = {
+                if (selectedCount == 0) return@MultiSelectActionBar
+                if (isLocalSelection) {
+                    state.selectedLocalTrackIds = localPool.mapTo(LinkedHashSet()) { it.id }
+                } else {
+                    state.selectedRemoteTracks = remotePool.associateByTo(LinkedHashMap()) {
+                        "${it.provider}:${it.id}"
+                    }
+                }
+            },
+            onPlayNext = {
+                if (selectedCount == 0) return@MultiSelectActionBar
+                if (isLocalSelection) {
+                    state.playNextLocalBatch(selectedLocal)
+                } else {
+                    state.playNextRemoteBatch(selectedRemote)
+                }
+                state.clearTrackSelection()
+            },
+            onAddToQueue = {
+                if (selectedCount == 0) return@MultiSelectActionBar
+                if (isLocalSelection) {
+                    state.addToQueueLocalBatch(selectedLocal)
+                } else {
+                    state.addToQueueRemoteBatch(selectedRemote)
+                }
+                state.clearTrackSelection()
+            },
+            onAddToPlaylist = if (selectionSnapshot.showAddToPlaylist) {
+                { if (selectedLocal.isNotEmpty()) state.batchAddToPlaylistTracks = selectedLocal }
+            } else {
+                null
+            },
+            onRemoveFromPlaylist = if (selectionSnapshot.showRemoveFromPlaylist) {
+                {
+                    val targetPlaylist = detailPlaylist ?: return@MultiSelectActionBar
+                    if (selectedLocal.isEmpty()) return@MultiSelectActionBar
+                    val targetPlaylistId = targetPlaylist.id
+                    val toRemove = selectedLocal
+                    state.clearTrackSelection()
+                    scope.launch {
+                        val removed = withContext(Dispatchers.IO) {
+                            val ids = buildList(toRemove.size * 2) {
+                                toRemove.forEach { tr ->
+                                    add(tr.contentUri.toString())
+                                    add(tr.id.toString())
+                                }
+                            }
+                            removeTracksFromPlaylist(dataDir, targetPlaylistId, ids)
+                        }
+                        state.refreshPlaylists()
+                        Toast.makeText(
+                            context,
+                            s5.removedCountFromPlaylist(removed.toInt().coerceAtLeast(toRemove.size)),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            } else {
+                null
+            },
+        )
+    }
     Column(
         modifier = Modifier
             .align(Alignment.BottomCenter)
             .fillMaxWidth()
             .onSizeChanged { state.bottomChromeHeightPx = it.height },
     ) {
-        AnimatedVisibility(
-            visible = state.hasTrackSelection,
-            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
-            modifier = Modifier.then(
-                if (showBottomNav || state.nowPlaying != null) Modifier else Modifier.navigationBarsPadding(),
-            ),
-        ) {
-            val isLocalSelection = state.selectedLocalTrackIds.isNotEmpty()
-            val localPool = when {
-                detailAlbum != null -> detailAlbum.tracks
-                detailArtist != null -> detailArtist.tracks
-                detailPlaylist != null -> detailPlaylistTracks
-                detailSmartPlaylist != null -> detailSmartTracks
-                else -> state.filteredTracks
-            }
-            val remotePool = when {
-                detailRemotePlaylist != null || detailRemoteAlbum != null || detailRemoteArtist != null ->
-                    state.activeRemoteDetailTracks
-                else -> state.displayedRemoteTracks
-            }
-            val selectedLocal = remember(localPool, state.visibleTracks, state.selectedLocalTrackIds) {
-                if (state.selectedLocalTrackIds.isEmpty()) {
-                    emptyList()
-                } else {
-                    val inPool = localPool.filter { it.id in state.selectedLocalTrackIds }
-                    inPool.ifEmpty { state.visibleTracks.filter { it.id in state.selectedLocalTrackIds } }
-                }
-            }
-            val selectedRemote = remember(state.selectedRemoteTracks) {
-                state.selectedRemoteTracks.values.toList()
-            }
-            val selectedCount = if (isLocalSelection) selectedLocal.size else selectedRemote.size
-            val allSelected = if (isLocalSelection) {
-                localPool.isNotEmpty() && localPool.all { it.id in state.selectedLocalTrackIds }
-            } else {
-                remotePool.isNotEmpty() && remotePool.all { "${it.provider}:${it.id}" in state.selectedRemoteTracks }
-            }
-            MultiSelectActionBar(
-                selectedCount = selectedCount,
-                allSelected = allSelected,
-                onClear = state::clearTrackSelection,
-                onSelectAll = {
-                    if (isLocalSelection) {
-                        state.selectedLocalTrackIds = localPool.mapTo(LinkedHashSet()) { it.id }
-                    } else {
-                        state.selectedRemoteTracks = remotePool.associateByTo(LinkedHashMap()) {
-                            "${it.provider}:${it.id}"
-                        }
-                    }
-                },
-                onPlayNext = {
-                    if (isLocalSelection) {
-                        state.playNextLocalBatch(selectedLocal)
-                    } else {
-                        state.playNextRemoteBatch(selectedRemote)
-                    }
-                    state.clearTrackSelection()
-                },
-                onAddToQueue = {
-                    if (isLocalSelection) {
-                        state.addToQueueLocalBatch(selectedLocal)
-                    } else {
-                        state.addToQueueRemoteBatch(selectedRemote)
-                    }
-                    state.clearTrackSelection()
-                },
-                onAddToPlaylist = if (isLocalSelection && selectedLocal.isNotEmpty()) {
-                    { state.batchAddToPlaylistTracks = selectedLocal }
-                } else {
-                    null
-                },
-                onRemoveFromPlaylist = if (isLocalSelection && detailPlaylist != null && selectedLocal.isNotEmpty()) {
-                    {
-                        val targetPlaylistId = detailPlaylist.id
-                        val toRemove = selectedLocal
-                        state.clearTrackSelection()
-                        scope.launch {
-                            val removed = withContext(Dispatchers.IO) {
-                                val ids = buildList(toRemove.size * 2) {
-                                    toRemove.forEach { tr ->
-                                        add(tr.contentUri.toString())
-                                        add(tr.id.toString())
-                                    }
-                                }
-                                removeTracksFromPlaylist(dataDir, targetPlaylistId, ids)
-                            }
-                            state.refreshPlaylists()
-                            Toast.makeText(
-                                context,
-                                s5.removedCountFromPlaylist(removed.toInt().coerceAtLeast(toRemove.size)),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }
-                    }
-                } else {
-                    null
-                },
-            )
-        }
         val playerBarIsland = state.settings.playerBarIsland
         AnimatedVisibility(
             visible = state.nowPlaying != null,
@@ -966,12 +984,12 @@ private fun BoxScope.SonoraBottomDock(
             exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
             modifier = if (playerBarIsland) {
                 Modifier
-                    .then(if (showBottomNav) Modifier else Modifier.navigationBarsPadding())
+                    .then(if (hasBottomBar) Modifier else Modifier.navigationBarsPadding())
                     .padding(
                         start = 10.dp,
                         end = 10.dp,
                         top = 4.dp,
-                        bottom = if (showBottomNav) 6.dp else 8.dp,
+                        bottom = if (hasBottomBar) 6.dp else 8.dp,
                     )
             } else {
                 Modifier
@@ -984,7 +1002,7 @@ private fun BoxScope.SonoraBottomDock(
                 MiniPlayer(
                     state = current,
                     isIsland = playerBarIsland,
-                    bottomNavInset = !playerBarIsland && !showBottomNav,
+                    bottomNavInset = !playerBarIsland && !hasBottomBar,
                     isFavorite = activeFavoriteRemote != null &&
                         favoriteTrackKey(activeFavoriteRemote.provider, activeFavoriteRemote.id) in state.favoriteTrackKeys,
                     onToggleFavorite = if (activeFavoriteRemote != null && state.canUseNetwork && !state.isYoutubeGuest) {
@@ -1031,18 +1049,52 @@ private fun BoxScope.SonoraBottomDock(
             }
         }
         if (showBottomNav) {
-            SonoraBottomBar(
-                selectedSection = state.mainSection,
-                onSelectSection = { section ->
-                    if (section != state.mainSection || state.detailStack.isNotEmpty() || state.searchQuery.isNotEmpty() || state.searchExpanded) {
-                        state.mainSection = section
-                        state.returnToNowPlayingOnDetailBack = false
-                        state.detailStack = emptyList()
-                        state.searchQuery = ""
-                        state.searchExpanded = false
-                    }
+            AnimatedContent(
+                targetState = state.hasTrackSelection,
+                transitionSpec = {
+                    (slideInVertically(
+                        animationSpec = tween(durationMillis = 220, easing = dockEaseOut),
+                        initialOffsetY = { it },
+                    ) + fadeIn(animationSpec = tween(durationMillis = 180, easing = dockEaseOut))) togetherWith
+                        (slideOutVertically(
+                            animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+                            targetOffsetY = { it },
+                        ) + fadeOut(animationSpec = tween(durationMillis = 130))) using
+                        SizeTransform(clip = true) { _, _ -> tween(durationMillis = 220, easing = dockEaseOut) }
                 },
-            )
+                label = "bottom_bar_swap",
+            ) { selecting ->
+                if (selecting) {
+                    renderSelectionBar()
+                } else {
+                    SonoraBottomBar(
+                        selectedSection = state.mainSection,
+                        onSelectSection = { section ->
+                            if (section != state.mainSection || state.detailStack.isNotEmpty() || state.searchQuery.isNotEmpty() || state.searchExpanded) {
+                                state.mainSection = section
+                                state.returnToNowPlayingOnDetailBack = false
+                                state.detailStack = emptyList()
+                                state.searchQuery = ""
+                                state.searchExpanded = false
+                            }
+                        },
+                    )
+                }
+            }
+        } else {
+            AnimatedVisibility(
+                visible = state.hasTrackSelection,
+                enter = slideInVertically(
+                    animationSpec = tween(durationMillis = 220, easing = dockEaseOut),
+                    initialOffsetY = { it },
+                ) + fadeIn(animationSpec = tween(durationMillis = 180, easing = dockEaseOut)),
+                exit = slideOutVertically(
+                    animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+                    targetOffsetY = { it },
+                ) + fadeOut(animationSpec = tween(durationMillis = 130)),
+            ) {
+                renderSelectionBar()
+            }
         }
     }
 }
