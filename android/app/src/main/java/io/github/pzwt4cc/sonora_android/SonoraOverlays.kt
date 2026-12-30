@@ -78,7 +78,12 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                     state.onLaunchPermissions(arrayOf(state.permission))
                 }
             },
-            onBack = { state.showSettings = false },
+            onBack = {
+                state.showSettings = false
+                state.openSettingsOnAbout = false
+            },
+            openAboutInitially = state.openSettingsOnAbout,
+            openAboutNonce = state.openSettingsAboutNonce,
             providerSessions = state.providerSessions,
             onOpenServices = { state.showAccountScreen = true },
             eqEnabled = state.eqEnabled,
