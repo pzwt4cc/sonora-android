@@ -223,7 +223,9 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                 blurLyrics = state.settings.blurLyrics,
                 scrollPlainLyrics = state.settings.scrollPlainLyrics,
                 romanizedLyrics = state.settings.romanizedLyrics,
+                romanizedFirst = state.settings.romanizedFirst,
                 romanizationScripts = state.settings.romanizationScripts,
+                reduceAnimations = state.settings.reduceAnimations,
                 fullscreenLyricsScale = state.settings.fullscreenLyricsScale,
                 lyricsForLocalFiles = state.settings.lyricsForLocalFiles,
                 lyricsWordSyncedFirst = state.settings.lyricsWordSyncedFirst,
@@ -399,6 +401,7 @@ internal fun SonoraOverlays(state: SonoraAppState) {
                 onOpenOutputPicker = { state.showOutputPicker = true },
                 dataDir = dataDir,
                 visualizerStyle = state.settings.visualizerStyle,
+                visualizerScreens = state.settings.visualizerScreens,
                 skipRanges = state.sponsorSkipRanges,
                 isFavorite = activeFavoriteRemote != null &&
                     favoriteTrackKey(activeFavoriteRemote.provider, activeFavoriteRemote.id) in state.favoriteTrackKeys,

@@ -168,6 +168,7 @@ private const val KEY_UPDATE_CHANNEL = "update_channel"
 private const val KEY_LIKE_DEST_ID_PREFIX = "like_dest_id_"
 private const val KEY_LIKE_DEST_TITLE_PREFIX = "like_dest_title_"
 private const val KEY_VISUALIZER_STYLE = "visualizer_style"
+private const val KEY_VISUALIZER_SCREENS = "visualizer_screens"
 private const val KEY_NORMALIZE_LOUDNESS = "normalize_loudness"
 private const val KEY_SPONSORBLOCK = "sponsorblock"
 private const val KEY_STREAM_QUALITY = "stream_quality"
@@ -183,7 +184,9 @@ private const val KEY_KARAOKE_LYRICS = "karaoke_lyrics"
 private const val KEY_BLUR_LYRICS = "blur_lyrics"
 private const val KEY_SCROLL_PLAIN_LYRICS = "scroll_plain_lyrics"
 private const val KEY_ROMANIZED_LYRICS = "romanized_lyrics"
+private const val KEY_ROMANIZED_FIRST = "romanized_first"
 private const val KEY_ROMANIZATION_SCRIPTS = "romanization_scripts"
+private const val KEY_REDUCE_ANIMATIONS = "reduce_animations"
 private const val KEY_FULLSCREEN_LYRICS_SCALE = "fullscreen_lyrics_scale"
 private const val KEY_LYRICS_FOR_LOCAL_FILES = "lyrics_for_local_files"
 private const val KEY_LYRICS_WORD_SYNCED_FIRST = "lyrics_word_synced_first"
@@ -202,14 +205,20 @@ internal val DEFAULT_LYRICS_PROVIDERS: List<String> = listOf(
     "Subsonic",
     "Jellyfin",
     "Plex",
-    "YouTube Music",
-    "Apple Music",
     "Unison",
+    "Apple Music",
+    "YouTube Music",
     "LrcLib",
     "Kugou",
     "NetEase",
     "Genius",
 )
+
+// Match desktop default: Kugou, NetEase, and Genius start switched off.
+internal val DEFAULT_ENABLED_LYRICS_PROVIDERS: Set<String> =
+    DEFAULT_LYRICS_PROVIDERS.dropLast(3).toSet()
+
+internal val DEFAULT_VISUALIZER_SCREENS: Set<String> = setOf("cover")
 
 internal val DEFAULT_ROMANIZATION_SCRIPTS: Set<String> = setOf(
     "Japanese",
@@ -287,7 +296,7 @@ internal enum class VisualizerStyleOption(val id: String) {
 
     companion object {
         fun fromId(id: String?): VisualizerStyleOption =
-            entries.firstOrNull { it.id == id } ?: None
+            entries.firstOrNull { it.id == id } ?: Wave
     }
 }
 
@@ -353,7 +362,8 @@ internal data class SonoraSettingsState(
     val onboardingCompleted: Boolean = false,
     val autoCheckUpdates: Boolean = true,
     val updateChannel: String = UPDATE_CHANNEL_STABLE,
-    val visualizerStyle: String = VisualizerStyleOption.None.id,
+    val visualizerStyle: String = VisualizerStyleOption.Wave.id,
+    val visualizerScreens: Set<String> = DEFAULT_VISUALIZER_SCREENS,
     val normalizeLoudness: Boolean = false,
     val sponsorblock: Boolean = false,
     val streamQuality: String = "hi-res",
@@ -368,13 +378,15 @@ internal data class SonoraSettingsState(
     val karaokeLyrics: Boolean = true,
     val blurLyrics: Boolean = true,
     val scrollPlainLyrics: Boolean = true,
-    val romanizedLyrics: Boolean = false,
+    val romanizedLyrics: Boolean = true,
+    val romanizedFirst: Boolean = false,
     val romanizationScripts: Set<String> = DEFAULT_ROMANIZATION_SCRIPTS,
+    val reduceAnimations: Boolean = false,
     val fullscreenLyricsScale: Float = 1.0f,
     val lyricsForLocalFiles: Boolean = true,
-    val lyricsWordSyncedFirst: Boolean = false,
+    val lyricsWordSyncedFirst: Boolean = true,
     val lyricsProviderOrder: List<String> = DEFAULT_LYRICS_PROVIDERS,
-    val enabledLyricsProviders: Set<String> = DEFAULT_LYRICS_PROVIDERS.toSet(),
+    val enabledLyricsProviders: Set<String> = DEFAULT_ENABLED_LYRICS_PROVIDERS,
     val includedFolders: Set<String> = emptySet(),
     val scrobbleProvidersDisabled: Set<String> = DEFAULT_SCROBBLE_PROVIDERS_DISABLED,
     val trackSort: String = "title_asc",
@@ -442,7 +454,8 @@ internal object SonoraPrefs {
             onboardingCompleted = onboardingCompleted,
             autoCheckUpdates = prefs.getBoolean(KEY_AUTO_CHECK_UPDATES, true),
             updateChannel = if (prefs.getString(KEY_UPDATE_CHANNEL, UPDATE_CHANNEL_STABLE) == UPDATE_CHANNEL_NIGHTLY) UPDATE_CHANNEL_NIGHTLY else UPDATE_CHANNEL_STABLE,
-            visualizerStyle = VisualizerStyleOption.fromId(prefs.getString(KEY_VISUALIZER_STYLE, VisualizerStyleOption.None.id)).id,
+            visualizerStyle = VisualizerStyleOption.fromId(prefs.getString(KEY_VISUALIZER_STYLE, VisualizerStyleOption.Wave.id)).id,
+            visualizerScreens = prefs.getStringSet(KEY_VISUALIZER_SCREENS, null)?.toSet() ?: DEFAULT_VISUALIZER_SCREENS,
             normalizeLoudness = prefs.getBoolean(KEY_NORMALIZE_LOUDNESS, false),
             sponsorblock = prefs.getBoolean(KEY_SPONSORBLOCK, false),
             streamQuality = normalizeQualityId(prefs.getString(KEY_STREAM_QUALITY, "hi-res")),
@@ -457,11 +470,13 @@ internal object SonoraPrefs {
             karaokeLyrics = prefs.getBoolean(KEY_KARAOKE_LYRICS, true),
             blurLyrics = prefs.getBoolean(KEY_BLUR_LYRICS, true),
             scrollPlainLyrics = prefs.getBoolean(KEY_SCROLL_PLAIN_LYRICS, true),
-            romanizedLyrics = prefs.getBoolean(KEY_ROMANIZED_LYRICS, false),
+            romanizedLyrics = prefs.getBoolean(KEY_ROMANIZED_LYRICS, true),
+            romanizedFirst = prefs.getBoolean(KEY_ROMANIZED_FIRST, false),
             romanizationScripts = normalizeRomanizationScripts(prefs.getStringSet(KEY_ROMANIZATION_SCRIPTS, null)),
+            reduceAnimations = prefs.getBoolean(KEY_REDUCE_ANIMATIONS, false),
             fullscreenLyricsScale = normalizeLyricsScale(prefs.getFloat(KEY_FULLSCREEN_LYRICS_SCALE, 1.0f)),
             lyricsForLocalFiles = prefs.getBoolean(KEY_LYRICS_FOR_LOCAL_FILES, true),
-            lyricsWordSyncedFirst = prefs.getBoolean(KEY_LYRICS_WORD_SYNCED_FIRST, false),
+            lyricsWordSyncedFirst = prefs.getBoolean(KEY_LYRICS_WORD_SYNCED_FIRST, true),
             lyricsProviderOrder = normalizeProviderOrder(prefs.getString(KEY_LYRICS_PROVIDER_ORDER, null)),
             enabledLyricsProviders = migratedEnabledLyrics,
             includedFolders = (prefs.getStringSet(KEY_INCLUDED_FOLDERS, null) ?: emptySet())
@@ -497,6 +512,7 @@ internal object SonoraPrefs {
             .putBoolean(KEY_AUTO_CHECK_UPDATES, state.autoCheckUpdates)
             .putString(KEY_UPDATE_CHANNEL, state.updateChannel)
             .putString(KEY_VISUALIZER_STYLE, state.visualizerStyle)
+            .putStringSet(KEY_VISUALIZER_SCREENS, state.visualizerScreens)
             .putBoolean(KEY_NORMALIZE_LOUDNESS, state.normalizeLoudness)
             .putBoolean(KEY_SPONSORBLOCK, state.sponsorblock)
             .putString(KEY_STREAM_QUALITY, state.streamQuality)
@@ -512,7 +528,9 @@ internal object SonoraPrefs {
             .putBoolean(KEY_BLUR_LYRICS, state.blurLyrics)
             .putBoolean(KEY_SCROLL_PLAIN_LYRICS, state.scrollPlainLyrics)
             .putBoolean(KEY_ROMANIZED_LYRICS, state.romanizedLyrics)
+            .putBoolean(KEY_ROMANIZED_FIRST, state.romanizedFirst)
             .putStringSet(KEY_ROMANIZATION_SCRIPTS, normalizeRomanizationScripts(state.romanizationScripts))
+            .putBoolean(KEY_REDUCE_ANIMATIONS, state.reduceAnimations)
             .putFloat(KEY_FULLSCREEN_LYRICS_SCALE, normalizeLyricsScale(state.fullscreenLyricsScale))
             .putBoolean(KEY_LYRICS_FOR_LOCAL_FILES, state.lyricsForLocalFiles)
             .putBoolean(KEY_LYRICS_WORD_SYNCED_FIRST, state.lyricsWordSyncedFirst)
@@ -575,8 +593,8 @@ internal object SonoraPrefs {
 private enum class SettingsTabItem {
     General,
     Appearance,
-    Playback,
     Lyrics,
+    Playback,
     About,
 }
 
@@ -873,6 +891,7 @@ internal fun SettingsScreen(
                         Triple(strings.ambientBackdrop, strings.ambientBackdropSub, SettingsTabItem.Appearance to null),
                         Triple(strings.dynamicAccent, strings.dynamicAccentSub, SettingsTabItem.Appearance to null),
                         Triple(strings.compactTrackList, strings.compactTrackListSub, SettingsTabItem.Appearance to null),
+                        Triple(s3.reduceAnimations, s3.reduceAnimationsDetail, SettingsTabItem.Appearance to null),
                         Triple(strings.pauseOnDisconnect, strings.pauseOnDisconnectSub, SettingsTabItem.Playback to null),
                         Triple(s5.gaplessPlayback, s5.gaplessPlaybackSub, SettingsTabItem.Playback to null),
                         Triple(s2.sponsorblock, s2.sponsorblockDetail, SettingsTabItem.Playback to null),
@@ -884,6 +903,7 @@ internal fun SettingsScreen(
                         Triple(s3.lyricsShow, s3.lyricsShowDetail, SettingsTabItem.Lyrics to null),
                         Triple(s3.karaokeLyrics, s3.karaokeLyricsDetail, SettingsTabItem.Lyrics to null),
                         Triple(s3.romanizedLyrics, s3.romanizedLyricsDetail, SettingsTabItem.Lyrics to null),
+                        Triple(s3.romanizedFirst, s3.romanizedFirstDetail, SettingsTabItem.Lyrics to null),
                         Triple(s3.lyricsSources, s3.lyricsProvidersDetail, SettingsTabItem.Lyrics to { showLyricsSourcesDialog = true }),
                         Triple(s5.updateChannelTitle, strings.updatesCoreGroup, SettingsTabItem.About to { showUpdateChannelPicker = true }),
                         Triple(strings.autoCheckUpdatesTitle, strings.updatesCoreGroup, SettingsTabItem.About to null),

@@ -27,7 +27,7 @@ use crate::provider::{
 };
 use crate::romanize;
 
-const LYRICS_CACHE_VERSION: u32 = 5;
+const LYRICS_CACHE_VERSION: u32 = 6;
 const LYRICS_CACHE_LIMIT: usize = 250;
 
 const LRCLIB_GET_URL: &str = "https://lrclib.net/api/get";
@@ -109,9 +109,9 @@ const DEFAULT_PROVIDERS: &[&str] = &[
     "Subsonic",
     "Jellyfin",
     "Plex",
-    "YouTube Music",
-    "Apple Music",
     "Unison",
+    "Apple Music",
+    "YouTube Music",
     "LrcLib",
     "Kugou",
     "NetEase",
@@ -1848,6 +1848,7 @@ struct LrcLibItem {
     synced_lyrics: Option<String>,
     #[serde(default)]
     instrumental: bool,
+    lyricsfile: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -2246,6 +2247,231 @@ fn fetch_lrclib(query: &Query<'_>) -> Vec<Hit> {
         .collect()
 }
 
+fn parse_lrclib_lyricsfile(text: &str) -> Option<Vec<LyricsLine>> {
+    const MAX_BYTES: usize = 512 * 1024;
+    if text.len() > MAX_BYTES {
+        return None;
+    }
+
+    #[derive(Default)]
+    struct RawWord {
+        text: Option<String>,
+        start_ms: Option<u64>,
+        end_ms: Option<u64>,
+    }
+
+    #[derive(Default)]
+    struct RawLine {
+        text: Option<String>,
+        start_ms: Option<u64>,
+        end_ms: Option<u64>,
+        words: Vec<RawWord>,
+    }
+
+    fn flush_word(line: &mut RawLine, word: &mut Option<RawWord>) {
+        if let Some(w) = word.take() {
+            line.words.push(w);
+        }
+    }
+
+    fn flush_line(out: &mut Vec<RawLine>, line: &mut Option<RawLine>, word: &mut Option<RawWord>) {
+        if let Some(mut l) = line.take() {
+            flush_word(&mut l, word);
+            out.push(l);
+        }
+    }
+
+    fn yaml_scalar(raw: &str) -> Option<String> {
+        let s = raw.trim();
+        if s.is_empty() || s == "null" || s == "~" {
+            return None;
+        }
+        if let Some(inner) = s.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')) {
+            return Some(inner.replace("''", "'"));
+        }
+        if s.starts_with('"') && s.ends_with('"') && s.len() >= 2 {
+            if let Ok(decoded) = serde_json::from_str::<String>(s) {
+                return Some(decoded);
+            }
+            return Some(s[1..s.len() - 1].to_owned());
+        }
+        Some(s.to_owned())
+    }
+
+    fn yaml_u64(raw: &str) -> Option<u64> {
+        let s = raw.trim();
+        if s.is_empty() || s == "null" || s == "~" {
+            return None;
+        }
+        s.parse::<u64>().ok()
+    }
+
+    fn set_line_field(line: &mut RawLine, key: &str, val: &str, in_words: &mut bool) {
+        match key {
+            "text" => {
+                *in_words = false;
+                line.text = yaml_scalar(val);
+            }
+            "start_ms" => {
+                *in_words = false;
+                line.start_ms = yaml_u64(val);
+            }
+            "end_ms" => {
+                *in_words = false;
+                line.end_ms = yaml_u64(val);
+            }
+            "words" => {
+                *in_words = true;
+            }
+            _ => {
+                *in_words = false;
+            }
+        }
+    }
+
+    fn set_word_field(word: &mut RawWord, key: &str, val: &str) {
+        match key {
+            "text" => word.text = yaml_scalar(val),
+            "start_ms" => word.start_ms = yaml_u64(val),
+            "end_ms" => word.end_ms = yaml_u64(val),
+            _ => {}
+        }
+    }
+
+    let mut raw_lines = Vec::new();
+    let mut cur_line: Option<RawLine> = None;
+    let mut cur_word: Option<RawWord> = None;
+    let mut in_lines = false;
+    let mut in_words = false;
+    let mut line_indent: Option<usize> = None;
+    let mut word_indent: Option<usize> = None;
+
+    for raw in text.lines() {
+        let trimmed = raw.trim_end_matches('\r');
+        let content = trimmed.trim_start_matches(' ');
+        if content.is_empty() || content.starts_with('#') {
+            continue;
+        }
+        let indent = trimmed.len() - content.len();
+        if !in_lines {
+            if indent == 0 && content == "lines:" {
+                in_lines = true;
+            }
+            continue;
+        }
+        if indent == 0 && !content.starts_with("- ") {
+            break;
+        }
+        if let Some(after_dash) = content.strip_prefix("- ") {
+            let is_line_item = line_indent.is_none_or(|li| indent <= li);
+            if is_line_item && (!in_words || line_indent.is_some_and(|li| indent == li)) {
+                flush_line(&mut raw_lines, &mut cur_line, &mut cur_word);
+                line_indent = Some(indent);
+                word_indent = None;
+                in_words = false;
+                let mut l = RawLine::default();
+                if let Some((k, v)) = after_dash.split_once(':') {
+                    set_line_field(&mut l, k.trim(), v, &mut in_words);
+                }
+                cur_line = Some(l);
+            } else if in_words && let Some(line) = cur_line.as_mut() {
+                flush_word(line, &mut cur_word);
+                word_indent.get_or_insert(indent);
+                let mut w = RawWord::default();
+                if let Some((k, v)) = after_dash.split_once(':') {
+                    set_word_field(&mut w, k.trim(), v);
+                }
+                cur_word = Some(w);
+            }
+            continue;
+        }
+        let Some((k, v)) = content.split_once(':') else {
+            continue;
+        };
+        let key = k.trim();
+        if in_words
+            && let Some(wi) = word_indent
+            && indent > wi
+            && let Some(w) = cur_word.as_mut()
+        {
+            set_word_field(w, key, v);
+        } else if let Some(line) = cur_line.as_mut() {
+            flush_word(line, &mut cur_word);
+            set_line_field(line, key, v, &mut in_words);
+            if in_words {
+                word_indent = None;
+            }
+        }
+    }
+    flush_line(&mut raw_lines, &mut cur_line, &mut cur_word);
+
+    let mut lines: Vec<LyricsLine> = raw_lines
+        .into_iter()
+        .filter_map(|line| {
+            let start_ms = line.start_ms?;
+            let text = line.text?;
+            let words: Vec<LyricsWord> = line
+                .words
+                .into_iter()
+                .filter_map(|w| {
+                    let ws = w.start_ms?;
+                    let wt = w.text?;
+                    Some(LyricsWord {
+                        start_ms: ws,
+                        end_ms: w.end_ms.unwrap_or(ws).max(ws),
+                        text: wt,
+                    })
+                })
+                .collect();
+            Some(LyricsLine {
+                time_ms: start_ms,
+                end_ms: line.end_ms,
+                text,
+                romanized: None,
+                writing_system: None,
+                words,
+                voice_counter: false,
+                secondary_lines: Vec::new(),
+            })
+        })
+        .collect();
+    normalize(&mut lines);
+    (!lines.is_empty()).then_some(lines)
+}
+
+fn lrclib_agrees(filed: &[LyricsLine], synced: &[LyricsLine]) -> bool {
+    const DRIFT_MS: u128 = 1000;
+    const SHARED: usize = 3;
+    let fold = |s: &str| -> String {
+        s.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let mut sung: std::collections::HashMap<String, Vec<u64>> = std::collections::HashMap::new();
+    for line in synced {
+        sung.entry(fold(&line.text)).or_default().push(line.time_ms);
+    }
+    sung.remove("");
+    let mut gaps: Vec<i128> = filed
+        .iter()
+        .filter_map(|line| {
+            let starts = sung.get(&fold(&line.text))?;
+            let next = starts.partition_point(|start| *start < line.time_ms);
+            starts[next.saturating_sub(1)..]
+                .iter()
+                .take(2)
+                .map(|start| line.time_ms as i128 - *start as i128)
+                .min_by_key(|gap| gap.unsigned_abs())
+        })
+        .collect();
+    if gaps.len() < SHARED {
+        return true;
+    }
+    gaps.sort_unstable();
+    gaps[gaps.len() / 2].unsigned_abs() <= DRIFT_MS
+}
+
 fn parse_lrclib_item(item: LrcLibItem, query: &Query<'_>) -> Option<Hit> {
     let item_title = item.track_name.unwrap_or_else(|| query.title.to_owned());
     let item_artist = item.artist_name.unwrap_or_else(|| query.artist.to_owned());
@@ -2269,24 +2495,32 @@ fn parse_lrclib_item(item: LrcLibItem, query: &Query<'_>) -> Option<Hit> {
             credit_url: None,
         });
     }
-    if let Some(synced) = item.synced_lyrics.as_deref() {
-        let lines = parse_lrc(synced);
-        if !lines.is_empty() {
-            let quiet = is_instrumental(&lines);
-            return Some(Hit {
-                source: "LrcLib",
-                trust: 0,
-                lines: if quiet { Vec::new() } else { lines },
-                is_synced: !quiet,
-                instrumental: quiet,
-                title: item_title,
-                artist: item_artist,
-                album: item.album_name,
-                duration_secs: item_dur,
-                credit_name: None,
-                credit_url: None,
-            });
-        }
+    let synced = item
+        .synced_lyrics
+        .as_deref()
+        .map(parse_lrc)
+        .filter(|lines| !lines.is_empty());
+    let sheet = item
+        .lyricsfile
+        .as_deref()
+        .and_then(parse_lrclib_lyricsfile)
+        .filter(|filed| synced.as_deref().is_none_or(|s| lrclib_agrees(filed, s)))
+        .or(synced);
+    if let Some(lines) = sheet {
+        let quiet = is_instrumental(&lines);
+        return Some(Hit {
+            source: "LrcLib",
+            trust: 0,
+            lines: if quiet { Vec::new() } else { lines },
+            is_synced: !quiet,
+            instrumental: quiet,
+            title: item_title,
+            artist: item_artist,
+            album: item.album_name,
+            duration_secs: item_dur,
+            credit_name: None,
+            credit_url: None,
+        });
     }
     if let Some(plain) = item.plain_lyrics.as_deref() {
         if only_instrumental(plain) {
@@ -4951,5 +5185,99 @@ mod tests {
         let plain = r#"<tt xmlns="http://www.w3.org/ns/ttml"><body><p begin="0.1" end="0.5">la</p></body></tt>"#;
         assert_eq!(ttml_origin(copied).as_deref(), Some("kugou"));
         assert_eq!(ttml_origin(plain), None);
+    }
+
+    #[test]
+    fn lrclib_lyricsfile_parses_words_and_checks_drift() {
+        let yaml = r#"version: '1.0'
+metadata:
+  title: Пластинки
+lines:
+- text: 'Ещё один холодный день'
+  start_ms: 22120
+  end_ms: 24318
+  words:
+  - text: 'Ещё '
+    start_ms: 22120
+  - text: 'один '
+    start_ms: 22715
+    end_ms: 23100
+  - text: 'холодный '
+    start_ms: 23152
+  - text: день
+    start_ms: 24036
+- text: Туман как в фильме "Сайлент Хилл"
+  start_ms: 36470
+  words:
+  - text: 'Туман '
+    start_ms: 36470
+  - text: 'как '
+    start_ms: 37094
+  - text: 'в '
+    start_ms: 37300
+  - text: 'фильме '
+    start_ms: 37500
+  - text: '"Сайлент '
+    start_ms: 37900
+  - text: 'Хилл"'
+    start_ms: 38400
+- text: It's a test's line
+  start_ms: 40000
+  words:
+  - text: 'It''s '
+    start_ms: 40000
+  - text: 'a '
+    start_ms: 40200
+  - text: 'test''s '
+    start_ms: 40400
+  - text: line
+    start_ms: 40700
+other:
+  ignored: true
+"#;
+        let parsed = parse_lrclib_lyricsfile(yaml).expect("lyricsfile should parse");
+        assert_eq!(parsed.len(), 3);
+        assert_eq!(parsed[0].words.len(), 4);
+        assert_eq!(parsed[0].words[0].text, "Ещё ");
+        assert_eq!(parsed[0].words[0].end_ms, 22120);
+        assert_eq!(parsed[0].words[1].end_ms, 23100);
+        assert_eq!(parsed[0].end_ms, Some(24318));
+        assert_eq!(parsed[1].text, r#"Туман как в фильме "Сайлент Хилл""#);
+        assert_eq!(parsed[2].words[0].text, "It's ");
+
+        let synced_ok = parse_lrc(
+            "[00:22.20]Ещё один холодный день\n[00:36.50]Туман как в фильме Сайлент Хилл\n[00:40.10]It's a test's line",
+        );
+        assert!(lrclib_agrees(&parsed, &synced_ok));
+
+        let synced_drifted = parse_lrc(
+            "[00:25.20]Ещё один холодный день\n[00:39.50]Туман как в фильме Сайлент Хилл\n[00:43.10]It's a test's line",
+        );
+        assert!(!lrclib_agrees(&parsed, &synced_drifted));
+
+        let q = Query {
+            title: "Пластинки",
+            artist: "Дурной Вкус",
+            album: None,
+            duration_secs: 185,
+            track_id: None,
+            track_provider: None,
+            data_dir: None,
+        };
+        let drifted_hit = parse_lrclib_item(
+            LrcLibItem {
+                track_name: Some("Пластинки".to_owned()),
+                artist_name: Some("Дурной Вкус".to_owned()),
+                album_name: None,
+                duration: Some(185.0),
+                plain_lyrics: None,
+                synced_lyrics: Some("[00:25.20]Ещё один холодный день\n[00:39.50]Туман как в фильме Сайлент Хилл\n[00:43.10]It's a test's line".to_owned()),
+                instrumental: false,
+                lyricsfile: Some(yaml.to_owned()),
+            },
+            &q,
+        )
+        .expect("should fall back to synced LRC");
+        assert!(drifted_hit.lines.iter().all(|l| l.words.is_empty()));
     }
 }

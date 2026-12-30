@@ -610,7 +610,9 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                             state.showSettings = true
                         },
                     )
-                    HorizontalDivider(color = SonoraRowDivider, thickness = 1.dp)
+                    if (!state.searchExpanded) {
+                        HorizontalDivider(color = SonoraRowDivider, thickness = 1.dp)
+                    }
                 }
             }
         }
@@ -866,7 +868,6 @@ private fun BoxScope.SonoraBottomDock(
     }
     val selectionSnapshot = remember { SelectionBarSnapshot() }
     val dockEaseOut = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
-    val hasBottomBar = showBottomNav || state.hasTrackSelection
     val renderSelectionBar: @Composable () -> Unit = {
         val isLocalSelection = state.selectedLocalTrackIds.isNotEmpty()
         val localPool = when {
@@ -974,102 +975,106 @@ private fun BoxScope.SonoraBottomDock(
             },
         )
     }
-    Column(
+    Box(
         modifier = Modifier
             .align(Alignment.BottomCenter)
             .fillMaxWidth()
             .onSizeChanged { state.bottomChromeHeightPx = it.height },
+        contentAlignment = Alignment.BottomCenter,
     ) {
         val playerBarIsland = state.settings.playerBarIsland
         AnimatedVisibility(
-            visible = state.nowPlaying != null,
-            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
-            modifier = if (playerBarIsland) {
-                Modifier
-                    .then(if (hasBottomBar) Modifier else Modifier.navigationBarsPadding())
-                    .padding(
-                        start = 10.dp,
-                        end = 10.dp,
-                        top = 4.dp,
-                        bottom = if (hasBottomBar) 6.dp else 8.dp,
-                    )
-            } else {
-                Modifier
-            },
+            visible = !state.hasTrackSelection,
+            enter = slideInVertically(
+                animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                initialOffsetY = { (it * 0.28f).toInt() },
+            ) + fadeIn(animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)),
+            exit = slideOutVertically(
+                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                targetOffsetY = { (it * 0.28f).toInt() },
+            ) + fadeOut(animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)),
         ) {
-            state.nowPlaying?.let { current ->
-                val isRadio = current.mediaId.startsWith("radio:")
-                val activeFavoriteRemote = state.activeRemoteQueue.getOrNull(state.activeRemoteIndex)
-                    ?.takeIf { !isRadio && it.provider in FAVORITE_PROVIDERS }
-                MiniPlayer(
-                    state = current,
-                    isIsland = playerBarIsland,
-                    bottomNavInset = !playerBarIsland && !hasBottomBar,
-                    isFavorite = activeFavoriteRemote != null &&
-                        favoriteTrackKey(activeFavoriteRemote.provider, activeFavoriteRemote.id) in state.favoriteTrackKeys,
-                    onToggleFavorite = if (activeFavoriteRemote != null && state.canUseNetwork && !state.isYoutubeGuest) {
-                        { state.toggleRemoteFavorite(activeFavoriteRemote) }
-                    } else {
-                        null
-                    },
-                    isPlaying = state.playWhenReady,
-                    progressProvider = {
-                        if (state.durationMs > 0L) {
-                            (state.positionMsState.longValue.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
-                        } else {
-                            0f
-                        }
-                    },
-                    progressBarVisible = !state.isNowPlayingMounted,
-                    artworkAlphaProvider = {
-                        val hide = state.isNowPlayingMounted &&
-                            state.nowPlayingTab == NowPlayingTab.Artwork &&
-                            state.miniPlayerArtBounds != null &&
-                            state.playerExpandAnim.value > 0.005f
-                        if (hide) 0f else 1f
-                    },
-                    onArtworkBoundsChanged = { bounds ->
-                        if (bounds.width > 1f && bounds.height > 1f) {
-                            state.miniPlayerArtBounds = bounds
-                        }
-                    },
-                    onContainerBoundsChanged = { bounds ->
-                        if (bounds.width > 1f && bounds.height > 1f) {
-                            state.miniPlayerBounds = bounds
-                        }
-                    },
-                    onOpenNowPlaying = state::openNowPlaying,
-                    onDismiss = state::dismissActiveTrack,
-                    onPrevious = state::skipPreviousTrack,
-                    onTogglePlayPause = {
-                        val mc = state.controller ?: return@MiniPlayer
-                        if (mc.playWhenReady) mc.pause() else mc.play()
-                    },
-                    onNext = state::skipNextTrack,
-                    canSkipNext = state.canSkipNextTrack(),
-                )
-            }
-        }
-        if (showBottomNav) {
-            AnimatedContent(
-                targetState = state.hasTrackSelection,
-                transitionSpec = {
-                    (slideInVertically(
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                AnimatedVisibility(
+                    visible = state.nowPlaying != null,
+                    enter = slideInVertically(
                         animationSpec = tween(durationMillis = 220, easing = dockEaseOut),
                         initialOffsetY = { it },
-                    ) + fadeIn(animationSpec = tween(durationMillis = 180, easing = dockEaseOut))) togetherWith
-                        (slideOutVertically(
-                            animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
-                            targetOffsetY = { it },
-                        ) + fadeOut(animationSpec = tween(durationMillis = 130))) using
-                        SizeTransform(clip = true) { _, _ -> tween(durationMillis = 220, easing = dockEaseOut) }
-                },
-                label = "bottom_bar_swap",
-            ) { selecting ->
-                if (selecting) {
-                    renderSelectionBar()
-                } else {
+                    ) + fadeIn(animationSpec = tween(durationMillis = 180, easing = dockEaseOut)),
+                    exit = slideOutVertically(
+                        animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+                        targetOffsetY = { it },
+                    ) + fadeOut(animationSpec = tween(durationMillis = 130)),
+                    modifier = if (playerBarIsland) {
+                        Modifier
+                            .then(if (showBottomNav) Modifier else Modifier.navigationBarsPadding())
+                            .padding(
+                                start = 10.dp,
+                                end = 10.dp,
+                                top = 4.dp,
+                                bottom = if (showBottomNav) 6.dp else 8.dp,
+                            )
+                    } else {
+                        Modifier
+                    },
+                ) {
+                    state.nowPlaying?.let { current ->
+                        val isRadio = current.mediaId.startsWith("radio:")
+                        val activeFavoriteRemote = state.activeRemoteQueue.getOrNull(state.activeRemoteIndex)
+                            ?.takeIf { !isRadio && it.provider in FAVORITE_PROVIDERS }
+                        MiniPlayer(
+                            state = current,
+                            isIsland = playerBarIsland,
+                            bottomNavInset = !playerBarIsland && !showBottomNav,
+                            isFavorite = activeFavoriteRemote != null &&
+                                favoriteTrackKey(activeFavoriteRemote.provider, activeFavoriteRemote.id) in state.favoriteTrackKeys,
+                            onToggleFavorite = if (activeFavoriteRemote != null && state.canUseNetwork && !state.isYoutubeGuest) {
+                                { state.toggleRemoteFavorite(activeFavoriteRemote) }
+                            } else {
+                                null
+                            },
+                            isPlaying = state.playWhenReady,
+                            progressProvider = {
+                                if (state.durationMs > 0L) {
+                                    (state.positionMsState.longValue.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
+                                } else {
+                                    0f
+                                }
+                            },
+                            progressBarVisible = !state.isNowPlayingMounted,
+                            artworkAlphaProvider = {
+                                val hide = state.isNowPlayingMounted &&
+                                    state.nowPlayingTab == NowPlayingTab.Artwork &&
+                                    state.miniPlayerArtBounds != null &&
+                                    state.playerExpandAnim.value > 0.005f
+                                if (hide) 0f else 1f
+                            },
+                            onArtworkBoundsChanged = { bounds ->
+                                if (bounds.width > 1f && bounds.height > 1f) {
+                                    state.miniPlayerArtBounds = bounds
+                                }
+                            },
+                            onContainerBoundsChanged = { bounds ->
+                                if (bounds.width > 1f && bounds.height > 1f) {
+                                    state.miniPlayerBounds = bounds
+                                }
+                            },
+                            onOpenNowPlaying = state::openNowPlaying,
+                            onDismiss = state::dismissActiveTrack,
+                            onPrevious = state::skipPreviousTrack,
+                            onTogglePlayPause = {
+                                val mc = state.controller ?: return@MiniPlayer
+                                if (mc.playWhenReady) mc.pause() else mc.play()
+                            },
+                            onNext = state::skipNextTrack,
+                            canSkipNext = state.canSkipNextTrack(),
+                        )
+                    }
+                }
+                if (showBottomNav) {
                     SonoraBottomBar(
                         selectedSection = state.mainSection,
                         onSelectSection = { section ->
@@ -1084,20 +1089,19 @@ private fun BoxScope.SonoraBottomDock(
                     )
                 }
             }
-        } else {
-            AnimatedVisibility(
-                visible = state.hasTrackSelection,
-                enter = slideInVertically(
-                    animationSpec = tween(durationMillis = 220, easing = dockEaseOut),
-                    initialOffsetY = { it },
-                ) + fadeIn(animationSpec = tween(durationMillis = 180, easing = dockEaseOut)),
-                exit = slideOutVertically(
-                    animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
-                    targetOffsetY = { it },
-                ) + fadeOut(animationSpec = tween(durationMillis = 130)),
-            ) {
-                renderSelectionBar()
-            }
+        }
+        AnimatedVisibility(
+            visible = state.hasTrackSelection,
+            enter = slideInVertically(
+                animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                initialOffsetY = { (it * 0.65f).toInt() },
+            ) + fadeIn(animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)),
+            exit = slideOutVertically(
+                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                targetOffsetY = { (it * 0.65f).toInt() },
+            ) + fadeOut(animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)),
+        ) {
+            renderSelectionBar()
         }
     }
 }

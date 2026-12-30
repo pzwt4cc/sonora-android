@@ -554,9 +554,6 @@ class PlaybackService : MediaSessionService() {
         return CommandButton.Builder(
             if (shuffleEnabled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF,
         )
-            .setCustomIconResId(
-                if (shuffleEnabled) R.drawable.ic_sonora_shuffle else R.drawable.ic_sonora_shuffle_off,
-            )
             .setDisplayName(localizedContext(this).getString(R.string.widget_shuffle))
             .setSessionCommand(COMMAND_TOGGLE_SHUFFLE)
             .setEnabled(true)
@@ -571,13 +568,7 @@ class PlaybackService : MediaSessionService() {
             Player.REPEAT_MODE_ALL -> CommandButton.ICON_REPEAT_ALL
             else -> CommandButton.ICON_REPEAT_OFF
         }
-        val customIcon = when (mode) {
-            Player.REPEAT_MODE_ONE -> R.drawable.ic_sonora_repeat_one
-            Player.REPEAT_MODE_ALL -> R.drawable.ic_sonora_repeat
-            else -> R.drawable.ic_sonora_repeat_off
-        }
         return CommandButton.Builder(repeatIcon)
-            .setCustomIconResId(customIcon)
             .setDisplayName(localizedContext(this).getString(R.string.widget_repeat))
             .setSessionCommand(COMMAND_CYCLE_REPEAT)
             .setEnabled(true)
@@ -593,7 +584,6 @@ class PlaybackService : MediaSessionService() {
         return listOf(
             buildShuffleButton(),
             CommandButton.Builder(CommandButton.ICON_PREVIOUS)
-                .setCustomIconResId(R.drawable.ic_sonora_prev)
                 .setDisplayName(res.getString(R.string.widget_prev))
                 .setPlayerCommand(Player.COMMAND_SEEK_TO_PREVIOUS)
                 .setEnabled(true)
@@ -601,15 +591,11 @@ class PlaybackService : MediaSessionService() {
             CommandButton.Builder(
                 if (showPauseButton) CommandButton.ICON_PAUSE else CommandButton.ICON_PLAY,
             )
-                .setCustomIconResId(
-                    if (showPauseButton) R.drawable.ic_sonora_pause else R.drawable.ic_sonora_play,
-                )
                 .setDisplayName(res.getString(R.string.widget_play_pause))
                 .setPlayerCommand(Player.COMMAND_PLAY_PAUSE)
                 .setEnabled(true)
                 .build(),
             CommandButton.Builder(CommandButton.ICON_NEXT)
-                .setCustomIconResId(R.drawable.ic_sonora_next)
                 .setDisplayName(res.getString(R.string.widget_next))
                 .setPlayerCommand(Player.COMMAND_SEEK_TO_NEXT)
                 .setEnabled(true)

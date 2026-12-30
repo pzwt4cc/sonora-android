@@ -64,6 +64,14 @@ internal data class Stage3Strings(
     val providersSelectedFew: String,
     val providersSelectedMany: String,
     val providersSelectedOther: String,
+    val romanizedFirst: String = "Romanization above the original",
+    val romanizedFirstDetail: String = "Show pronunciation above the original lyrics",
+    val reduceAnimations: String = "Reduce animations",
+    val reduceAnimationsDetail: String = "Turn off lyric lift, glow, and extra motion effects",
+    val visualizerScreens: String = "Show visualizer on",
+    val visualizerCover: String = "Cover",
+    val visualizerLyrics: String = "Lyrics",
+    val visualizerQueue: String = "Queue",
 ) {
     fun formatPercent(value: Int): String = unitPercentTemplate.replace("{ \$value }", value.toString())
     fun formatLyricsSource(source: String): String = lyricsSourceTemplate.replace("{ \$source }", source)
@@ -1082,6 +1090,14 @@ private val s3_ru = Stage3Strings(
     providersSelectedFew = "Выбрано { \$count } источника",
     providersSelectedMany = "Выбрано { \$count } источников",
     providersSelectedOther = "Выбрано { \$count } источников",
+    romanizedFirst = "Романизация над оригиналом",
+    romanizedFirstDetail = "Показывать произношение над оригинальным текстом",
+    reduceAnimations = "Уменьшить анимации",
+    reduceAnimationsDetail = "Отключить подъём строк, свечение и лишние анимации текста",
+    visualizerScreens = "Показывать визуализатор",
+    visualizerCover = "Обложка",
+    visualizerLyrics = "Текст",
+    visualizerQueue = "Очередь",
 )
 
 private val s3_sq = Stage3Strings(
