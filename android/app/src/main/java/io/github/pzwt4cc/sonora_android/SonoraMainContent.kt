@@ -38,7 +38,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -66,8 +65,6 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import io.github.pzwt4cc.sonora_android.data.AppUpdateStatus
 import io.github.pzwt4cc.sonora_android.data.SmartPlaylistsStore
-import io.github.pzwt4cc.sonora_android.data.remoteAlbumPinKey
-import io.github.pzwt4cc.sonora_android.data.remotePlaylistPinKey
 import io.github.pzwt4cc.sonora_android.ui.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -75,7 +72,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import uniffi.sonora_ffi.RemotePlaylist
-import uniffi.sonora_ffi.removeTrackFromPlaylist
 import uniffi.sonora_ffi.removeTracksFromPlaylist
 
 import androidx.compose.foundation.layout.BoxScope

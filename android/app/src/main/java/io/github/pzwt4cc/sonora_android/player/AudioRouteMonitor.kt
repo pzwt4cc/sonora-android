@@ -23,7 +23,6 @@ import java.util.concurrent.ConcurrentHashMap
 import uniffi.sonora_ffi.EqStateSnapshot
 import uniffi.sonora_ffi.eqOnOutputDeviceChanged
 import uniffi.sonora_ffi.eqSetSpectrumVolume
-import kotlin.math.pow
 
 internal data class AudioRouteDevice(
     val id: String,

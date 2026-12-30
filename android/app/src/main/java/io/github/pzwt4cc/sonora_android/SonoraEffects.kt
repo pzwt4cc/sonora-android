@@ -61,7 +61,6 @@ import io.github.pzwt4cc.sonora_android.ui.extractCoverTint
 import io.github.pzwt4cc.sonora_android.ui.favoriteTrackKey
 import io.github.pzwt4cc.sonora_android.ui.formatSonoraError
 import io.github.pzwt4cc.sonora_android.ui.lerpPalette
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -83,14 +82,12 @@ import uniffi.sonora_ffi.fetchProviderFavoriteIds
 import uniffi.sonora_ffi.fetchProviderGenres
 import uniffi.sonora_ffi.fetchProviderHome
 import uniffi.sonora_ffi.fetchProviderLibrary
-import uniffi.sonora_ffi.fetchProviderPlaylistTracks
 import uniffi.sonora_ffi.fetchProviderPlaylists
 import uniffi.sonora_ffi.fetchRadioStations
 import uniffi.sonora_ffi.fetchServerSmartPlaylists
 import uniffi.sonora_ffi.fetchSponsorblockSegments
 import uniffi.sonora_ffi.fetchUpNextTracks
 import uniffi.sonora_ffi.getPlaylists
-import uniffi.sonora_ffi.ProviderSessionSummary
 import uniffi.sonora_ffi.getSignedInProviders
 import uniffi.sonora_ffi.refreshProviderProfile
 import uniffi.sonora_ffi.reportYoutubePlay

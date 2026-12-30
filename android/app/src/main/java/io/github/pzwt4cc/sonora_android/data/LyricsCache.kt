@@ -2,7 +2,6 @@ package io.github.pzwt4cc.sonora_android.data
 
 import android.content.Context
 import android.net.Uri
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

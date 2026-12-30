@@ -1,7 +1,5 @@
 package io.github.pzwt4cc.sonora_android
 
-import android.net.Uri
-import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -14,7 +12,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.sonora_ffi.removeTrackFromPlaylist
-import uniffi.sonora_ffi.removeTracksFromPlaylist
 
 private val SAFE_PLAYLIST_NAME_REGEX = Regex("[\\\\/:*?\"<>|]")
 

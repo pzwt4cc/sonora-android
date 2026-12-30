@@ -66,8 +66,6 @@ import uniffi.sonora_ffi.createRadioStation
 import uniffi.sonora_ffi.deleteProviderSession
 import uniffi.sonora_ffi.deleteRadioStation as ffiDeleteRadioStation
 import uniffi.sonora_ffi.deleteServerSmartPlaylist
-import uniffi.sonora_ffi.fetchProviderFavoriteIds
-import uniffi.sonora_ffi.fetchProviderPlaylistTracks
 import uniffi.sonora_ffi.getPlaylists
 import uniffi.sonora_ffi.getSignedInProviders
 import uniffi.sonora_ffi.removeProviderAccount

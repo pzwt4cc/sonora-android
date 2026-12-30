@@ -1,6 +1,5 @@
 package io.github.pzwt4cc.sonora_android
 
-import android.net.Uri
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
