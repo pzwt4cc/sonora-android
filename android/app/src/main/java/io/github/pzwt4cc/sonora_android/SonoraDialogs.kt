@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -72,7 +71,7 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
     val strings = state.strings
 
     if (state.showYoutubeGuestLibraryModal) {
-        AlertDialog(
+        SonoraModalDialog(
             onDismissRequest = { state.showYoutubeGuestLibraryModal = false },
             containerColor = SonoraPopover,
             titleContentColor = SonoraTextPrimary,
@@ -326,7 +325,7 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
     if (editingRemotePl != null) {
         var newName by remember(editingRemotePl.id) { mutableStateOf(editingRemotePl.title) }
         val valid = newName.trim().isNotEmpty()
-        AlertDialog(
+        SonoraModalDialog(
             modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
             onDismissRequest = { state.editingRemotePlaylist = null },
             containerColor = SonoraPopover,
@@ -408,7 +407,7 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
         val uUrl = universalUrl
         val pUrl = providerUrl
 
-        AlertDialog(
+        SonoraModalDialog(
             modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
             onDismissRequest = { state.copyLinkTarget = null },
             containerColor = SonoraPopover,
@@ -675,7 +674,7 @@ internal fun BoxScope.SonoraDialogs(state: SonoraAppState) {
 
     val pendingDelete = state.pendingPlaylistDelete
     if (pendingDelete != null) {
-        AlertDialog(
+        SonoraModalDialog(
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
             onDismissRequest = { state.pendingPlaylistDelete = null },

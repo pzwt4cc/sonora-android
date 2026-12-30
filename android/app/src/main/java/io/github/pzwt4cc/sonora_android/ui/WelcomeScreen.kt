@@ -41,7 +41,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
@@ -524,7 +523,7 @@ internal fun YoutubeSignInChoiceDialog(
 ) {
     val strings = LocalAppStrings.current
     val s5 = remember(strings.localeTag) { stage5StringsFor(strings.localeTag) }
-    AlertDialog(
+    SonoraModalDialog(
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,

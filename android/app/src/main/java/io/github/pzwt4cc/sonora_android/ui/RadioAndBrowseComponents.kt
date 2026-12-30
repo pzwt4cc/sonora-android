@@ -34,7 +34,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -332,7 +331,7 @@ private fun RadioStationEditorDialog(
         it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
     }
 
-    AlertDialog(
+    SonoraModalDialog(
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
@@ -450,7 +449,7 @@ internal fun SubsonicMusicFoldersDialog(
 
     val supportsMulti = folders.any { it.supportsMulti }
 
-    AlertDialog(
+    SonoraModalDialog(
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
@@ -825,7 +824,7 @@ internal fun AppLogsDialog(
         }
     }
 
-    AlertDialog(
+    SonoraModalDialog(
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier.border(1.dp, SonoraPopupBorderColor, RoundedCornerShape(12.dp)),
         onDismissRequest = onDismiss,
