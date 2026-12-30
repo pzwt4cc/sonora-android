@@ -414,6 +414,15 @@ internal fun SettingsAppearanceTabPage(
                     onSettingsChange(settings.copy(showTrackNumbers = it))
                 },
             )
+            SettingsDivider()
+            SettingsSwitchRow(
+                title = s3.reduceAnimations,
+                subtitle = s3.reduceAnimationsDetail,
+                checked = settings.reduceAnimations,
+                onCheckedChange = {
+                    onSettingsChange(settings.copy(reduceAnimations = it))
+                },
+            )
         }
 
         }
@@ -443,6 +452,66 @@ internal fun SettingsAppearanceTabPage(
                 actionLabel = VisualizerStyleOption.fromId(settings.visualizerStyle).label(eqStrings),
                 onClick = { onOpenVisualizerPicker() },
             )
+            if (VisualizerStyleOption.fromId(settings.visualizerStyle) != VisualizerStyleOption.None) {
+                val screenOptions = listOf(
+                    "cover" to s3.visualizerCover,
+                    "lyrics" to s3.visualizerLyrics,
+                    "queue" to s3.visualizerQueue,
+                )
+                SettingsDivider()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = s3.visualizerScreens,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = SonoraTextSecondary,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        screenOptions.forEach { (id, label) ->
+                            val enabled = id in settings.visualizerScreens
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (enabled) SonoraTableActive else SonoraSurface)
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (enabled) SonoraPrimary.copy(alpha = 0.55f) else SonoraBorder,
+                                        shape = RoundedCornerShape(10.dp),
+                                    )
+                                    .clickable {
+                                        val next = if (enabled) {
+                                            settings.visualizerScreens - id
+                                        } else {
+                                            settings.visualizerScreens + id
+                                        }
+                                        onSettingsChange(settings.copy(visualizerScreens = next))
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (enabled) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (enabled) SonoraTextPrimary else SonoraTextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         }
@@ -738,6 +807,15 @@ internal fun SettingsLyricsTabPage(
                     },
                 )
                 if (settings.romanizedLyrics) {
+                    SettingsDivider()
+                    SettingsSwitchRow(
+                        title = s3.romanizedFirst,
+                        subtitle = s3.romanizedFirstDetail,
+                        checked = settings.romanizedFirst,
+                        onCheckedChange = { on ->
+                            onSettingsChange(settings.copy(romanizedFirst = on))
+                        },
+                    )
                     SettingsDivider()
                     val selectedScriptsSummary = RomanizationScriptOption.entries
                         .filter { it.id in settings.romanizationScripts }
