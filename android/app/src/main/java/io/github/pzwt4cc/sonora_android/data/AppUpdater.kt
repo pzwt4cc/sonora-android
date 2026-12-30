@@ -369,11 +369,12 @@ internal suspend fun downloadReleaseApk(
                 break
             }
 
-            val totalBytes = conn!!.contentLengthLong.takeIf { it > 0L } ?: release.sizeBytes
+            val activeConn = checkNotNull(conn) { "Missing download connection" }
+            val totalBytes = activeConn.contentLengthLong.takeIf { it > 0L } ?: release.sizeBytes
             var downloaded = 0L
             withContext(Dispatchers.Main) { onProgress(if (totalBytes > 0L) 0f else null) }
 
-            conn.inputStream.use { input ->
+            activeConn.inputStream.use { input ->
                 FileOutputStream(partFile).use { output ->
                     val buffer = ByteArray(16 * 1024)
                     var lastReportedPct = -1

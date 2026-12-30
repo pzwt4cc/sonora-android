@@ -162,7 +162,7 @@ internal suspend fun SonoraAppState.buildRemoteMediaItem(
                 lufs = null
                 peak = null
             } else {
-                throw streamResult.exceptionOrNull()!!
+                throw streamResult.exceptionOrNull() ?: IllegalStateException("Stream resolution failed")
             }
         }
     }
@@ -197,13 +197,14 @@ internal suspend fun SonoraAppState.buildRemoteMediaItem(
 }
 
 internal fun SonoraAppState.syncLocalTrackLoudness(uri: Uri?) {
-    val raw = uri?.toString().orEmpty()
+    val targetUri = uri ?: return
+    val raw = targetUri.toString()
     if (!raw.startsWith("content://") && !raw.startsWith("file://")) return
     loudnessJob?.cancel()
     loudnessJob = scope.launch {
         val info = withContext(Dispatchers.IO) {
             runCatching {
-                val pfd = context.contentResolver.openFileDescriptor(uri!!, "r")
+                val pfd = context.contentResolver.openFileDescriptor(targetUri, "r")
                     ?: return@runCatching null
                 val fd = try {
                     pfd.detachFd()

@@ -1466,7 +1466,11 @@ fn mb_wait_turn() {
     *last = Some(Instant::now());
 }
 
-fn mb_pick_recording<'a>(recs: &'a [Value], play: &PlayRecord, titles: &[String]) -> Option<&'a Value> {
+fn mb_pick_recording<'a>(
+    recs: &'a [Value],
+    play: &PlayRecord,
+    titles: &[String],
+) -> Option<&'a Value> {
     // `titles` is ordered best-first so e.g. `Song - Live` beats studio `Song`.
     titles
         .iter()

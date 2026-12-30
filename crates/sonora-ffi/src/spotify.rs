@@ -1078,14 +1078,13 @@ pub(crate) fn stream(
         {
             let mut map = streams_map().write().await;
             map.insert(token.clone(), entry);
-            if map.len() > MAX_CACHED_STREAMS {
-                if let Some(oldest_key) = map
+            if map.len() > MAX_CACHED_STREAMS
+                && let Some(oldest_key) = map
                     .iter()
                     .min_by_key(|(_, v)| v.order)
                     .map(|(k, _)| k.clone())
-                {
-                    map.remove(&oldest_key);
-                }
+            {
+                map.remove(&oldest_key);
             }
         }
 

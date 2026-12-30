@@ -19,7 +19,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use storage::Cache;
 
-use crate::auth::{StoredSession, http_client as shared_http_client, jellyfin_auth_header, load_session};
+use crate::auth::{
+    StoredSession, http_client as shared_http_client, jellyfin_auth_header, load_session,
+};
 use crate::provider::{
     jellyfin_get_json, plex_get_json, plex_resolve_music_section, subsonic_get_json,
 };
@@ -211,8 +213,7 @@ impl Hit {
 
     fn into_data(mut self) -> LyricsData {
         let already_romanized = self.lines.iter().any(|l| {
-            l.romanized.is_some()
-                || l.secondary_lines.iter().any(|s| s.romanized.is_some())
+            l.romanized.is_some() || l.secondary_lines.iter().any(|s| s.romanized.is_some())
         });
         if !already_romanized {
             romanize::apply(&mut self.lines);
@@ -225,10 +226,7 @@ impl Hit {
                 Some(LRCRED_CREDIT_URL.to_owned()),
             )
         } else if self.source == UNISON_NAME {
-            (
-                Some(UNISON_NAME.to_owned()),
-                Some(UNISON_SITE.to_owned()),
-            )
+            (Some(UNISON_NAME.to_owned()), Some(UNISON_SITE.to_owned()))
         } else {
             (None, None)
         };
@@ -540,7 +538,6 @@ fn fetch_provider(name: &'static str, query: &Query<'_>) -> Vec<Hit> {
         _ => Vec::new(),
     }
 }
-
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1853,7 +1850,6 @@ struct LrcLibItem {
     instrumental: bool,
 }
 
-
 #[derive(Deserialize)]
 struct GeniusSearchAnswer {
     response: Option<GeniusSearchResult>,
@@ -3104,12 +3100,7 @@ fn eligible(query: &Query<'_>, hit: &Hit) -> bool {
     matched(query, hit) && !hit.is_empty() && !low_quality(&hit.lines, hit.is_synced)
 }
 
-fn matched_meta(
-    query: &Query<'_>,
-    title: &str,
-    artist: &str,
-    duration_secs: Option<u64>,
-) -> bool {
+fn matched_meta(query: &Query<'_>, title: &str, artist: &str, duration_secs: Option<u64>) -> bool {
     if !alike(title, query.title)
         || (!query.artist.is_empty() && !artists_alike(artist, query.artist))
     {
@@ -3271,8 +3262,7 @@ fn artist_names(s: &str) -> impl Iterator<Item = &str> {
 }
 
 fn artists_alike(left: &str, right: &str) -> bool {
-    alike(left, right)
-        || artist_names(left).any(|l| artist_names(right).any(|r| alike(l, r)))
+    alike(left, right) || artist_names(left).any(|l| artist_names(right).any(|r| alike(l, r)))
 }
 
 fn undecorated(text: &str) -> String {
@@ -4651,7 +4641,12 @@ mod tests {
         };
         assert!(matched_meta(&query, "Yoru ni Kakeru", "YOASOBI", Some(261)));
         assert!(!matched_meta(&query, "Other Song", "YOASOBI", Some(261)));
-        assert!(!matched_meta(&query, "Yoru ni Kakeru", "YOASOBI", Some(120)));
+        assert!(!matched_meta(
+            &query,
+            "Yoru ni Kakeru",
+            "YOASOBI",
+            Some(120)
+        ));
 
         let lines = parse_plain("こんにちは世界");
         assert_eq!(lines[0].romanized, None);
@@ -4903,7 +4898,9 @@ mod tests {
 }"#;
         assert_eq!(
             genius_embed_lyrics(script).as_deref(),
-            Some("[Intro]\nIs this the real life?\nDon't stop & I'm having a good time\n\n[Outro]\nAny way the wind blows")
+            Some(
+                "[Intro]\nIs this the real life?\nDon't stop & I'm having a good time\n\n[Outro]\nAny way the wind blows"
+            )
         );
         assert_eq!(
             genius_decode_entities("caf&#233; &#0000065; &#x1F600; &bogus; &amp"),

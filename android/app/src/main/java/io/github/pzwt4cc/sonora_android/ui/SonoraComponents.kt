@@ -8,6 +8,8 @@ import io.github.pzwt4cc.sonora_android.i18n.stage2StringsFor
 import io.github.pzwt4cc.sonora_android.i18n.stage4StringsFor
 import io.github.pzwt4cc.sonora_android.i18n.stage5StringsFor
 
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
@@ -3175,4 +3177,16 @@ internal fun SonoraSlider(
             }
         },
     )
+}
+
+internal fun openWebUrl(context: Context, url: String) {
+    val trimmed = url.trim()
+    if (!trimmed.startsWith("https://", ignoreCase = true) &&
+        !trimmed.startsWith("http://", ignoreCase = true)
+    ) {
+        return
+    }
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(trimmed)))
+    }
 }
