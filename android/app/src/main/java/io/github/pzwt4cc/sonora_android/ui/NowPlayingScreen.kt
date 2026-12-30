@@ -346,79 +346,27 @@ private fun parseInlineTimedLine(raw: String, lineStartMs: Long, lineEndMs: Long
     return ParsedInlineLine(displayText = cleanText, spans = spans)
 }
 
-private fun computeInlineCharCursor(
-    parsed: ParsedInlineLine,
+private fun computeWordSpansCharCursor(
+    spans: List<TimedWordSpan>,
+    textLength: Int,
     positionMs: Long,
 ): Float {
-    val spans = parsed.spans
-    if (spans.isEmpty()) return 0f
+    if (spans.isEmpty() || textLength == 0) return 0f
     if (positionMs <= spans.first().startMs) return 0f
-    val last = spans.last()
-    if (positionMs >= last.endMs) return parsed.displayText.length.toFloat() + 2f
+    if (positionMs >= spans.last().endMs) return textLength.toFloat() + 2f
 
     for (span in spans) {
         if (positionMs < span.startMs) {
             return span.startChar.toFloat()
         }
         if (positionMs <= span.endMs) {
-            val dur = (span.endMs - span.startMs).coerceAtLeast(1L).toFloat()
+            if (span.endMs <= span.startMs) return span.startChar.toFloat()
+            val dur = (span.endMs - span.startMs).toFloat()
             val frac = ((positionMs - span.startMs).toFloat() / dur).coerceIn(0f, 1f)
             return span.startChar.toFloat() + frac * (span.endChar - span.startChar).toFloat()
         }
     }
-    return parsed.displayText.length.toFloat() + 2f
-}
-
-private fun computeFfiWordCharCursor(
-    text: String,
-    words: List<LyricsWord>,
-    positionMs: Long,
-): Float {
-    if (words.isEmpty() || text.isEmpty()) return 0f
-    if (positionMs <= words.first().startMs.toLong()) return 0f
-    if (positionMs >= words.last().endMs.toLong()) return text.length.toFloat() + 2f
-
-    var searchFrom = 0
-    for (idx in words.indices) {
-        val word = words[idx]
-        val token = word.text
-        val startChar: Int
-        val endChar: Int
-        if (token.isEmpty()) {
-            startChar = searchFrom
-            endChar = searchFrom
-        } else {
-            val found = text.indexOf(token, searchFrom)
-            if (found >= 0) {
-                startChar = found
-                endChar = found + token.length
-                searchFrom = endChar
-            } else {
-                startChar = searchFrom
-                endChar = (searchFrom + token.length).coerceAtMost(text.length)
-                searchFrom = endChar
-            }
-        }
-        val wStart = word.startMs.toLong()
-        val sungEnd = word.endMs.toLong().coerceAtLeast(wStart)
-        val nextStart = words.getOrNull(idx + 1)?.startMs?.toLong()
-        // Clamp word end to the next word's start so overlaps never eat pauses (matches desktop karaoke_window).
-        val wEnd = if (nextStart != null) {
-            if (sungEnd > wStart) nextStart.coerceAtLeast(wStart).coerceAtMost(sungEnd)
-            else nextStart.coerceAtLeast(wStart)
-        } else {
-            sungEnd.coerceAtLeast(wStart + 1L)
-        }
-        if (positionMs < wStart) {
-            return startChar.toFloat()
-        }
-        if (positionMs <= wEnd) {
-            if (wEnd <= wStart) return startChar.toFloat()
-            val frac = ((positionMs - wStart).toFloat() / (wEnd - wStart).toFloat()).coerceIn(0f, 1f)
-            return startChar.toFloat() + frac * (endChar - startChar).toFloat()
-        }
-    }
-    return text.length.toFloat() + 2f
+    return textLength.toFloat() + 2f
 }
 
 @Composable
@@ -1836,21 +1784,6 @@ private fun LyricsDeck(
                 }
             }
             val scrollTargetIndex = if (data.isSynced) activeIndex else plainTargetIndex
-            val isTargetAbove by remember(scrollTargetIndex) {
-                derivedStateOf {
-                    if (scrollTargetIndex < 0) {
-                        true
-                    } else {
-                        val visible = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == scrollTargetIndex }
-                        if (visible != null) {
-                            val anchor = (listState.layoutInfo.viewportSize.height * 0.28f).roundToInt()
-                            visible.offset < anchor
-                        } else {
-                            scrollTargetIndex < listState.firstVisibleItemIndex
-                        }
-                    }
-                }
-            }
 
             LaunchedEffect(scrollTargetIndex, isUserBrowsing, data) {
                 if (scrollTargetIndex < 0) {
@@ -2425,11 +2358,12 @@ private fun buildKaraokeWordSpans(
         val wStart = word.startMs.toLong()
         val sungEnd = word.endMs.toLong().coerceAtLeast(wStart)
         val nextStart = lineWords.getOrNull(idx + 1)?.startMs?.toLong()
+        // Clamp word end to the next word's start so overlaps never eat pauses (matches desktop karaoke_window).
         val wEnd = if (nextStart != null) {
             if (sungEnd > wStart) nextStart.coerceAtLeast(wStart).coerceAtMost(sungEnd)
             else nextStart.coerceAtLeast(wStart)
         } else {
-            sungEnd.coerceAtLeast(wStart + 550L)
+            if (sungEnd > wStart) sungEnd else wStart + 550L
         }
         if (endChar > startChar) {
             result.add(TimedWordSpan(startChar, endChar, wStart, wEnd))
@@ -2457,48 +2391,114 @@ private data class LineWordSlice(
     val isRtl: Boolean,
 )
 
-private fun buildLineWordSlices(
+private fun buildAllLineWordSlices(
     layout: TextLayoutResult,
     spans: List<TimedWordSpan>,
-    lineIdx: Int,
-    canvasWidth: Float,
-    bleed: Float,
-): List<LineWordSlice> {
-    val lineStart = layout.getLineStart(lineIdx)
-    val lineEnd = layout.getLineEnd(lineIdx, visibleEnd = true).coerceAtLeast(lineStart)
-    if (lineEnd <= lineStart) return emptyList()
-    val raw = ArrayList<LineWordSlice>(spans.size)
-    for (span in spans) {
-        val ovStart = maxOf(span.startChar, lineStart)
-        val ovEnd = minOf(span.endChar, lineEnd)
-        if (ovEnd <= ovStart) continue
-        val startBox = layout.getBoundingBox(ovStart)
-        val endBox = layout.getBoundingBox((ovEnd - 1).coerceAtLeast(ovStart))
-        val vLeft = minOf(startBox.left, endBox.left)
-        val vRight = maxOf(startBox.right, endBox.right)
-        val isRtl = layout.getParagraphDirection(ovStart) == ResolvedTextDirection.Rtl
-        raw.add(LineWordSlice(span, ovStart, ovEnd, vLeft, vRight, vLeft, isRtl))
+    bleed: Float = 12f,
+): List<List<LineWordSlice>> {
+    val canvasWidth = layout.size.width.toFloat()
+    return List(layout.lineCount) { lineIdx ->
+        val lineStart = layout.getLineStart(lineIdx)
+        val lineEnd = layout.getLineEnd(lineIdx, visibleEnd = true).coerceAtLeast(lineStart)
+        if (lineEnd <= lineStart) {
+            emptyList()
+        } else {
+            val raw = ArrayList<LineWordSlice>(spans.size)
+            for (span in spans) {
+                val ovStart = maxOf(span.startChar, lineStart)
+                val ovEnd = minOf(span.endChar, lineEnd)
+                if (ovEnd <= ovStart) continue
+                val startBox = layout.getBoundingBox(ovStart)
+                val endBox = layout.getBoundingBox((ovEnd - 1).coerceAtLeast(ovStart))
+                val vLeft = minOf(startBox.left, endBox.left)
+                val vRight = maxOf(startBox.right, endBox.right)
+                val isRtl = layout.getParagraphDirection(ovStart) == ResolvedTextDirection.Rtl
+                raw.add(LineWordSlice(span, ovStart, ovEnd, vLeft, vRight, vLeft, isRtl))
+            }
+            if (raw.isEmpty()) {
+                emptyList()
+            } else {
+                raw.sortBy { it.visualLeft }
+                raw.mapIndexed { i, slice ->
+                    val leftBound = if (i == 0) {
+                        -bleed
+                    } else {
+                        (raw[i - 1].right + slice.left) * 0.5f
+                    }
+                    val rightBound = if (i == raw.lastIndex) {
+                        canvasWidth + bleed
+                    } else {
+                        (slice.right + raw[i + 1].left) * 0.5f
+                    }
+                    slice.copy(left = leftBound, right = rightBound)
+                }
+            }
+        }
     }
-    if (raw.isEmpty()) return emptyList()
-    raw.sortBy { it.visualLeft }
-    return raw.mapIndexed { i, slice ->
-        val leftBound = if (i == 0) {
-            -bleed
-        } else {
-            (raw[i - 1].right + slice.left) * 0.5f
+}
+
+private fun DrawScope.drawHorizontalSweepDstOut(
+    box: Rect,
+    frac: Float,
+    isRtl: Boolean,
+    boundLeft: Float,
+    boundRight: Float,
+    maskTop: Float,
+    maskHeight: Float,
+) {
+    val charWidth = (box.right - box.left).coerceAtLeast(1f)
+    val featherPx = (charWidth * 1.2f).coerceIn(14f, 44f)
+    val halfFeather = featherPx * 0.5f
+    if (!isRtl) {
+        val sweepX = box.left + (box.right - box.left) * frac
+        val fadeStart = sweepX - halfFeather
+        val fadeEnd = sweepX + halfFeather
+        drawRect(
+            brush = Brush.horizontalGradient(
+                colors = listOf(Color.Transparent, Color.Black),
+                startX = fadeStart,
+                endX = fadeEnd,
+            ),
+            topLeft = Offset(fadeStart, maskTop),
+            size = Size(featherPx, maskHeight),
+            blendMode = BlendMode.DstOut,
+        )
+        if (fadeEnd < boundRight) {
+            drawRect(
+                color = Color.Black,
+                topLeft = Offset(fadeEnd, maskTop),
+                size = Size(boundRight - fadeEnd, maskHeight),
+                blendMode = BlendMode.DstOut,
+            )
         }
-        val rightBound = if (i == raw.lastIndex) {
-            canvasWidth + bleed
-        } else {
-            (slice.right + raw[i + 1].left) * 0.5f
+    } else {
+        val sweepX = box.right - (box.right - box.left) * frac
+        val fadeStart = sweepX - halfFeather
+        val fadeEnd = sweepX + halfFeather
+        drawRect(
+            brush = Brush.horizontalGradient(
+                colors = listOf(Color.Black, Color.Transparent),
+                startX = fadeStart,
+                endX = fadeEnd,
+            ),
+            topLeft = Offset(fadeStart, maskTop),
+            size = Size(featherPx, maskHeight),
+            blendMode = BlendMode.DstOut,
+        )
+        if (fadeStart > boundLeft) {
+            drawRect(
+                color = Color.Black,
+                topLeft = Offset(boundLeft, maskTop),
+                size = Size(fadeStart - boundLeft, maskHeight),
+                blendMode = BlendMode.DstOut,
+            )
         }
-        slice.copy(left = leftBound, right = rightBound)
     }
 }
 
 private fun DrawScope.drawKaraokeSlices(
     layout: TextLayoutResult,
-    spans: List<TimedWordSpan>,
+    lineSlices: List<List<LineWordSlice>>,
     cursor: Float,
     posMs: Long,
     maxLiftPx: Float,
@@ -2506,15 +2506,16 @@ private fun DrawScope.drawKaraokeSlices(
     brightOnly: Boolean,
     textLength: Int,
 ) {
-    val bleed = 12f
     val padY = maxLiftPx + 8f
     for (lineIdx in 0 until layout.lineCount) {
         val lineTop = if (lineIdx == 0) -padY else layout.getLineTop(lineIdx)
         val lineBottom = if (lineIdx == layout.lineCount - 1) size.height + 6f else layout.getLineBottom(lineIdx)
-        val slices = buildLineWordSlices(layout, spans, lineIdx, size.width, bleed)
+        val slices = lineSlices.getOrNull(lineIdx).orEmpty()
         if (slices.isEmpty()) {
             if (!brightOnly) {
-                drawText(layout, color = color)
+                clipRect(0f, lineTop, size.width, lineBottom) {
+                    drawText(layout, color = color)
+                }
             }
             continue
         }
@@ -2543,59 +2544,20 @@ private fun DrawScope.drawKaraokeSlices(
             val charIdx = cursor.toInt().coerceIn(slice.lineStart, (slice.lineEnd - 1).coerceAtLeast(slice.lineStart))
             val frac = (cursor - charIdx).coerceIn(0f, 1f)
             val box = layout.getBoundingBox(charIdx)
-            val charWidth = (box.right - box.left).coerceAtLeast(1f)
-            val featherPx = (charWidth * 1.2f).coerceIn(14f, 44f)
-            val halfFeather = featherPx * 0.5f
             val maskTop = clipTop - liftPx
             val maskHeight = (clipBottom - clipTop + liftPx * 2f).coerceAtLeast(1f)
             clipRect(slice.left, clipTop, slice.right, clipBottom) {
                 translate(top = -liftPx) {
                     drawText(layout, color = color)
-                    if (!slice.isRtl) {
-                        val sweepX = box.left + (box.right - box.left) * frac
-                        val fadeStart = sweepX - halfFeather
-                        val fadeEnd = sweepX + halfFeather
-                        drawRect(
-                            brush = Brush.horizontalGradient(
-                                colors = listOf(Color.Transparent, Color.Black),
-                                startX = fadeStart,
-                                endX = fadeEnd,
-                            ),
-                            topLeft = Offset(fadeStart, maskTop),
-                            size = Size(featherPx, maskHeight),
-                            blendMode = BlendMode.DstOut,
-                        )
-                        if (fadeEnd < slice.right) {
-                            drawRect(
-                                color = Color.Black,
-                                topLeft = Offset(fadeEnd, maskTop),
-                                size = Size(slice.right - fadeEnd, maskHeight),
-                                blendMode = BlendMode.DstOut,
-                            )
-                        }
-                    } else {
-                        val sweepX = box.right - (box.right - box.left) * frac
-                        val fadeStart = sweepX - halfFeather
-                        val fadeEnd = sweepX + halfFeather
-                        drawRect(
-                            brush = Brush.horizontalGradient(
-                                colors = listOf(Color.Black, Color.Transparent),
-                                startX = fadeStart,
-                                endX = fadeEnd,
-                            ),
-                            topLeft = Offset(fadeStart, maskTop),
-                            size = Size(featherPx, maskHeight),
-                            blendMode = BlendMode.DstOut,
-                        )
-                        if (fadeStart > slice.left) {
-                            drawRect(
-                                color = Color.Black,
-                                topLeft = Offset(slice.left, maskTop),
-                                size = Size(fadeStart - slice.left, maskHeight),
-                                blendMode = BlendMode.DstOut,
-                            )
-                        }
-                    }
+                    drawHorizontalSweepDstOut(
+                        box = box,
+                        frac = frac,
+                        isRtl = slice.isRtl,
+                        boundLeft = slice.left,
+                        boundRight = slice.right,
+                        maskTop = maskTop,
+                        maskHeight = maskHeight,
+                    )
                 }
             }
         }
@@ -2620,57 +2582,17 @@ private fun ContentDrawScope.drawKaraokeSweepMask(
     val lineBottom = if (lineIdx == textLayout.lineCount - 1) size.height else textLayout.getLineBottom(lineIdx)
     val lineHeightPx = (lineBottom - lineTop).coerceAtLeast(1f)
     val isRtl = textLayout.getParagraphDirection(charIdx) == ResolvedTextDirection.Rtl
-    val charWidth = (box.right - box.left).coerceAtLeast(1f)
-    val featherPx = (charWidth * 1.2f).coerceIn(14f, 44f)
-    val halfFeather = featherPx * 0.5f
 
     drawContent()
-
-    if (!isRtl) {
-        val sweepX = box.left + (box.right - box.left) * frac
-        val fadeStart = sweepX - halfFeather
-        val fadeEnd = sweepX + halfFeather
-        drawRect(
-            brush = Brush.horizontalGradient(
-                colors = listOf(Color.Transparent, Color.Black),
-                startX = fadeStart,
-                endX = fadeEnd,
-            ),
-            topLeft = Offset(fadeStart, lineTop),
-            size = Size(featherPx, lineHeightPx),
-            blendMode = BlendMode.DstOut,
-        )
-        if (fadeEnd < size.width) {
-            drawRect(
-                color = Color.Black,
-                topLeft = Offset(fadeEnd, lineTop),
-                size = Size(size.width - fadeEnd, lineHeightPx),
-                blendMode = BlendMode.DstOut,
-            )
-        }
-    } else {
-        val sweepX = box.right - (box.right - box.left) * frac
-        val fadeStart = sweepX - halfFeather
-        val fadeEnd = sweepX + halfFeather
-        drawRect(
-            brush = Brush.horizontalGradient(
-                colors = listOf(Color.Black, Color.Transparent),
-                startX = fadeStart,
-                endX = fadeEnd,
-            ),
-            topLeft = Offset(fadeStart, lineTop),
-            size = Size(featherPx, lineHeightPx),
-            blendMode = BlendMode.DstOut,
-        )
-        if (fadeStart > 0f) {
-            drawRect(
-                color = Color.Black,
-                topLeft = Offset(0f, lineTop),
-                size = Size(fadeStart, lineHeightPx),
-                blendMode = BlendMode.DstOut,
-            )
-        }
-    }
+    drawHorizontalSweepDstOut(
+        box = box,
+        frac = frac,
+        isRtl = isRtl,
+        boundLeft = 0f,
+        boundRight = size.width,
+        maskTop = lineTop,
+        maskHeight = lineHeightPx,
+    )
     if (lineIdx < textLayout.lineCount - 1 && lineBottom < size.height) {
         drawRect(
             color = Color.Black,
@@ -2725,19 +2647,18 @@ private fun KaraokeLyricText(
         return
     }
     var textLayout by remember(cleanDisplayText) { mutableStateOf<TextLayoutResult?>(null) }
-    val cursorProvider: () -> Float = remember(
-        cleanDisplayText,
-        rawLineText,
-        lineWords,
-        inlineParsed,
-        positionMsProvider,
-    ) {
+    val lineSlices = remember(textLayout, wordSpans) {
+        val layout = textLayout
+        if (layout != null && wordSpans.isNotEmpty()) {
+            buildAllLineWordSlices(layout, wordSpans)
+        } else {
+            emptyList()
+        }
+    }
+    val cursorProvider: () -> Float = remember(cleanDisplayText, wordSpans, positionMsProvider) {
         {
-            val posMs = positionMsProvider()
-            if (inlineParsed != null) {
-                computeInlineCharCursor(inlineParsed, posMs)
-            } else if (lineWords.isNotEmpty() && cleanDisplayText == rawLineText) {
-                computeFfiWordCharCursor(cleanDisplayText, lineWords, posMs)
+            if (wordSpans.isNotEmpty()) {
+                computeWordSpansCharCursor(wordSpans, cleanDisplayText.length, positionMsProvider())
             } else {
                 cleanDisplayText.length.toFloat() + 2f
             }
@@ -2803,7 +2724,7 @@ private fun KaraokeLyricText(
                         val layout = textLayout ?: return@drawWithContent
                         drawKaraokeSlices(
                             layout = layout,
-                            spans = wordSpans,
+                            lineSlices = lineSlices,
                             cursor = cursorProvider(),
                             posMs = positionMsProvider(),
                             maxLiftPx = maxLiftPx,
@@ -2821,7 +2742,7 @@ private fun KaraokeLyricText(
                     val layout = textLayout ?: return@drawWithContent
                     drawKaraokeSlices(
                         layout = layout,
-                        spans = wordSpans,
+                        lineSlices = lineSlices,
                         cursor = cursorProvider(),
                         posMs = positionMsProvider(),
                         maxLiftPx = maxLiftPx,
@@ -2839,7 +2760,7 @@ private fun KaraokeLyricText(
                     val layout = textLayout ?: return@drawWithContent
                     drawKaraokeSlices(
                         layout = layout,
-                        spans = wordSpans,
+                        lineSlices = lineSlices,
                         cursor = cursorProvider(),
                         posMs = positionMsProvider(),
                         maxLiftPx = maxLiftPx,
