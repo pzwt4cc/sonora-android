@@ -1199,7 +1199,9 @@ internal fun SongDetailView(
                                                     .clip(RoundedCornerShape(4.dp))
                                                     .clickable {
                                                         runCatching {
-                                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(creditUrl)))
+                                                            if (creditUrl.startsWith("https://", ignoreCase = true) || creditUrl.startsWith("http://", ignoreCase = true)) {
+                                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(creditUrl)))
+                                                            }
                                                         }
                                                     }
                                                     .padding(vertical = 2.dp)

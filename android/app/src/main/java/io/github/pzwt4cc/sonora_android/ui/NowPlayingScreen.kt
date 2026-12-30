@@ -1267,7 +1267,9 @@ internal fun NowPlayingScreen(
                                                 s3 = s3,
                                                 onOpenUrl = { url ->
                                                     runCatching {
-                                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                                        if (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)) {
+                                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                                        }
                                                     }
                                                 },
                                                 onSeekTo = onSeekTo,

@@ -1739,45 +1739,64 @@ fn fetch_lrcred(query: &Query<'_>) -> Vec<Hit> {
     let Some(client) = http_client() else {
         return Vec::new();
     };
-    let mut found = query_lrcred_endpoint(client, query, query.album);
-    if found.is_empty() && query.album.is_some() {
-        found = query_lrcred_endpoint(client, query, None);
+    let mut tried: Vec<String> = Vec::new();
+    let scopes: &[Option<&str>] = if query.album.is_some() {
+        &[query.album, None]
+    } else {
+        &[None]
+    };
+    for &album in scopes {
+        let mut found = query_lrcred_endpoint(client, query, album);
+        found.sort_by_key(|m| m.timing_type != "word" && m.timing_type != "syllable");
+        for best in &found {
+            let Some(url) = best.lyrics_url.as_deref() else {
+                continue;
+            };
+            if !url.starts_with("https://") || tried.iter().any(|u| u == url) {
+                continue;
+            }
+            tried.push(url.to_owned());
+            let Ok(resp) = client.get(url).header("User-Agent", LRCRED_AGENT).send() else {
+                continue;
+            };
+            if !resp.status().is_success() {
+                continue;
+            }
+            let Ok(xml) = resp.text() else {
+                continue;
+            };
+            // Skip sheets lrc.red copied from Kugou so they are not ranked as Apple Music.
+            if ttml_origin(&xml).as_deref() == Some("kugou") {
+                log::debug!("lyrics: skipping lrc.red kugou copy {url}");
+                continue;
+            }
+            let Some((lines, is_synced, instrumental)) = parse_ttml(&xml) else {
+                continue;
+            };
+            return vec![Hit {
+                source: LRCRED_NAME,
+                trust: LRCRED_TRUST,
+                lines,
+                is_synced,
+                instrumental,
+                title: best.track_name.clone(),
+                artist: best.artist_name.clone(),
+                album: (!best.album_name.is_empty()).then(|| best.album_name.clone()),
+                duration_secs: (best.duration > 0).then_some(best.duration),
+                credit_name: None,
+                credit_url: None,
+            }];
+        }
     }
-    found.sort_by_key(|m| m.timing_type != "word" && m.timing_type != "syllable");
-    let Some((best, url)) = found
-        .iter()
-        .find_map(|m| Some((m, m.lyrics_url.as_deref()?)))
-    else {
-        return Vec::new();
-    };
-    if !url.starts_with("https://") {
-        return Vec::new();
-    }
-    let Ok(resp) = client.get(url).header("User-Agent", LRCRED_AGENT).send() else {
-        return Vec::new();
-    };
-    if !resp.status().is_success() {
-        return Vec::new();
-    }
-    let Ok(xml) = resp.text() else {
-        return Vec::new();
-    };
-    let Some((lines, is_synced, instrumental)) = parse_ttml(&xml) else {
-        return Vec::new();
-    };
-    vec![Hit {
-        source: LRCRED_NAME,
-        trust: LRCRED_TRUST,
-        lines,
-        is_synced,
-        instrumental,
-        title: best.track_name.clone(),
-        artist: best.artist_name.clone(),
-        album: (!best.album_name.is_empty()).then(|| best.album_name.clone()),
-        duration_secs: (best.duration > 0).then_some(best.duration),
-        credit_name: None,
-        credit_url: None,
-    }]
+    Vec::new()
+}
+
+fn ttml_origin(xml: &str) -> Option<String> {
+    const ORIGIN: &str = "https://lrc.red/ns/src";
+    let doc = roxmltree::Document::parse(xml).ok()?;
+    doc.root_element()
+        .attribute((ORIGIN, "src"))
+        .map(str::to_owned)
 }
 
 fn query_lrcred_endpoint(
@@ -4927,5 +4946,13 @@ mod tests {
             hit.credit_url.as_deref(),
             Some("https://genius.com/Queen-bohemian-rhapsody-lyrics")
         );
+    }
+
+    #[test]
+    fn ttml_origin_reads_lrcred_src() {
+        let copied = r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:lrcsrc="https://lrc.red/ns/src" lrcsrc:src="kugou"><body><p begin="0.1" end="0.5">la</p></body></tt>"#;
+        let plain = r#"<tt xmlns="http://www.w3.org/ns/ttml"><body><p begin="0.1" end="0.5">la</p></body></tt>"#;
+        assert_eq!(ttml_origin(copied).as_deref(), Some("kugou"));
+        assert_eq!(ttml_origin(plain), None);
     }
 }
