@@ -11,11 +11,11 @@ mod romanize;
 mod scrobble;
 mod secret_store;
 mod soundcloud;
-mod spotify;
 #[path = "../../sound/src/spectrum/mod.rs"]
 #[allow(dead_code, unused_imports)]
 mod spectrum;
 mod sponsorblock;
+mod spotify;
 mod tags;
 
 use std::path::PathBuf;
@@ -79,10 +79,7 @@ pub fn core_version() -> String {
 pub fn set_storage_encryption_key(key: Vec<u8>) -> bool {
     let ok = secret_store::set_key(&key);
     if ok {
-        spotifyapis::auth::set_storage_codec(
-            secret_store::seal_bytes,
-            secret_store::open_bytes,
-        );
+        spotifyapis::auth::set_storage_codec(secret_store::seal_bytes, secret_store::open_bytes);
     }
     ok
 }
@@ -1012,7 +1009,13 @@ pub fn create_radio_station(
     stream_url: String,
     homepage_url: Option<String>,
 ) -> Result<(), SonoraError> {
-    provider::create_radio_station_impl(&data_dir, &provider, &name, &stream_url, homepage_url.as_deref())
+    provider::create_radio_station_impl(
+        &data_dir,
+        &provider,
+        &name,
+        &stream_url,
+        homepage_url.as_deref(),
+    )
 }
 
 #[uniffi::export]
@@ -1024,7 +1027,14 @@ pub fn update_radio_station(
     stream_url: String,
     homepage_url: Option<String>,
 ) -> Result<(), SonoraError> {
-    provider::update_radio_station_impl(&data_dir, &provider, &id, &name, &stream_url, homepage_url.as_deref())
+    provider::update_radio_station_impl(
+        &data_dir,
+        &provider,
+        &id,
+        &name,
+        &stream_url,
+        homepage_url.as_deref(),
+    )
 }
 
 #[uniffi::export]

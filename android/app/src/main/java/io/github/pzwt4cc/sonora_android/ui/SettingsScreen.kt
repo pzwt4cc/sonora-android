@@ -17,8 +17,6 @@ import io.github.pzwt4cc.sonora_android.i18n.stage3StringsFor
 import io.github.pzwt4cc.sonora_android.player.SonoraMediaCache
 
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -743,11 +741,7 @@ internal fun SettingsScreen(
         }
     }
 
-    fun openUrl(url: String) {
-        runCatching {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        }
-    }
+    fun openUrl(url: String) = openWebUrl(context, url)
 
     val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val fallbackSheetMaxHeight = (LocalConfiguration.current.screenHeightDp * 0.72f).dp

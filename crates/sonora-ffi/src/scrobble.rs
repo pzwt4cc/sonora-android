@@ -1404,7 +1404,7 @@ fn mb_lookup(
         .join(" OR ");
     let query = format!("({terms}) AND artist:\"{}\"", mb_quoted(&play.artist));
     let recs = mb_recordings(client, &query)?;
-    let chosen = recs.iter().find(|rec| mb_matches(rec, play, &titles));
+    let chosen = mb_pick_recording(&recs, play, &titles);
     Ok(chosen.and_then(|rec| mb_identity(client, rec, play)))
 }
 
@@ -1466,7 +1466,18 @@ fn mb_wait_turn() {
     *last = Some(Instant::now());
 }
 
-fn mb_matches(rec: &Value, play: &PlayRecord, titles: &[String]) -> bool {
+fn mb_pick_recording<'a>(
+    recs: &'a [Value],
+    play: &PlayRecord,
+    titles: &[String],
+) -> Option<&'a Value> {
+    // `titles` is ordered best-first so e.g. `Song - Live` beats studio `Song`.
+    titles
+        .iter()
+        .find_map(|title| recs.iter().find(|rec| mb_matches(rec, play, title)))
+}
+
+fn mb_matches(rec: &Value, play: &PlayRecord, title: &str) -> bool {
     let artist = mb_fold(&play.artist);
     let credited = rec
         .get("artist-credit")
@@ -1493,7 +1504,7 @@ fn mb_matches(rec: &Value, play: &PlayRecord, titles: &[String]) -> bool {
     let title_ok = rec
         .get("title")
         .and_then(Value::as_str)
-        .is_some_and(|t| titles.contains(&mb_fold(t)));
+        .is_some_and(|t| mb_fold(t) == title);
     credited && length_ok && title_ok
 }
 
@@ -1816,5 +1827,24 @@ mod tests {
         let list = scrobble_list_services_impl(&data_dir);
         assert!(!list.iter().find(|s| s.id == "maloja").unwrap().linked);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mb_pick_recording_prefers_exact_title_over_stripped() {
+        let play = PlayRecord {
+            title: "Song - Live".to_string(),
+            artist: "Artist".to_string(),
+            album: None,
+            duration_secs: 200,
+            started_at_secs: 0,
+            isrc: None,
+        };
+        let recs = vec![
+            json!({"id": "studio", "title": "Song", "length": 200_000, "artist-credit": [{"name": "Artist"}]}),
+            json!({"id": "live", "title": "Song - Live", "length": 200_000, "artist-credit": [{"name": "Artist"}]}),
+        ];
+        let titles = mb_titles(&play.title);
+        let picked = mb_pick_recording(&recs, &play, &titles).unwrap();
+        assert_eq!(picked.get("id").and_then(Value::as_str), Some("live"));
     }
 }

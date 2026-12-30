@@ -236,18 +236,24 @@ impl StoredSession {
             Self::Jellyfin { username, .. } => (!username.is_empty()).then(|| username.clone()),
             Self::Subsonic { username, .. } => (!username.is_empty()).then(|| username.clone()),
             Self::SoundCloud { username, .. } => (!username.is_empty()).then(|| username.clone()),
-            Self::Tidal { user_id, .. } => (!user_id.is_empty()).then(|| format!("TIDAL #{user_id}")),
+            Self::Tidal { user_id, .. } => {
+                (!user_id.is_empty()).then(|| format!("TIDAL #{user_id}"))
+            }
             _ => None,
         }
     }
 
     fn account_detail(&self) -> Option<String> {
         match self {
-            Self::Youtube { account_detail, .. } => account_detail.clone().filter(|s| !s.is_empty()),
+            Self::Youtube { account_detail, .. } => {
+                account_detail.clone().filter(|s| !s.is_empty())
+            }
             Self::Plex { account_detail, .. } => account_detail.clone().filter(|s| !s.is_empty()),
             Self::Jellyfin { server, .. } => (!server.is_empty()).then(|| server.clone()),
             Self::Subsonic { server, .. } => (!server.is_empty()).then(|| server.clone()),
-            Self::Tidal { country_code, .. } => (!country_code.is_empty()).then(|| country_code.clone()),
+            Self::Tidal { country_code, .. } => {
+                (!country_code.is_empty()).then(|| country_code.clone())
+            }
             _ => None,
         }
     }
@@ -381,13 +387,18 @@ fn store_saved_accounts(
     crate::secret_store::write_secret_state(conn, &accounts_key(provider), &json)
 }
 
-pub(crate) fn save_session(data_dir: &str, provider: &str, session: StoredSession) -> Result<(), String> {
+pub(crate) fn save_session(
+    data_dir: &str,
+    provider: &str,
+    session: StoredSession,
+) -> Result<(), String> {
     let conn = crate::open_database(data_dir)?;
     let ts = now_secs();
     let acc_id = session.account_id();
     let mut accounts = load_saved_accounts(&conn, provider);
     if accounts.is_empty()
-        && let Some(prev_json) = crate::secret_store::read_secret_state(&conn, &session_key(provider))
+        && let Some(prev_json) =
+            crate::secret_store::read_secret_state(&conn, &session_key(provider))
         && let Ok(prev_rec) = serde_json::from_str::<StoredRecord>(&prev_json)
     {
         let prev_id = prev_rec.session.account_id();
@@ -451,7 +462,6 @@ pub(crate) fn get_signed_in_providers_impl(data_dir: &str) -> Vec<ProviderSessio
     }
     out
 }
-
 
 pub(crate) fn load_session(data_dir: &str, provider: &str) -> Option<StoredSession> {
     let conn = crate::open_database(data_dir).ok()?;
@@ -565,7 +575,8 @@ pub(crate) fn remove_provider_account_impl(
                 session: next.session.clone(),
             };
             if let Ok(json) = serde_json::to_string(&record) {
-                let _ = crate::secret_store::write_secret_state(&conn, &session_key(provider), &json);
+                let _ =
+                    crate::secret_store::write_secret_state(&conn, &session_key(provider), &json);
             }
         } else {
             let _ = conn.execute(
@@ -690,7 +701,9 @@ pub(crate) fn save_cookie_provider_session_impl(
     raw_cookies: &str,
 ) -> AuthActionResult {
     let session = match provider {
-        "youtube" => return save_youtube_session_impl(data_dir, raw_cookies, 0, None, None, None, None),
+        "youtube" => {
+            return save_youtube_session_impl(data_dir, raw_cookies, 0, None, None, None, None);
+        }
         "apple" => match extract_apple_user_token(raw_cookies) {
             Ok(user_token) => StoredSession::Apple { user_token },
             Err(e) => return err_result(e),
@@ -823,7 +836,8 @@ pub(crate) fn refresh_provider_profile_impl(
             avatar_url,
             guest,
         } => {
-            if guest || (account_name.is_some() && account_detail.is_some() && avatar_url.is_some()) {
+            if guest || (account_name.is_some() && account_detail.is_some() && avatar_url.is_some())
+            {
                 return Some(
                     StoredSession::Youtube {
                         cookies,
@@ -1361,8 +1375,7 @@ pub(crate) fn normalize_server_url(raw: &str) -> Result<String, String> {
     } else {
         format!("http://{trimmed}")
     };
-    let parsed = reqwest::Url::parse(&candidate)
-        .map_err(|e| format!("invalid server URL: {e}"))?;
+    let parsed = reqwest::Url::parse(&candidate).map_err(|e| format!("invalid server URL: {e}"))?;
     match parsed.scheme() {
         "http" | "https" if parsed.host_str().is_some() => Ok(candidate),
         other => Err(format!("unsupported server URL scheme: {other}")),
@@ -1651,7 +1664,10 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].account_label.as_deref(), Some("MyChannel"));
         assert_eq!(list[0].account_detail.as_deref(), Some("@mychannel"));
-        assert_eq!(list[0].avatar_url.as_deref(), Some("https://yt3.ggpht.com/a.jpg"));
+        assert_eq!(
+            list[0].avatar_url.as_deref(),
+            Some("https://yt3.ggpht.com/a.jpg")
+        );
         assert!(!list[0].is_guest);
 
         let guest_res = save_youtube_guest_session_impl(&dir_str);
@@ -1660,8 +1676,15 @@ mod tests {
         assert_eq!(guest_list.len(), 1);
         assert!(guest_list[0].is_guest);
         assert_eq!(guest_list[0].account_label.as_deref(), Some("Guest"));
-        assert_eq!(load_session(&dir_str, "youtube").unwrap().account_id(), "youtube:guest");
-        assert!(refresh_provider_profile_impl(&dir_str, "youtube").unwrap().is_guest);
+        assert_eq!(
+            load_session(&dir_str, "youtube").unwrap().account_id(),
+            "youtube:guest"
+        );
+        assert!(
+            refresh_provider_profile_impl(&dir_str, "youtube")
+                .unwrap()
+                .is_guest
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1699,17 +1722,40 @@ mod tests {
 
         let accounts = list_provider_accounts_impl(&dir_str, "subsonic");
         assert_eq!(accounts.len(), 2);
-        let alice = accounts.iter().find(|a| a.account_label.as_deref() == Some("alice")).unwrap();
-        let bob = accounts.iter().find(|a| a.account_label.as_deref() == Some("bob")).unwrap();
+        let alice = accounts
+            .iter()
+            .find(|a| a.account_label.as_deref() == Some("alice"))
+            .unwrap();
+        let bob = accounts
+            .iter()
+            .find(|a| a.account_label.as_deref() == Some("bob"))
+            .unwrap();
         assert!(!alice.is_active);
         assert!(bob.is_active);
 
-        assert!(switch_provider_account_impl(&dir_str, "subsonic", &alice.account_id));
-        assert_eq!(get_subsonic_music_folders_impl(&dir_str), vec!["1".to_string()]);
-        assert!(set_subsonic_music_folders_impl(&dir_str, vec!["2".to_string(), "3".to_string()]));
-        assert_eq!(get_subsonic_music_folders_impl(&dir_str), vec!["2".to_string(), "3".to_string()]);
+        assert!(switch_provider_account_impl(
+            &dir_str,
+            "subsonic",
+            &alice.account_id
+        ));
+        assert_eq!(
+            get_subsonic_music_folders_impl(&dir_str),
+            vec!["1".to_string()]
+        );
+        assert!(set_subsonic_music_folders_impl(
+            &dir_str,
+            vec!["2".to_string(), "3".to_string()]
+        ));
+        assert_eq!(
+            get_subsonic_music_folders_impl(&dir_str),
+            vec!["2".to_string(), "3".to_string()]
+        );
 
-        assert!(remove_provider_account_impl(&dir_str, "subsonic", &alice.account_id));
+        assert!(remove_provider_account_impl(
+            &dir_str,
+            "subsonic",
+            &alice.account_id
+        ));
         let remaining = list_provider_accounts_impl(&dir_str, "subsonic");
         assert_eq!(remaining.len(), 1);
         assert!(remaining[0].is_active);

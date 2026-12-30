@@ -343,10 +343,11 @@ internal fun EqualizerScreen(
 
     val current = state
     val soundLabel = remember(current, eqStrings) {
+        val presetId = current?.matchingPresetId
         when {
             current == null -> eqStrings.presetFlat
             current.activeProfileName.isNotEmpty() -> current.activeProfileName
-            current.matchingPresetId != null -> eqStrings.presetName(current.matchingPresetId!!)
+            presetId != null -> eqStrings.presetName(presetId)
             else -> eqStrings.custom
         }
     }
@@ -801,10 +802,11 @@ internal fun EqualizerScreen(
                                 }
                             },
                             onRemoveFilter = { idx ->
-                                if (selectedNodeIndex == idx) {
+                                val selected = selectedNodeIndex
+                                if (selected == idx) {
                                     selectedNodeIndex = null
-                                } else if (selectedNodeIndex != null && selectedNodeIndex!! > idx) {
-                                    selectedNodeIndex = selectedNodeIndex!! - 1
+                                } else if (selected != null && selected > idx) {
+                                    selectedNodeIndex = selected - 1
                                 }
                                 runAsync { eqRemoveFilter(dataDir, idx.toUInt()) }
                             },
@@ -3310,7 +3312,9 @@ private fun DeviceRulesSection(
                 }
             }
 
-            val canAdd = selectedDevice != null && selectedSound != null
+            val deviceToAdd = selectedDevice
+            val soundToAdd = selectedSound
+            val canAdd = deviceToAdd != null && soundToAdd != null
             Surface(
                 shape = RoundedCornerShape(8.dp),
                 color = if (canAdd) SonoraTextPrimary else SonoraSurface,
@@ -3319,8 +3323,8 @@ private fun DeviceRulesSection(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
                     .then(
-                        if (canAdd) {
-                            Modifier.clickable { onAddRule(selectedDevice!!, selectedSound!!) }
+                        if (deviceToAdd != null && soundToAdd != null) {
+                            Modifier.clickable { onAddRule(deviceToAdd, soundToAdd) }
                         } else {
                             Modifier
                         },

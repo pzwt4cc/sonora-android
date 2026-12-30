@@ -1412,20 +1412,12 @@ pub(crate) fn soundcloud_set_album_favorite(
 ) -> Result<(), SonoraError> {
     let user_id = load_sc_session(data_dir)?.user_id;
     let url = format!("{SC_API}/users/{user_id}/playlist_likes/{album_id}");
-    let method = if liked {
-        Method::PUT
-    } else {
-        Method::DELETE
-    };
+    let method = if liked { Method::PUT } else { Method::DELETE };
     soundcloud_call_json(data_dir, method, &url, None)?;
     Ok(())
 }
 
-pub(crate) fn soundcloud_permalink_url(
-    data_dir: &str,
-    kind: &str,
-    id: &str,
-) -> Option<String> {
+pub(crate) fn soundcloud_permalink_url(data_dir: &str, kind: &str, id: &str) -> Option<String> {
     let path = match kind {
         "track" => format!("tracks/{id}"),
         "album" | "playlist" => format!("playlists/{id}"),

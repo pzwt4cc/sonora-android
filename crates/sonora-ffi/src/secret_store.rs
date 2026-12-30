@@ -99,14 +99,15 @@ fn open_and_migrate_with_key(
     key: Option<&[u8; 32]>,
 ) -> Option<String> {
     let (plaintext, needs_migration) = open_with_key(raw, key)?;
-    if needs_migration && let Some(k) = key {
-        if let Ok(sealed) = seal_with_key(&plaintext, k) {
-            let _ = conn.execute(
-                "INSERT INTO app_state (key, value) VALUES (?1, ?2)
+    if needs_migration
+        && let Some(k) = key
+        && let Ok(sealed) = seal_with_key(&plaintext, k)
+    {
+        let _ = conn.execute(
+            "INSERT INTO app_state (key, value) VALUES (?1, ?2)
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                params![state_key, sealed],
-            );
-        }
+            params![state_key, sealed],
+        );
     }
     Some(plaintext)
 }

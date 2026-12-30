@@ -3,7 +3,6 @@ package io.github.pzwt4cc.sonora_android.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -1197,11 +1196,7 @@ internal fun SongDetailView(
                                             modifier = if (creditUrl != null) {
                                                 Modifier
                                                     .clip(RoundedCornerShape(4.dp))
-                                                    .clickable {
-                                                        runCatching {
-                                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(creditUrl)))
-                                                        }
-                                                    }
+                                                    .clickable { openWebUrl(context, creditUrl) }
                                                     .padding(vertical = 2.dp)
                                             } else {
                                                 Modifier

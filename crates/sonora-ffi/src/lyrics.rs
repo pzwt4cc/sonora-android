@@ -19,7 +19,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use storage::Cache;
 
-use crate::auth::{StoredSession, http_client as shared_http_client, jellyfin_auth_header, load_session};
+use crate::auth::{
+    StoredSession, http_client as shared_http_client, jellyfin_auth_header, load_session,
+};
 use crate::provider::{
     jellyfin_get_json, plex_get_json, plex_resolve_music_section, subsonic_get_json,
 };
@@ -211,8 +213,7 @@ impl Hit {
 
     fn into_data(mut self) -> LyricsData {
         let already_romanized = self.lines.iter().any(|l| {
-            l.romanized.is_some()
-                || l.secondary_lines.iter().any(|s| s.romanized.is_some())
+            l.romanized.is_some() || l.secondary_lines.iter().any(|s| s.romanized.is_some())
         });
         if !already_romanized {
             romanize::apply(&mut self.lines);
@@ -225,10 +226,7 @@ impl Hit {
                 Some(LRCRED_CREDIT_URL.to_owned()),
             )
         } else if self.source == UNISON_NAME {
-            (
-                Some(UNISON_NAME.to_owned()),
-                Some(UNISON_SITE.to_owned()),
-            )
+            (Some(UNISON_NAME.to_owned()), Some(UNISON_SITE.to_owned()))
         } else {
             (None, None)
         };
@@ -540,7 +538,6 @@ fn fetch_provider(name: &'static str, query: &Query<'_>) -> Vec<Hit> {
         _ => Vec::new(),
     }
 }
-
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1739,45 +1736,64 @@ fn fetch_lrcred(query: &Query<'_>) -> Vec<Hit> {
     let Some(client) = http_client() else {
         return Vec::new();
     };
-    let mut found = query_lrcred_endpoint(client, query, query.album);
-    if found.is_empty() && query.album.is_some() {
-        found = query_lrcred_endpoint(client, query, None);
+    let mut tried: Vec<String> = Vec::new();
+    let scopes: &[Option<&str>] = if query.album.is_some() {
+        &[query.album, None]
+    } else {
+        &[None]
+    };
+    for &album in scopes {
+        let mut found = query_lrcred_endpoint(client, query, album);
+        found.sort_by_key(|m| m.timing_type != "word" && m.timing_type != "syllable");
+        for best in &found {
+            let Some(url) = best.lyrics_url.as_deref() else {
+                continue;
+            };
+            if !url.starts_with("https://") || tried.iter().any(|u| u == url) {
+                continue;
+            }
+            tried.push(url.to_owned());
+            let Ok(resp) = client.get(url).header("User-Agent", LRCRED_AGENT).send() else {
+                continue;
+            };
+            if !resp.status().is_success() {
+                continue;
+            }
+            let Ok(xml) = resp.text() else {
+                continue;
+            };
+            // Skip sheets lrc.red copied from Kugou so they are not ranked as Apple Music.
+            if ttml_origin(&xml).as_deref() == Some("kugou") {
+                log::debug!("lyrics: skipping lrc.red kugou copy {url}");
+                continue;
+            }
+            let Some((lines, is_synced, instrumental)) = parse_ttml(&xml) else {
+                continue;
+            };
+            return vec![Hit {
+                source: LRCRED_NAME,
+                trust: LRCRED_TRUST,
+                lines,
+                is_synced,
+                instrumental,
+                title: best.track_name.clone(),
+                artist: best.artist_name.clone(),
+                album: (!best.album_name.is_empty()).then(|| best.album_name.clone()),
+                duration_secs: (best.duration > 0).then_some(best.duration),
+                credit_name: None,
+                credit_url: None,
+            }];
+        }
     }
-    found.sort_by_key(|m| m.timing_type != "word" && m.timing_type != "syllable");
-    let Some((best, url)) = found
-        .iter()
-        .find_map(|m| Some((m, m.lyrics_url.as_deref()?)))
-    else {
-        return Vec::new();
-    };
-    if !url.starts_with("https://") {
-        return Vec::new();
-    }
-    let Ok(resp) = client.get(url).header("User-Agent", LRCRED_AGENT).send() else {
-        return Vec::new();
-    };
-    if !resp.status().is_success() {
-        return Vec::new();
-    }
-    let Ok(xml) = resp.text() else {
-        return Vec::new();
-    };
-    let Some((lines, is_synced, instrumental)) = parse_ttml(&xml) else {
-        return Vec::new();
-    };
-    vec![Hit {
-        source: LRCRED_NAME,
-        trust: LRCRED_TRUST,
-        lines,
-        is_synced,
-        instrumental,
-        title: best.track_name.clone(),
-        artist: best.artist_name.clone(),
-        album: (!best.album_name.is_empty()).then(|| best.album_name.clone()),
-        duration_secs: (best.duration > 0).then_some(best.duration),
-        credit_name: None,
-        credit_url: None,
-    }]
+    Vec::new()
+}
+
+fn ttml_origin(xml: &str) -> Option<String> {
+    const ORIGIN: &str = "https://lrc.red/ns/src";
+    let doc = roxmltree::Document::parse(xml).ok()?;
+    doc.root_element()
+        .attribute((ORIGIN, "src"))
+        .map(str::to_owned)
 }
 
 fn query_lrcred_endpoint(
@@ -1833,7 +1849,6 @@ struct LrcLibItem {
     #[serde(default)]
     instrumental: bool,
 }
-
 
 #[derive(Deserialize)]
 struct GeniusSearchAnswer {
@@ -3085,12 +3100,7 @@ fn eligible(query: &Query<'_>, hit: &Hit) -> bool {
     matched(query, hit) && !hit.is_empty() && !low_quality(&hit.lines, hit.is_synced)
 }
 
-fn matched_meta(
-    query: &Query<'_>,
-    title: &str,
-    artist: &str,
-    duration_secs: Option<u64>,
-) -> bool {
+fn matched_meta(query: &Query<'_>, title: &str, artist: &str, duration_secs: Option<u64>) -> bool {
     if !alike(title, query.title)
         || (!query.artist.is_empty() && !artists_alike(artist, query.artist))
     {
@@ -3252,8 +3262,7 @@ fn artist_names(s: &str) -> impl Iterator<Item = &str> {
 }
 
 fn artists_alike(left: &str, right: &str) -> bool {
-    alike(left, right)
-        || artist_names(left).any(|l| artist_names(right).any(|r| alike(l, r)))
+    alike(left, right) || artist_names(left).any(|l| artist_names(right).any(|r| alike(l, r)))
 }
 
 fn undecorated(text: &str) -> String {
@@ -4632,7 +4641,12 @@ mod tests {
         };
         assert!(matched_meta(&query, "Yoru ni Kakeru", "YOASOBI", Some(261)));
         assert!(!matched_meta(&query, "Other Song", "YOASOBI", Some(261)));
-        assert!(!matched_meta(&query, "Yoru ni Kakeru", "YOASOBI", Some(120)));
+        assert!(!matched_meta(
+            &query,
+            "Yoru ni Kakeru",
+            "YOASOBI",
+            Some(120)
+        ));
 
         let lines = parse_plain("こんにちは世界");
         assert_eq!(lines[0].romanized, None);
@@ -4884,7 +4898,9 @@ mod tests {
 }"#;
         assert_eq!(
             genius_embed_lyrics(script).as_deref(),
-            Some("[Intro]\nIs this the real life?\nDon't stop & I'm having a good time\n\n[Outro]\nAny way the wind blows")
+            Some(
+                "[Intro]\nIs this the real life?\nDon't stop & I'm having a good time\n\n[Outro]\nAny way the wind blows"
+            )
         );
         assert_eq!(
             genius_decode_entities("caf&#233; &#0000065; &#x1F600; &bogus; &amp"),
@@ -4927,5 +4943,13 @@ mod tests {
             hit.credit_url.as_deref(),
             Some("https://genius.com/Queen-bohemian-rhapsody-lyrics")
         );
+    }
+
+    #[test]
+    fn ttml_origin_reads_lrcred_src() {
+        let copied = r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:lrcsrc="https://lrc.red/ns/src" lrcsrc:src="kugou"><body><p begin="0.1" end="0.5">la</p></body></tt>"#;
+        let plain = r#"<tt xmlns="http://www.w3.org/ns/ttml"><body><p begin="0.1" end="0.5">la</p></body></tt>"#;
+        assert_eq!(ttml_origin(copied).as_deref(), Some("kugou"));
+        assert_eq!(ttml_origin(plain), None);
     }
 }

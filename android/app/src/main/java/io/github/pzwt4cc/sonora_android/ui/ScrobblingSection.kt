@@ -1,7 +1,6 @@
 package io.github.pzwt4cc.sonora_android.ui
 
 import android.annotation.SuppressLint
-import android.content.Intent
 import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
@@ -203,9 +202,7 @@ internal fun ScrobblingSection(
             dataDir = dataDir,
             s4 = s4,
             cancelLabel = strings.cancelAction,
-            onOpenUrl = { url ->
-                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-            },
+            onOpenUrl = { url -> openWebUrl(context, url) },
             onConnected = {
                 connectingServiceId = null
                 refreshNonce++

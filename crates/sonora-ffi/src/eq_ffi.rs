@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::SonoraError;
 use crate::equalizer::{
-    Curve, Edit, EqualizerWriter, FREQUENCY_RANGE, Filter, FilterStage, GAIN_RANGE, Kind,
-    Limiter, MAX_FILTERS, PREAMP_RANGE, Preamp, Preset, Response, Tone, Width, apo,
+    Curve, Edit, EqualizerWriter, FREQUENCY_RANGE, Filter, FilterStage, GAIN_RANGE, Kind, Limiter,
+    MAX_FILTERS, PREAMP_RANGE, Preamp, Preset, Response, Tone, Width, apo,
 };
 use crate::spectrum::{Analyzer, Listening, Probe, Spectrum, Tap, Watch};
 
@@ -343,7 +343,10 @@ impl StoredEqState {
                 continue;
             };
             if clean.device_id.is_some() {
-                if !specific.iter().any(|r: &StoredDeviceRule| r.device_id == clean.device_id) {
+                if !specific
+                    .iter()
+                    .any(|r: &StoredDeviceRule| r.device_id == clean.device_id)
+                {
                     specific.push(clean);
                 }
             } else if other.is_none() {
@@ -1236,9 +1239,9 @@ impl Default for MonitorState {
 
 impl MonitorState {
     fn observe(&mut self, peak: f32, now: Instant) {
-        let fallen = self
-            .read
-            .map_or(0.0, |read| now.duration_since(read).as_secs_f32() * METER_FALL);
+        let fallen = self.read.map_or(0.0, |read| {
+            now.duration_since(read).as_secs_f32() * METER_FALL
+        });
         self.read = Some(now);
         let heard = stepped_db(20.0 * peak.max(f32::MIN_POSITIVE).log10());
         let level = heard.max(stepped_db(self.level_db - fallen));
@@ -2341,11 +2344,7 @@ pub(crate) fn eq_set_normalisation_impl(data_dir: &str, enabled: bool) -> EqStat
     snap
 }
 
-pub(crate) fn eq_set_track_loudness_impl(
-    data_dir: &str,
-    lufs: Option<f32>,
-    peak: Option<f32>,
-) {
+pub(crate) fn eq_set_track_loudness_impl(data_dir: &str, lufs: Option<f32>, peak: Option<f32>) {
     let rt = runtime(data_dir);
     {
         let _active_guard = rt
@@ -2444,7 +2443,12 @@ pub(crate) fn eq_on_output_device_changed_impl(
 
 pub(crate) fn eq_audio_configure_impl(data_dir: &str, sample_rate: u32, channels: u32) {
     let rt = runtime(data_dir);
-    if sample_rate > 0 && rt.configured_sample_rate.swap(sample_rate, Ordering::Relaxed) != sample_rate {
+    if sample_rate > 0
+        && rt
+            .configured_sample_rate
+            .swap(sample_rate, Ordering::Relaxed)
+            != sample_rate
+    {
         let mut store = rt
             .store
             .lock()
@@ -2728,7 +2732,10 @@ mod tests {
         assert!(snap.rules[1].device_id.is_none());
 
         let snap = store.rename_profile(1, "Moondrop");
-        assert_eq!(snap.rules[0].sound_profile_name.as_deref(), Some("Moondrop"));
+        assert_eq!(
+            snap.rules[0].sound_profile_name.as_deref(),
+            Some("Moondrop")
+        );
 
         let switched = store.on_output_device_changed("type:7:AirPods").unwrap();
         assert!(switched.enabled);
@@ -2776,7 +2783,10 @@ mod tests {
 
         let dir = TempDir::new();
         let file_path = dir.0.join("rg.flac");
-        let comments = ["REPLAYGAIN_TRACK_GAIN=-6.50 dB", "REPLAYGAIN_TRACK_PEAK=0.9123"];
+        let comments = [
+            "REPLAYGAIN_TRACK_GAIN=-6.50 dB",
+            "REPLAYGAIN_TRACK_PEAK=0.9123",
+        ];
 
         let mut info = vec![0x10, 0x00, 0x10, 0x00, 0, 0, 0, 0, 0, 0];
         let packed: u64 = (44_100u64 << 44) | (1u64 << 41) | (15u64 << 36);
@@ -2864,10 +2874,7 @@ mod tests {
         }
         assert!(f32::from_bits(meter.load(Ordering::Relaxed)) > 0.45);
         std::thread::sleep(Duration::from_millis(40));
-        let muted_max = spectrum
-            .left()
-            .into_iter()
-            .fold(0.0f32, f32::max);
+        let muted_max = spectrum.left().into_iter().fold(0.0f32, f32::max);
         assert!(muted_max < 1e-4, "muted spectrum leaked: {muted_max}");
 
         spectrum_volume.store(1.0f32.to_bits(), Ordering::Relaxed);
@@ -2878,10 +2885,7 @@ mod tests {
             let _ = pipeline.process_sample(1, s);
         }
         std::thread::sleep(Duration::from_millis(40));
-        let loud_max = spectrum
-            .left()
-            .into_iter()
-            .fold(0.0f32, f32::max);
+        let loud_max = spectrum.left().into_iter().fold(0.0f32, f32::max);
         assert!(loud_max > 0.1, "unmuted spectrum stayed empty: {loud_max}");
     }
 

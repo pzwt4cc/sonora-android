@@ -10,7 +10,6 @@ import io.github.pzwt4cc.sonora_android.i18n.stage5StringsFor
 import io.github.pzwt4cc.sonora_android.player.AudioRouteDevice
 import io.github.pzwt4cc.sonora_android.player.AudioRouteMonitor
 
-import android.content.Intent
 import android.graphics.BlurMaskFilter
 import android.graphics.Paint as AndroidPaint
 import android.graphics.RuntimeShader
@@ -1157,7 +1156,11 @@ internal fun NowPlayingScreen(
                                                 val mini = miniArtBounds
                                                 val slot = coverSlotHolder.rect
                                                 val canFly = mini != null && slot != null && slot.width > 1f && mini.width > 1f
-                                                val targetScale = if (canFly) (mini!!.width / slot!!.width).coerceIn(0.05f, 1f) else 1f
+                                                val targetScale = if (mini != null && slot != null && slot.width > 1f && mini.width > 1f) {
+                                                    (mini.width / slot.width).coerceIn(0.05f, 1f)
+                                                } else {
+                                                    1f
+                                                }
                                                 val flightScale = targetScale + (1f - targetScale) * p
                                                 val effectivePauseScale = 1f + (coverScale - 1f) * p
                                                 val s = flightScale * effectivePauseScale
@@ -1179,9 +1182,9 @@ internal fun NowPlayingScreen(
                                                     coverFlightShape
                                                 }
                                                 clip = true
-                                                if (canFly && p < 0.999f) {
+                                                if (mini != null && slot != null && canFly && p < 0.999f) {
                                                     val inv = 1f - p
-                                                    translationX = (mini!!.center.x - slot!!.center.x) * inv
+                                                    translationX = (mini.center.x - slot.center.x) * inv
                                                     translationY = (mini.center.y - slot.center.y) * inv
                                                 } else if (!canFly && p < 0.999f) {
                                                     translationY = (1f - p) * size.height * 0.35f
@@ -1265,11 +1268,7 @@ internal fun NowPlayingScreen(
                                                 textScale = fullscreenLyricsScale,
                                                 accentColor = accentColor,
                                                 s3 = s3,
-                                                onOpenUrl = { url ->
-                                                    runCatching {
-                                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                                    }
-                                                },
+                                                onOpenUrl = { url -> openWebUrl(context, url) },
                                                 onSeekTo = onSeekTo,
                                             )
                                         }
