@@ -1,11 +1,20 @@
 package io.github.pzwt4cc.sonora_android.data
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import io.github.pzwt4cc.sonora_android.MainActivity
+import io.github.pzwt4cc.sonora_android.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -24,6 +33,9 @@ private const val KEY_LAST_CHECK_DAY = "last_check_day"
 private const val KEY_CACHED_TAG = "cached_tag"
 private const val KEY_CACHED_URL = "cached_url"
 private const val KEY_CACHED_SIZE = "cached_size"
+private const val KEY_LAST_NOTIFIED_TAG = "last_notified_tag"
+private const val UPDATE_NOTIFICATION_CHANNEL_ID = "sonora_updates"
+private const val UPDATE_NOTIFICATION_ID = 4201
 
 internal const val UPDATE_CHANNEL_STABLE = "stable"
 internal const val UPDATE_CHANNEL_NIGHTLY = "nightly"
@@ -97,6 +109,54 @@ private fun comparePreReleaseTags(a: String, b: String): Int {
 private fun safeReleaseFileName(version: String): String {
     val clean = version.replace(Regex("[^A-Za-z0-9._-]"), "_").trim('.')
     return "sonora-${clean.ifEmpty { "update" }}.apk"
+}
+
+internal fun notifyUpdateAvailable(
+    context: Context,
+    release: AppReleaseInfo,
+    title: String,
+    message: String,
+) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+        PackageManager.PERMISSION_GRANTED
+    ) {
+        return
+    }
+    val prefs = context.getSharedPreferences(UPDATER_PREFS, Context.MODE_PRIVATE)
+    if (prefs.getString(KEY_LAST_NOTIFIED_TAG, null) == release.tagName) return
+    val nm = context.getSystemService(NotificationManager::class.java) ?: return
+    runCatching {
+        if (nm.getNotificationChannel(UPDATE_NOTIFICATION_CHANNEL_ID) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    UPDATE_NOTIFICATION_CHANNEL_ID,
+                    title,
+                    NotificationManager.IMPORTANCE_LOW,
+                ),
+            )
+        }
+        val intent = Intent(context, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            putExtra(MainActivity.EXTRA_OPEN_UPDATES, true)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            UPDATE_NOTIFICATION_ID,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(context, UPDATE_NOTIFICATION_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_sonora_notification)
+            .setContentTitle(title)
+            .setContentText(message)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(pendingIntent)
+            .build()
+        nm.notify(UPDATE_NOTIFICATION_ID, notification)
+        prefs.edit().putString(KEY_LAST_NOTIFIED_TAG, release.tagName).apply()
+    }
 }
 
 internal fun shouldAutoCheckUpdates(

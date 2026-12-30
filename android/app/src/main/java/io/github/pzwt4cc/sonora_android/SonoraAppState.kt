@@ -187,6 +187,8 @@ internal class SonoraAppState(
     var showYoutubeSignInChoice by mutableStateOf(false)
     var showLocalInRemote by mutableStateOf(false)
     var showSettings by mutableStateOf(false)
+    var openSettingsOnAbout by mutableStateOf(false)
+    var openSettingsAboutNonce by mutableIntStateOf(0)
     var showEqualizer by mutableStateOf(false)
     var showSleepTimerDialog by mutableStateOf(false)
     var showOutputPicker by mutableStateOf(false)

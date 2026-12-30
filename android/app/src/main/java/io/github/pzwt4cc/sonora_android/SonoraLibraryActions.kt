@@ -28,6 +28,7 @@ import io.github.pzwt4cc.sonora_android.data.cachedReleaseApk
 import io.github.pzwt4cc.sonora_android.data.checkLatestRelease
 import io.github.pzwt4cc.sonora_android.data.downloadReleaseApk
 import io.github.pzwt4cc.sonora_android.data.launchApkInstall
+import io.github.pzwt4cc.sonora_android.data.notifyUpdateAvailable
 import io.github.pzwt4cc.sonora_android.data.saveUpdateCheckResult
 import io.github.pzwt4cc.sonora_android.data.shouldAutoCheckUpdates
 import io.github.pzwt4cc.sonora_android.ui.FAVORITE_PROVIDERS
@@ -157,7 +158,24 @@ internal fun SonoraAppState.checkForUpdates(force: Boolean = true) {
     if (updateStatus is AppUpdateStatus.Checking || updateStatus is AppUpdateStatus.Downloading) return
     val channel = settings.updateChannel
     if (!force && !shouldAutoCheckUpdates(context)) {
-        cachedAvailableUpdate(context, appVersion, channel = channel)?.let { updateStatus = it }
+        cachedAvailableUpdate(context, appVersion, channel = channel)?.let { cached ->
+            updateStatus = cached
+            if (cached is AppUpdateStatus.Available) {
+                notifyUpdateAvailable(
+                    context = context,
+                    release = cached.release,
+                    title = strings.updatesCoreGroup,
+                    message = strings.updateStatusFound(cached.release.version),
+                )
+            } else if (cached is AppUpdateStatus.ReadyToInstall) {
+                notifyUpdateAvailable(
+                    context = context,
+                    release = cached.release,
+                    title = strings.updatesCoreGroup,
+                    message = strings.updateReady(cached.release.version),
+                )
+            }
+        }
         return
     }
     updateStatus = AppUpdateStatus.Checking
@@ -171,6 +189,23 @@ internal fun SonoraAppState.checkForUpdates(force: Boolean = true) {
         }
         saveUpdateCheckResult(context, resolved)
         updateStatus = resolved
+        if (!force) {
+            when (resolved) {
+                is AppUpdateStatus.Available -> notifyUpdateAvailable(
+                    context = context,
+                    release = resolved.release,
+                    title = strings.updatesCoreGroup,
+                    message = strings.updateStatusFound(resolved.release.version),
+                )
+                is AppUpdateStatus.ReadyToInstall -> notifyUpdateAvailable(
+                    context = context,
+                    release = resolved.release,
+                    title = strings.updatesCoreGroup,
+                    message = strings.updateReady(resolved.release.version),
+                )
+                else -> Unit
+            }
+        }
     }
 }
 

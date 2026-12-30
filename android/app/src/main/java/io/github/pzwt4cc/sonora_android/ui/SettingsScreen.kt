@@ -622,6 +622,8 @@ internal fun SettingsScreen(
     discoveredFolders: List<String> = emptyList(),
     onOpenRadio: () -> Unit = {},
     onOpenLogs: () -> Unit = {},
+    openAboutInitially: Boolean = false,
+    openAboutNonce: Int = 0,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -641,13 +643,23 @@ internal fun SettingsScreen(
         onSettingsChange(settings.copy(includedFolders = settings.includedFolders + rel))
         onRescanLibrary()
     }
-    val pagerState = rememberPagerState(initialPage = 0) { SettingsTabItem.entries.size }
+    val initialTabIndex = if (openAboutInitially) SettingsTabItem.About.ordinal else 0
+    val pagerState = rememberPagerState(initialPage = initialTabIndex) { SettingsTabItem.entries.size }
     var pagerBeyondCount by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
         delay(200L)
         pagerBeyondCount = 1
     }
-    var selectedTabIndex by remember { mutableIntStateOf(0) }
+    var selectedTabIndex by remember { mutableIntStateOf(initialTabIndex) }
+    var handledAboutNonce by remember { mutableIntStateOf(openAboutNonce) }
+    LaunchedEffect(openAboutNonce) {
+        if (openAboutNonce != handledAboutNonce) {
+            handledAboutNonce = openAboutNonce
+            val target = SettingsTabItem.About.ordinal
+            selectedTabIndex = target
+            pagerState.scrollToPage(target)
+        }
+    }
     val pagerSync = rememberSmoothPagerTabSync(
         pagerState = pagerState,
         selectedIndex = selectedTabIndex,

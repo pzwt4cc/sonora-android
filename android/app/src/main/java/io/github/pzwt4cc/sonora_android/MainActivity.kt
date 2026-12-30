@@ -111,6 +111,7 @@ internal fun rememberIsNetworkOnline(context: Context): Boolean {
 class MainActivity : ComponentActivity() {
     private var pendingIncomingLink by mutableStateOf<String?>(null)
     private var openNowPlayingNonce by mutableStateOf(0)
+    private var openUpdatesNonce by mutableStateOf(0)
 
     private fun extractIncomingLink(intent: Intent?): String? =
         if (intent?.action == Intent.ACTION_VIEW) {
@@ -124,6 +125,10 @@ class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra(EXTRA_OPEN_NOW_PLAYING, false) == true) {
             openNowPlayingNonce++
             intent.removeExtra(EXTRA_OPEN_NOW_PLAYING)
+        }
+        if (intent?.getBooleanExtra(EXTRA_OPEN_UPDATES, false) == true) {
+            openUpdatesNonce++
+            intent.removeExtra(EXTRA_OPEN_UPDATES)
         }
     }
 
@@ -145,6 +150,7 @@ class MainActivity : ComponentActivity() {
                         incomingLink = pendingIncomingLink,
                         onIncomingLinkConsumed = { pendingIncomingLink = null },
                         openNowPlayingNonce = openNowPlayingNonce,
+                        openUpdatesNonce = openUpdatesNonce,
                         onSystemBarStyleChange = { isDark ->
                             val barStyle = if (isDark) {
                                 SystemBarStyle.dark(AndroidColor.TRANSPARENT)
@@ -170,6 +176,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         internal const val EXTRA_OPEN_NOW_PLAYING = "io.github.pzwt4cc.sonora_android.OPEN_NOW_PLAYING"
+        internal const val EXTRA_OPEN_UPDATES = "io.github.pzwt4cc.sonora_android.OPEN_UPDATES"
     }
 }
 
@@ -219,11 +226,13 @@ private fun SonoraLibraryScreen(
     incomingLink: String? = null,
     onIncomingLinkConsumed: () -> Unit = {},
     openNowPlayingNonce: Int = 0,
+    openUpdatesNonce: Int = 0,
     onSystemBarStyleChange: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val state = rememberSonoraAppState(context)
     var handledNowPlayingNonce by remember { mutableStateOf(0) }
+    var handledUpdatesNonce by remember { mutableStateOf(0) }
 
     LaunchedEffect(incomingLink) {
         if (!incomingLink.isNullOrBlank()) {
@@ -236,6 +245,15 @@ private fun SonoraLibraryScreen(
         if (openNowPlayingNonce != handledNowPlayingNonce && state.nowPlaying != null) {
             state.openNowPlaying()
             handledNowPlayingNonce = openNowPlayingNonce
+        }
+    }
+
+    LaunchedEffect(openUpdatesNonce, state.settings.onboardingCompleted) {
+        if (openUpdatesNonce != handledUpdatesNonce && state.settings.onboardingCompleted) {
+            state.openSettingsOnAbout = true
+            state.openSettingsAboutNonce++
+            state.showSettings = true
+            handledUpdatesNonce = openUpdatesNonce
         }
     }
 

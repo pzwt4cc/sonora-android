@@ -604,7 +604,10 @@ internal fun SonoraMainContent(state: SonoraAppState) {
                                 }
                             }
                         },
-                        onSettingsClick = { state.showSettings = true },
+                        onSettingsClick = {
+                            state.openSettingsOnAbout = false
+                            state.showSettings = true
+                        },
                     )
                     HorizontalDivider(color = SonoraRowDivider, thickness = 1.dp)
                 }
