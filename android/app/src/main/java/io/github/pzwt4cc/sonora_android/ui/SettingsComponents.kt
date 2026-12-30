@@ -1057,7 +1057,7 @@ internal fun normalizeProviderOrder(raw: List<String>): List<String> {
 }
 
 internal fun normalizeEnabledProviders(raw: Set<String>?): Set<String> {
-    if (raw == null) return DEFAULT_LYRICS_PROVIDERS.toSet()
+    if (raw == null) return DEFAULT_ENABLED_LYRICS_PROVIDERS
     return raw.filterTo(LinkedHashSet()) { it in DEFAULT_LYRICS_PROVIDERS }
 }
 

@@ -149,11 +149,10 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
@@ -339,44 +338,6 @@ private fun parseInlineTimedLine(raw: String, lineStartMs: Long, lineEndMs: Long
     return ParsedInlineLine(displayText = cleanText, spans = spans)
 }
 
-private fun computeWordWeightedCharCursor(text: String, lineProgress: Float): Float {
-    val len = text.length
-    if (len == 0) return 0f
-    if (lineProgress <= 0f) return 0f
-    if (lineProgress >= 1f) return len.toFloat() + 2f
-
-    // Build word intervals weighted by word length (+ slight base weight for short words)
-    // so highlight sweeps naturally across words regardless of line wrapping.
-    data class WordBox(val startChar: Int, val endChar: Int, val weight: Float)
-    val words = ArrayList<WordBox>()
-    var i = 0
-    while (i < len) {
-        while (i < len && text[i].isWhitespace()) i++
-        if (i >= len) break
-        val start = i
-        while (i < len && !text[i].isWhitespace()) i++
-        val wordLen = (i - start).coerceAtLeast(1)
-        words.add(WordBox(start, i, wordLen.toFloat() + 0.6f))
-    }
-
-    if (words.isEmpty()) return len.toFloat() * lineProgress
-
-    var totalWeight = 0f
-    for (w in words) totalWeight += w.weight
-    val targetWeight = (lineProgress * totalWeight).coerceIn(0f, totalWeight)
-
-    var accum = 0f
-    for (w in words) {
-        val nextAccum = accum + w.weight
-        if (targetWeight <= nextAccum) {
-            val wordFrac = ((targetWeight - accum) / w.weight).coerceIn(0f, 1f)
-            return w.startChar.toFloat() + wordFrac * (w.endChar - w.startChar).toFloat()
-        }
-        accum = nextAccum
-    }
-    return len.toFloat() + 2f
-}
-
 private fun computeInlineCharCursor(
     parsed: ParsedInlineLine,
     positionMs: Long,
@@ -400,33 +361,6 @@ private fun computeInlineCharCursor(
     return parsed.displayText.length.toFloat() + 2f
 }
 
-private fun buildProgressiveLyricString(
-    text: String,
-    charCursor: Float,
-    brightColor: Color,
-    dimColor: Color,
-): AnnotatedString {
-    val len = text.length
-    if (len == 0) return AnnotatedString("")
-    val feather = 1.8f
-    val litCount = (charCursor - feather * 0.5f).toInt().coerceIn(0, len)
-    val dimStart = (charCursor + feather * 0.5f).roundToInt().coerceIn(litCount, len)
-
-    return buildAnnotatedString {
-        append(text)
-        if (litCount > 0) {
-            addStyle(SpanStyle(color = brightColor), 0, litCount)
-        }
-        for (idx in litCount until dimStart) {
-            val t = ((charCursor + feather * 0.5f - idx.toFloat()) / feather).coerceIn(0f, 1f)
-            addStyle(SpanStyle(color = lerp(dimColor, brightColor, t)), idx, idx + 1)
-        }
-        if (dimStart < len) {
-            addStyle(SpanStyle(color = dimColor), dimStart, len)
-        }
-    }
-}
-
 private fun computeFfiWordCharCursor(
     text: String,
     words: List<LyricsWord>,
@@ -437,7 +371,8 @@ private fun computeFfiWordCharCursor(
     if (positionMs >= words.last().endMs.toLong()) return text.length.toFloat() + 2f
 
     var searchFrom = 0
-    for (word in words) {
+    for (idx in words.indices) {
+        val word = words[idx]
         val token = word.text
         val startChar: Int
         val endChar: Int
@@ -457,11 +392,20 @@ private fun computeFfiWordCharCursor(
             }
         }
         val wStart = word.startMs.toLong()
-        val wEnd = word.endMs.toLong().coerceAtLeast(wStart + 1L)
+        val sungEnd = word.endMs.toLong().coerceAtLeast(wStart)
+        val nextStart = words.getOrNull(idx + 1)?.startMs?.toLong()
+        // Clamp word end to the next word's start so overlaps never eat pauses (matches desktop karaoke_window).
+        val wEnd = if (nextStart != null) {
+            if (sungEnd > wStart) nextStart.coerceAtLeast(wStart).coerceAtMost(sungEnd)
+            else nextStart.coerceAtLeast(wStart)
+        } else {
+            sungEnd.coerceAtLeast(wStart + 1L)
+        }
         if (positionMs < wStart) {
             return startChar.toFloat()
         }
         if (positionMs <= wEnd) {
+            if (wEnd <= wStart) return startChar.toFloat()
             val frac = ((positionMs - wStart).toFloat() / (wEnd - wStart).toFloat()).coerceIn(0f, 1f)
             return startChar.toFloat() + frac * (endChar - startChar).toFloat()
         }
@@ -495,13 +439,13 @@ internal fun NowPlayingScreen(
     karaokeLyrics: Boolean = true,
     blurLyrics: Boolean = true,
     scrollPlainLyrics: Boolean = true,
-    romanizedLyrics: Boolean = false,
+    romanizedLyrics: Boolean = true,
     romanizationScripts: Set<String> = DEFAULT_ROMANIZATION_SCRIPTS,
     fullscreenLyricsScale: Float = 1.0f,
     lyricsForLocalFiles: Boolean = true,
-    lyricsWordSyncedFirst: Boolean = false,
+    lyricsWordSyncedFirst: Boolean = true,
     lyricsProviderOrder: List<String> = DEFAULT_LYRICS_PROVIDERS,
-    enabledLyricsProviders: Set<String> = DEFAULT_LYRICS_PROVIDERS.toSet(),
+    enabledLyricsProviders: Set<String> = DEFAULT_ENABLED_LYRICS_PROVIDERS,
     isOpen: Boolean = true,
     isObscured: Boolean = false,
     expandProgressProvider: () -> Float = { 1f },
@@ -2142,14 +2086,14 @@ private fun LyricsDeck(
                             val brightColor = lerp(inactiveColor, SonoraTextPrimary, activeBlend)
                             val dimColor = lerp(inactiveColor, SonoraTextPrimary.copy(alpha = 0.38f), activeBlend)
 
-                            if (karaokeLyrics) {
+                            val hasWordTimings = inlineParsed != null ||
+                                (line.words.isNotEmpty() && cleanDisplayText == line.text)
+                            if (karaokeLyrics && hasWordTimings) {
                                 KaraokeLyricText(
                                     cleanDisplayText = cleanDisplayText,
                                     rawLineText = line.text,
                                     lineWords = line.words,
                                     inlineParsed = inlineParsed,
-                                    lineStartMs = lineStartMs,
-                                    nextLineStartMs = nextLineStartMs,
                                     isActive = isActive,
                                     brightColor = brightColor,
                                     dimColor = dimColor,
@@ -2358,8 +2302,6 @@ private fun KaraokeLyricText(
     rawLineText: String,
     lineWords: List<LyricsWord>,
     inlineParsed: ParsedInlineLine?,
-    lineStartMs: Long,
-    nextLineStartMs: Long,
     isActive: Boolean,
     brightColor: Color,
     dimColor: Color,
@@ -2368,60 +2310,138 @@ private fun KaraokeLyricText(
     textAlign: TextAlign,
     positionMsProvider: () -> Long,
 ) {
-    val inactiveText = remember(cleanDisplayText, brightColor, dimColor) {
-        buildProgressiveLyricString(
+    if (!isActive || cleanDisplayText.isEmpty()) {
+        Text(
             text = cleanDisplayText,
-            charCursor = cleanDisplayText.length.toFloat() + 2f,
-            brightColor = brightColor,
-            dimColor = dimColor,
+            fontSize = fontSize,
+            lineHeight = lineHeight,
+            fontWeight = FontWeight.SemiBold,
+            color = brightColor,
+            textAlign = textAlign,
+            modifier = Modifier.fillMaxWidth(),
         )
+        return
     }
-    val styledText = if (!isActive) {
-        inactiveText
-    } else {
-        val quantizedCursor by remember(
-            cleanDisplayText,
-            rawLineText,
-            lineWords,
-            inlineParsed,
-            lineStartMs,
-            nextLineStartMs,
-            positionMsProvider,
-        ) {
-            derivedStateOf {
-                val posMs = positionMsProvider()
-                val raw = if (inlineParsed != null) {
-                    computeInlineCharCursor(inlineParsed, posMs)
-                } else if (lineWords.isNotEmpty() && cleanDisplayText == rawLineText) {
-                    computeFfiWordCharCursor(cleanDisplayText, lineWords, posMs)
-                } else {
-                    val rawGapMs = (nextLineStartMs - lineStartMs).coerceAtLeast(400L)
-                    val estimatedSingDurationMs = (cleanDisplayText.length * 85L).coerceIn(1200L, 6500L)
-                    val effectiveSingMs = minOf(estimatedSingDurationMs, rawGapMs)
-                    val lineProgress = ((posMs - lineStartMs).toFloat() / effectiveSingMs.toFloat())
-                        .coerceIn(0f, 1f)
-                    computeWordWeightedCharCursor(cleanDisplayText, lineProgress)
-                }
-                (raw * 4f).roundToInt() / 4f
+    var textLayout by remember(cleanDisplayText) { mutableStateOf<TextLayoutResult?>(null) }
+    val cursorProvider: () -> Float = remember(
+        cleanDisplayText,
+        rawLineText,
+        lineWords,
+        inlineParsed,
+        positionMsProvider,
+    ) {
+        {
+            val posMs = positionMsProvider()
+            if (inlineParsed != null) {
+                computeInlineCharCursor(inlineParsed, posMs)
+            } else if (lineWords.isNotEmpty() && cleanDisplayText == rawLineText) {
+                computeFfiWordCharCursor(cleanDisplayText, lineWords, posMs)
+            } else {
+                cleanDisplayText.length.toFloat() + 2f
             }
         }
-        remember(cleanDisplayText, quantizedCursor, brightColor, dimColor) {
-            buildProgressiveLyricString(
-                text = cleanDisplayText,
-                charCursor = quantizedCursor,
-                brightColor = brightColor,
-                dimColor = dimColor,
-            )
-        }
     }
-    Text(
-        text = styledText,
-        fontSize = fontSize,
-        lineHeight = lineHeight,
-        fontWeight = FontWeight.SemiBold,
-        textAlign = textAlign,
-        modifier = Modifier.fillMaxWidth(),
-    )
+    // Single fixed-layout pass per layer avoids SpanStyle kerning/width jitter while sweeping.
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = cleanDisplayText,
+            fontSize = fontSize,
+            lineHeight = lineHeight,
+            fontWeight = FontWeight.SemiBold,
+            color = dimColor,
+            textAlign = textAlign,
+            onTextLayout = { textLayout = it },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            text = cleanDisplayText,
+            fontSize = fontSize,
+            lineHeight = lineHeight,
+            fontWeight = FontWeight.SemiBold,
+            color = brightColor,
+            textAlign = textAlign,
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                .drawWithContent {
+                    val cursor = cursorProvider()
+                    val len = cleanDisplayText.length
+                    if (cursor <= 0f || len == 0) return@drawWithContent
+                    val layout = textLayout
+                    if (layout == null || cursor >= len.toFloat()) {
+                        drawContent()
+                        return@drawWithContent
+                    }
+                    val charIdx = cursor.toInt().coerceIn(0, len - 1)
+                    val frac = (cursor - charIdx).coerceIn(0f, 1f)
+                    val lineIdx = layout.getLineForOffset(charIdx)
+                    val box = layout.getBoundingBox(charIdx)
+                    val lineTop = if (lineIdx == 0) 0f else layout.getLineTop(lineIdx)
+                    val lineBottom = if (lineIdx == layout.lineCount - 1) size.height else layout.getLineBottom(lineIdx)
+                    val lineHeightPx = (lineBottom - lineTop).coerceAtLeast(1f)
+                    val isRtl = layout.getParagraphDirection(charIdx) == ResolvedTextDirection.Rtl
+                    val charWidth = (box.right - box.left).coerceAtLeast(1f)
+                    val featherPx = (charWidth * 1.2f).coerceIn(14f, 44f)
+                    val halfFeather = featherPx * 0.5f
+
+                    drawContent()
+
+                    if (!isRtl) {
+                        val sweepX = box.left + (box.right - box.left) * frac
+                        val fadeStart = sweepX - halfFeather
+                        val fadeEnd = sweepX + halfFeather
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(Color.Transparent, Color.Black),
+                                startX = fadeStart,
+                                endX = fadeEnd,
+                            ),
+                            topLeft = Offset(fadeStart, lineTop),
+                            size = Size(featherPx, lineHeightPx),
+                            blendMode = BlendMode.DstOut,
+                        )
+                        if (fadeEnd < size.width) {
+                            drawRect(
+                                color = Color.Black,
+                                topLeft = Offset(fadeEnd, lineTop),
+                                size = Size(size.width - fadeEnd, lineHeightPx),
+                                blendMode = BlendMode.DstOut,
+                            )
+                        }
+                    } else {
+                        val sweepX = box.right - (box.right - box.left) * frac
+                        val fadeStart = sweepX - halfFeather
+                        val fadeEnd = sweepX + halfFeather
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(Color.Black, Color.Transparent),
+                                startX = fadeStart,
+                                endX = fadeEnd,
+                            ),
+                            topLeft = Offset(fadeStart, lineTop),
+                            size = Size(featherPx, lineHeightPx),
+                            blendMode = BlendMode.DstOut,
+                        )
+                        if (fadeStart > 0f) {
+                            drawRect(
+                                color = Color.Black,
+                                topLeft = Offset(0f, lineTop),
+                                size = Size(fadeStart, lineHeightPx),
+                                blendMode = BlendMode.DstOut,
+                            )
+                        }
+                    }
+                    if (lineIdx < layout.lineCount - 1 && lineBottom < size.height) {
+                        drawRect(
+                            color = Color.Black,
+                            topLeft = Offset(0f, lineBottom),
+                            size = Size(size.width, size.height - lineBottom),
+                            blendMode = BlendMode.DstOut,
+                        )
+                    }
+                },
+        )
+    }
 }
 
 @Composable

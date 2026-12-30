@@ -202,14 +202,18 @@ internal val DEFAULT_LYRICS_PROVIDERS: List<String> = listOf(
     "Subsonic",
     "Jellyfin",
     "Plex",
-    "YouTube Music",
-    "Apple Music",
     "Unison",
+    "Apple Music",
+    "YouTube Music",
     "LrcLib",
     "Kugou",
     "NetEase",
     "Genius",
 )
+
+// Match desktop default: Kugou, NetEase, and Genius start switched off.
+internal val DEFAULT_ENABLED_LYRICS_PROVIDERS: Set<String> =
+    DEFAULT_LYRICS_PROVIDERS.dropLast(3).toSet()
 
 internal val DEFAULT_ROMANIZATION_SCRIPTS: Set<String> = setOf(
     "Japanese",
@@ -368,13 +372,13 @@ internal data class SonoraSettingsState(
     val karaokeLyrics: Boolean = true,
     val blurLyrics: Boolean = true,
     val scrollPlainLyrics: Boolean = true,
-    val romanizedLyrics: Boolean = false,
+    val romanizedLyrics: Boolean = true,
     val romanizationScripts: Set<String> = DEFAULT_ROMANIZATION_SCRIPTS,
     val fullscreenLyricsScale: Float = 1.0f,
     val lyricsForLocalFiles: Boolean = true,
-    val lyricsWordSyncedFirst: Boolean = false,
+    val lyricsWordSyncedFirst: Boolean = true,
     val lyricsProviderOrder: List<String> = DEFAULT_LYRICS_PROVIDERS,
-    val enabledLyricsProviders: Set<String> = DEFAULT_LYRICS_PROVIDERS.toSet(),
+    val enabledLyricsProviders: Set<String> = DEFAULT_ENABLED_LYRICS_PROVIDERS,
     val includedFolders: Set<String> = emptySet(),
     val scrobbleProvidersDisabled: Set<String> = DEFAULT_SCROBBLE_PROVIDERS_DISABLED,
     val trackSort: String = "title_asc",
@@ -457,11 +461,11 @@ internal object SonoraPrefs {
             karaokeLyrics = prefs.getBoolean(KEY_KARAOKE_LYRICS, true),
             blurLyrics = prefs.getBoolean(KEY_BLUR_LYRICS, true),
             scrollPlainLyrics = prefs.getBoolean(KEY_SCROLL_PLAIN_LYRICS, true),
-            romanizedLyrics = prefs.getBoolean(KEY_ROMANIZED_LYRICS, false),
+            romanizedLyrics = prefs.getBoolean(KEY_ROMANIZED_LYRICS, true),
             romanizationScripts = normalizeRomanizationScripts(prefs.getStringSet(KEY_ROMANIZATION_SCRIPTS, null)),
             fullscreenLyricsScale = normalizeLyricsScale(prefs.getFloat(KEY_FULLSCREEN_LYRICS_SCALE, 1.0f)),
             lyricsForLocalFiles = prefs.getBoolean(KEY_LYRICS_FOR_LOCAL_FILES, true),
-            lyricsWordSyncedFirst = prefs.getBoolean(KEY_LYRICS_WORD_SYNCED_FIRST, false),
+            lyricsWordSyncedFirst = prefs.getBoolean(KEY_LYRICS_WORD_SYNCED_FIRST, true),
             lyricsProviderOrder = normalizeProviderOrder(prefs.getString(KEY_LYRICS_PROVIDER_ORDER, null)),
             enabledLyricsProviders = migratedEnabledLyrics,
             includedFolders = (prefs.getStringSet(KEY_INCLUDED_FOLDERS, null) ?: emptySet())
@@ -575,8 +579,8 @@ internal object SonoraPrefs {
 private enum class SettingsTabItem {
     General,
     Appearance,
-    Playback,
     Lyrics,
+    Playback,
     About,
 }
 
